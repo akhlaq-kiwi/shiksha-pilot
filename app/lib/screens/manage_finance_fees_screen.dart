@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -731,24 +732,27 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
 
           const Divider(height: 20, color: Color(0xFFF1F5F9)),
 
-          // Info row: Due Date & Amount
+          // Info row: Due Date (Annual only) & Amount
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.calendar_today_rounded, size: 14, color: Color(0xFF94A3B8)),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Due: ${_formatDate(dueDate)}',
-                    style: const TextStyle(
-                      color: Color(0xFF64748B),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
+              if (dueDate != null && isAnnual)
+                Row(
+                  children: [
+                    const Icon(Icons.calendar_today_rounded, size: 14, color: Color(0xFF94A3B8)),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Due: ${_formatDate(dueDate)}',
+                      style: const TextStyle(
+                        color: Color(0xFF64748B),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                )
+              else
+                const SizedBox.shrink(),
               Text(
                 _formatCurrency(amount),
                 style: const TextStyle(
@@ -1715,6 +1719,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final name = (ft['name'] ?? '').toString();
+        final isAnnual = name.trim().toLowerCase() == 'annual fee';
         final assignedTo = (ft['assigned_to'] ?? 'For All Classes').toString();
         final dueDate = ft['due_date'];
         final amount = ft['amount'];
@@ -1768,7 +1773,10 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Due Date: ${_formatDate(dueDate)}', style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
+                  if (dueDate != null && isAnnual)
+                    Text('Due Date: ${_formatDate(dueDate)}', style: const TextStyle(fontSize: 13, color: Color(0xFF475569)))
+                  else
+                    const SizedBox.shrink(),
                   Text('Amount: ${_formatCurrency(amount)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFFD97706))),
                 ],
               ),
@@ -1929,6 +1937,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                       const SizedBox(height: 6),
                       if (selectedStudent == null) ...[
                         Container(
+                          height: 48,
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF8FAFC),
@@ -1936,6 +1945,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                             border: Border.all(color: const Color(0xFFCBD5E1)),
                           ),
                           child: TextField(
+                            textAlignVertical: TextAlignVertical.center,
                             onTapOutside: (_) => FocusScope.of(context).unfocus(),
                             onChanged: (val) => setModalState(() => studentQuery = val),
                             style: const TextStyle(fontSize: 13),
@@ -1943,13 +1953,16 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                               hintText: 'Search active student by Name or SR No...',
                               hintStyle: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                               prefixIcon: Icon(Icons.person_search_rounded, size: 20, color: Color(0xFF94A3B8)),
+                              prefixIconConstraints: BoxConstraints(minWidth: 32, minHeight: 32),
                               border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(vertical: 14),
                             ),
                           ),
                         ),
                         const SizedBox(height: 6),
                         Container(
-                          constraints: const BoxConstraints(maxHeight: 140),
+                          constraints: const BoxConstraints(maxHeight: 210),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(14),
@@ -2057,6 +2070,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                         ),
                         child: TextField(
                           keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                           onChanged: (val) => setModalState(() => schoolAmount = val),
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                           decoration: const InputDecoration(
@@ -2109,6 +2123,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                                       ),
                                       child: TextField(
                                         keyboardType: TextInputType.number,
+                                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                         onChanged: (val) {
                                           classAmounts[ucName] = val;
                                         },
@@ -2132,49 +2147,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                       const SizedBox(height: 14),
                     ],
 
-                    // Due Date Picker
-                    const Text('DUE DATE *', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
-                    const SizedBox(height: 6),
-                    InkWell(
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.now(),
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2035),
-                          builder: (ctx, child) {
-                              return Theme(
-                                data: Theme.of(ctx).copyWith(
-                                  colorScheme: const ColorScheme.light(primary: Color(0xFFD97706)),
-                                  dialogTheme: DialogThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
-                                ),
-                                child: child!,
-                              );
-                          },
-                        );
-                        if (picked != null) {
-                          setModalState(() {
-                            dueDate = '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-                          });
-                        }
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFCBD5E1)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(_formatDate(dueDate), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                            const Icon(Icons.calendar_today_rounded, size: 18, color: Color(0xFFD97706)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 10),
 
                     // Submit Buttons
                     Row(
@@ -2411,6 +2384,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                           enabled: collectedStudents == 0,
                           controller: TextEditingController(text: amount)..selection = TextSelection.collapsed(offset: amount.length),
                           keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                           onChanged: (val) => amount = val,
                           decoration: const InputDecoration(border: InputBorder.none),
                         ),
@@ -2423,39 +2397,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                       const SizedBox(height: 14),
                     ],
 
-                    const Text('DUE DATE *', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
-                    const SizedBox(height: 6),
-                    InkWell(
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.tryParse(dueDate) ?? DateTime.now(),
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2035),
-                        );
-                        if (picked != null) {
-                          setModalState(() {
-                            dueDate = '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-                          });
-                        }
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFCBD5E1)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(_formatDate(dueDate), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                            const Icon(Icons.calendar_today_rounded, size: 18, color: Color(0xFFD97706)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 10),
 
                     Row(
                       children: [
@@ -2677,6 +2619,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                         ),
                         child: TextField(
                           keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                           onChanged: (val) => setModalState(() => amount = val),
                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                           decoration: const InputDecoration(
@@ -2740,6 +2683,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                                         ),
                                         child: TextField(
                                           keyboardType: TextInputType.number,
+                                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                           onChanged: (val) => classAmounts[ucName] = val,
                                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                                           decoration: const InputDecoration(
@@ -3025,6 +2969,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                         ),
                         child: TextField(
                           keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                           onChanged: (val) => setModalState(() => amount = val),
                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                           decoration: const InputDecoration(
@@ -3074,6 +3019,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                                       ),
                                       child: TextField(
                                         keyboardType: TextInputType.number,
+                                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                         onChanged: (val) => classAmounts[ucName] = val,
                                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                                         decoration: const InputDecoration(
@@ -3510,6 +3456,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                     const SizedBox(height: 6),
                     if (selectedStudent == null) ...[
                       Container(
+                        height: 48,
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF8FAFC),
@@ -3517,6 +3464,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                           border: Border.all(color: const Color(0xFFCBD5E1)),
                         ),
                         child: TextField(
+                          textAlignVertical: TextAlignVertical.center,
                           onTapOutside: (_) => FocusScope.of(context).unfocus(),
                           onChanged: (val) => setModalState(() => studentQuery = val),
                           style: const TextStyle(fontSize: 13),
@@ -3524,13 +3472,16 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                             hintText: 'Search student by Name, SR No, Roll No...',
                             hintStyle: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                             prefixIcon: Icon(Icons.person_search_rounded, size: 20, color: Color(0xFF94A3B8)),
+                            prefixIconConstraints: BoxConstraints(minWidth: 32, minHeight: 32),
                             border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(vertical: 14),
                           ),
                         ),
                       ),
                       const SizedBox(height: 6),
                       Container(
-                        constraints: const BoxConstraints(maxHeight: 140),
+                        constraints: const BoxConstraints(maxHeight: 210),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(14),
@@ -3604,6 +3555,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                       child: TextField(
                         controller: TextEditingController(text: monthlyFee)..selection = TextSelection.collapsed(offset: monthlyFee.length),
                         keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                         onChanged: (val) => monthlyFee = val,
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                         decoration: const InputDecoration(
@@ -4143,7 +4095,8 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
 
                 TextFormField(
                   controller: _monthlyAmountController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   enabled: _monthlySelectedShortName != null && !isConfigured,
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
@@ -4845,7 +4798,8 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
 
                 TextFormField(
                   controller: _courseAmountController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   enabled: _courseSelectedShortName != null && !isConfigured,
                   style: TextStyle(
                     fontWeight: FontWeight.bold,

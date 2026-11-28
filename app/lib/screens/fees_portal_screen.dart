@@ -2256,12 +2256,12 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFFEE2E2),
+                                      color: const Color(0xFFFEF3C7),
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
                                       '₹${totalTuitionDues.round()}',
-                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFDC2626)),
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFFB45309)),
                                     ),
                                   ),
                                 ],
@@ -2803,13 +2803,6 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
                                   ),
                                 ],
                               ),
-                              if (dueDate != null && dueDate.toString().isNotEmpty) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Due Date: $dueDate',
-                                  style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
-                                ),
-                              ],
                               const Divider(height: 16, color: Color(0xFFF1F5F9)),
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2878,90 +2871,6 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
             ),
           ),
         ),
-        ),
-
-        // Bottom Action Bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-          ),
-          child: SafeArea(
-            child: SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: _selectedLedgerTab == 0
-                  ? () {
-                      final availableMonths = monthRows.where((m) => (m['remaining'] as num) > 0.01 && !_monthToPendingRequestId.containsKey(m['month'])).toList();
-                      final allPending = totalTuitionDues > 0 && availableMonths.isEmpty && _monthToPendingRequestId.isNotEmpty;
-
-                      return ElevatedButton.icon(
-                        onPressed: (totalTuitionDues <= 0 || allPending)
-                            ? null
-                            : () => _openDepositModal(
-                                  student: studentInfo,
-                                  payments: payments,
-                                  classFeeConfig: _studentDetail['class_fee_config'] ?? studentInfo['class_fee_config'],
-                                ),
-                        icon: const Icon(Icons.payment_rounded, size: 18),
-                        label: Text(
-                          allPending
-                              ? 'Tuition Fees Waiting for Approval'
-                              : (totalTuitionDues > 0
-                                  ? 'Deposit Tuition Fees (₹${totalTuitionDues.round()})'
-                                  : (monthRows.every((m) => (m['fee'] as num) == 0)
-                                      ? 'Tuition Fee Not Configured'
-                                      : 'Tuition Fees Fully Paid')),
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFD97706),
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor: Colors.grey.shade300,
-                          disabledForegroundColor: Colors.grey.shade600,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      );
-                    }()
-                  : () {
-                      final availableAddFees = unpaidAdditional.where((f) {
-                        final id = f['id'];
-                        final name = (f['fee_name'] ?? '').toString().trim().toUpperCase();
-                        return !_additionalFeeToPendingRequestId.containsKey(id) &&
-                            !_additionalFeeNameToPendingRequestId.containsKey(name);
-                      }).toList();
-                      final allPending = unpaidAdditional.isNotEmpty &&
-                          availableAddFees.isEmpty &&
-                          (_additionalFeeToPendingRequestId.isNotEmpty || _additionalFeeNameToPendingRequestId.isNotEmpty);
-
-                      return ElevatedButton.icon(
-                        onPressed: (unpaidAdditional.isEmpty || allPending)
-                            ? null
-                            : () => _openAdditionalDepositModal(
-                                  student: studentInfo,
-                                  unpaidFees: availableAddFees,
-                                ),
-                        icon: const Icon(Icons.add_card_rounded, size: 18),
-                        label: Text(
-                          allPending
-                              ? 'Additional Fees Waiting for Approval'
-                              : (unpaidAdditional.isNotEmpty
-                                  ? 'Deposit Additional Fees (₹${totalAdditionalDues.round()})'
-                                  : 'All Additional Fees Paid'),
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFD97706),
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor: Colors.grey.shade300,
-                          disabledForegroundColor: Colors.grey.shade600,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      );
-                    }(),
-            ),
-          ),
         ),
       ],
     );
@@ -4731,23 +4640,66 @@ class _DepositDialogState extends State<_DepositDialog> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                    PopupMenuButton<String>(
+                      position: PopupMenuPosition.under,
+                      offset: const Offset(0, 6),
+                      elevation: 4,
+                      shadowColor: Colors.black.withOpacity(0.12),
+                      color: Colors.white,
+                      surfaceTintColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
                       ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _paymentMethod,
-                          isExpanded: true,
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF475569)),
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
-                          items: _paymentMethods.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
-                          onChanged: (val) {
-                            if (val != null) setState(() => _paymentMethod = val);
-                          },
+                      onSelected: (val) {
+                        setState(() => _paymentMethod = val);
+                      },
+                      itemBuilder: (ctx) => _paymentMethods.map((m) {
+                        final isSelected = m == _paymentMethod;
+                        return PopupMenuItem<String>(
+                          value: m,
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: isSelected ? const Color(0xFFFEF3C7) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  m,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                    color: isSelected ? const Color(0xFFB45309) : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                if (isSelected)
+                                  const Icon(Icons.check_rounded, size: 18, color: Color(0xFFD97706)),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              _paymentMethod,
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                            ),
+                            const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF475569)),
+                          ],
                         ),
                       ),
                     ),
@@ -5610,23 +5562,66 @@ class _AdditionalDepositModalState extends State<_AdditionalDepositModal> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                    PopupMenuButton<String>(
+                      position: PopupMenuPosition.under,
+                      offset: const Offset(0, 6),
+                      elevation: 4,
+                      shadowColor: Colors.black.withOpacity(0.12),
+                      color: Colors.white,
+                      surfaceTintColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
                       ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _paymentMethod,
-                          isExpanded: true,
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF475569)),
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
-                          items: _paymentMethods.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
-                          onChanged: (val) {
-                            if (val != null) setState(() => _paymentMethod = val);
-                          },
+                      onSelected: (val) {
+                        setState(() => _paymentMethod = val);
+                      },
+                      itemBuilder: (ctx) => _paymentMethods.map((m) {
+                        final isSelected = m == _paymentMethod;
+                        return PopupMenuItem<String>(
+                          value: m,
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: isSelected ? const Color(0xFFFEF3C7) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  m,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                    color: isSelected ? const Color(0xFFB45309) : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                if (isSelected)
+                                  const Icon(Icons.check_rounded, size: 18, color: Color(0xFFD97706)),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              _paymentMethod,
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                            ),
+                            const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF475569)),
+                          ],
                         ),
                       ),
                     ),

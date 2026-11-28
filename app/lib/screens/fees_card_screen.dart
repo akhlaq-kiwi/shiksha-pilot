@@ -328,29 +328,6 @@ class _FeesCardScreenState extends State<FeesCardScreen> {
     );
   }
 
-  String _formatDate(String? dateStr) {
-    if (dateStr == null || dateStr.isEmpty || dateStr == '—' || dateStr == '-') {
-      return '—';
-    }
-    try {
-      final parts = dateStr.split(' ')[0].split('-');
-      if (parts.length != 3) return dateStr;
-      final year = parts[0];
-      final monthInt = int.parse(parts[1]);
-      final dayInt = int.parse(parts[2]);
-
-      final months = [
-        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-      ];
-      if (monthInt < 1 || monthInt > 12) return dateStr;
-      final formattedDay = dayInt.toString().padLeft(2, '0');
-      return '$formattedDay ${months[monthInt - 1]} $year';
-    } catch (e) {
-      return dateStr;
-    }
-  }
-
   Widget _buildReceiptButtons({
     required List<dynamic> payments,
     required bool isAdditional,
@@ -937,7 +914,6 @@ class _FeesCardScreenState extends State<FeesCardScreen> {
               final fee = ((item['amount'] ?? 0) as num).round();
               final paid = ((item['paid_amount'] ?? 0) as num).round();
               final rem = ((item['remaining_amount'] ?? 0) as num).round();
-              final dueDate = item['due_date'];
               final paymentId = item['id'];
               final itemPayments = (item['payments'] as List<dynamic>?) ?? [];
 
@@ -1040,9 +1016,7 @@ class _FeesCardScreenState extends State<FeesCardScreen> {
                             Text(
                               paid > 0
                                   ? 'Amount: ₹$fee  •  Paid: ₹$paid'
-                                  : (dueDate != null && dueDate.toString().isNotEmpty && dueDate.toString() != '—'
-                                      ? 'Amount: ₹$fee  •  Due: ${_formatDate(dueDate.toString())}'
-                                      : 'Amount: ₹$fee'),
+                                  : 'Amount: ₹$fee',
                               style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
                             ),
                             const SizedBox(height: 2),
