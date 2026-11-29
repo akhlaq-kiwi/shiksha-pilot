@@ -11483,12 +11483,19 @@ class SchoolAdminService extends BaseService
 
         $pendingCounts = $this->getPendingFinancialApprovals($pdo, $schoolId, $academicYearId > 0 ? $academicYearId : null);
 
+        $isArchived = ($workingYear && isset($workingYear['status']) && strtoupper($workingYear['status']) === 'ARCHIVED');
+        $isReadOnly = ($workingYear && isset($workingYear['status']) && in_array(strtoupper($workingYear['status']), ['ARCHIVED', 'DRAFT']));
+
         return [
             'reports' => $reports,
             'next_suggested_start_date' => $suggestedStartDate,
             'from_time' => $fromTimeFormatted,
             'has_previous_report' => $latestReport ? true : false,
             'academic_year_start_date' => $workingYear['start_date'] ?? null,
+            'academic_year_id' => $workingYear ? (int)$workingYear['id'] : null,
+            'academic_year_name' => $workingYear['name'] ?? null,
+            'academic_year_status' => $workingYear['status'] ?? null,
+            'is_read_only' => $isReadOnly,
             'pending_expense_count' => $pendingCounts['pending_expense_count'],
             'pending_discount_count' => $pendingCounts['pending_discount_count'],
         ];
@@ -11502,6 +11509,10 @@ class SchoolAdminService extends BaseService
         $workingYear = $this->getWorkingAcademicYear($pdo, $schoolId);
         $academicYearId = !empty($data['academic_year_id']) ? (int)$data['academic_year_id'] : ($workingYear ? (int)$workingYear['id'] : null);
         $reportStatus = !empty($data['status']) ? $data['status'] : 'Hand Over';
+
+        if (!$isSystemGenerated && $workingYear && isset($workingYear['status']) && strtoupper($workingYear['status']) === 'ARCHIVED') {
+            throw new ValidationException(['fields' => 'This academic year is archived and financially closed. No new financial previews or reports can be generated.']);
+        }
 
         if (empty($data['from_date']) || empty($data['to_date'])) {
             throw new ValidationException(['from_date' => 'From date and To date are required.']);

@@ -30,6 +30,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
   String _success = '';
   bool _isSchoolAdmin = false;
   int? _updatingReportId;
+  bool _isReadOnly = false;
 
   // Inspection date filters
   DateTime _fromDate = DateTime(DateTime.now().year, DateTime.now().month, 1);
@@ -195,11 +196,20 @@ class _RevenueScreenState extends State<RevenueScreen> {
     });
 
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedAyStatus = (prefs.getString('selected_academic_year_status') ?? '').trim().toUpperCase();
+
       final res = await widget.reportService.getFinancialReports();
       final reports = res['reports'] as List<dynamic>;
       final suggestedStart = res['next_suggested_start_date']?.toString() ?? '';
       final fromTime = res['from_time']?.toString() ?? '12:00 AM';
       final ayStart = res['academic_year_start_date']?.toString() ?? '';
+      final ayStatus = (res['academic_year_status'] ?? '').toString().trim().toUpperCase();
+      final isReadOnly = (res['is_read_only'] == true) ||
+          savedAyStatus == 'ARCHIVED' ||
+          savedAyStatus == 'DRAFT' ||
+          ayStatus == 'ARCHIVED' ||
+          ayStatus == 'DRAFT';
 
       DateTime effectiveFrom;
       if (suggestedStart.isNotEmpty) {
@@ -216,17 +226,21 @@ class _RevenueScreenState extends State<RevenueScreen> {
 
       if (mounted) {
         setState(() {
+          _isReadOnly = isReadOnly;
           _reports = reports;
           _fromTimeStr = fromTime;
           _fromDate = effectiveFrom;
           _toDate = DateTime.now();
           _isLoading = false;
+          _previewError = '';
         });
 
-        _fetchPreview(
-          fromDateStr: _toIsoDate(effectiveFrom),
-          toDateStr: _toIsoDate(DateTime.now()),
-        );
+        if (!isReadOnly) {
+          _fetchPreview(
+            fromDateStr: _toIsoDate(effectiveFrom),
+            toDateStr: _toIsoDate(DateTime.now()),
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -239,6 +253,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
   }
 
   Future<void> _fetchPreview({String? fromDateStr, String? toDateStr}) async {
+    if (_isReadOnly) return;
     final start = fromDateStr ?? _toIsoDate(_fromDate);
     final end = toDateStr ?? _toIsoDate(_toDate);
 
@@ -287,6 +302,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
   }
 
   Future<void> _onStartGenerate() async {
+    if (_isReadOnly) return;
     setState(() {
       _checkingGenerate = true;
       _error = '';
@@ -1424,6 +1440,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
   }
 
   void _showDeleteConfirmDialog(dynamic report) {
+    if (_isReadOnly) return;
     showDialog(
       context: context,
       barrierDismissible: true,
@@ -1563,6 +1580,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
   }
 
   Future<void> _handleDeleteReport(dynamic report) async {
+    if (_isReadOnly) return;
     final int reportId = int.parse(report['id'].toString());
     setState(() {
       _deletingReportId = reportId;
@@ -1754,13 +1772,18 @@ class _RevenueScreenState extends State<RevenueScreen> {
                       const SizedBox(height: 12),
                     ],
 
-                    // Card 1: Ongoing Month Inspection
-                    _buildOngoingMonthCard(),
+                    // Alerts
+                    if (_isReadOnly) ...[
+                      _buildArchivedBanner(),
+                    ] else ...[
+                      // Card 1: Ongoing Month Inspection
+                      _buildOngoingMonthCard(),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    // Card 2: Financial Statement Preview
-                    _buildPreviewCard(),
+                      // Card 2: Financial Statement Preview
+                      _buildPreviewCard(),
+                    ],
 
                     const SizedBox(height: 24),
 
@@ -1775,6 +1798,37 @@ class _RevenueScreenState extends State<RevenueScreen> {
     );
   }
 
+  Widget _buildArchivedBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFF1EAD9)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: const Center(
+        child: Text(
+          'This academic year is archived and financially closed. No new financial previews or reports can be generated.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 12.5,
+            color: Color(0xFF64748B),
+            fontWeight: FontWeight.w500,
+            height: 1.45,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildOngoingMonthCard() {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1784,7 +1838,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
         border: Border.all(color: const Color(0xFFF1EAD9)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -1977,7 +2031,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
         border: Border.all(color: const Color(0xFFF1EAD9)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -2215,10 +2269,12 @@ class _RevenueScreenState extends State<RevenueScreen> {
               border: Border.all(color: const Color(0xFFF1EAD9)),
             ),
             alignment: Alignment.center,
-            child: const Text(
-              'No financial statement history recorded. Create your first report above.',
+            child: Text(
+              _isReadOnly
+                  ? 'No financial statement history recorded for this archived academic year.'
+                  : 'No financial statement history recorded. Create your first report above.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
             ),
           )
         else
@@ -2280,7 +2336,32 @@ class _RevenueScreenState extends State<RevenueScreen> {
                   const SizedBox(width: 8),
 
                   // Status Action Badge
-                  if (isHandingOver)
+                  if (_isReadOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: (status == 'Settled' || status == 'Handed Over')
+                            ? const Color(0xFFDCFCE7)
+                            : (status == 'Rejected' ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7)),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: (status == 'Settled' || status == 'Handed Over')
+                              ? const Color(0xFF86EFAC)
+                              : (status == 'Rejected' ? const Color(0xFFFCA5A5) : const Color(0xFFFDE68A)),
+                        ),
+                      ),
+                      child: Text(
+                        status.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: (status == 'Settled' || status == 'Handed Over')
+                              ? const Color(0xFF166534)
+                              : (status == 'Rejected' ? const Color(0xFFDC2626) : const Color(0xFF92400E)),
+                        ),
+                      ),
+                    )
+                  else if (isHandingOver)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
@@ -2501,7 +2582,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
                       ),
                     ),
                   ),
-                  if (status != 'Settled') ...[
+                  if (!_isReadOnly && status != 'Settled') ...[
                     const SizedBox(width: 4),
                     isDeleting
                         ? const SizedBox(

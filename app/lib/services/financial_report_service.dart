@@ -46,6 +46,10 @@ class FinancialReportService {
         'has_previous_report': data['has_previous_report'] == true || data['has_previous_report'] == 1,
         'from_time': data['from_time']?.toString() ?? '12:00 AM',
         'academic_year_start_date': data['academic_year_start_date']?.toString() ?? '',
+        'academic_year_id': data['academic_year_id'],
+        'academic_year_name': data['academic_year_name']?.toString() ?? '',
+        'academic_year_status': data['academic_year_status']?.toString() ?? '',
+        'is_read_only': data['is_read_only'] == true || data['is_read_only'] == 1,
         'pending_expense_count': (data['pending_expense_count'] as num?)?.toInt() ?? 0,
         'pending_discount_count': (data['pending_discount_count'] as num?)?.toInt() ?? 0,
       };
