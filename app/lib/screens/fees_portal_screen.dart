@@ -222,7 +222,30 @@ class _FeesPortalScreenState extends State<FeesPortalScreen> {
       }
     }
 
-    // Process each student for all 12 academic months (consistent with student ledger)
+    // Determine academic months due up to current month (consistent with web & backend)
+    final List<String> evalMonths;
+    if (_workingAyStatus.toUpperCase() == 'ARCHIVED') {
+      evalMonths = _academicMonths;
+    } else {
+      const monthMapping = {
+        4: 0,  // April
+        5: 1,  // May
+        6: 2,  // June
+        7: 3,  // July
+        8: 4,  // August
+        9: 5,  // September
+        10: 6, // October
+        11: 7, // November
+        12: 8, // December
+        1: 9,  // January
+        2: 10, // February
+        3: 11  // March
+      };
+      final currentAcademicIdx = monthMapping[DateTime.now().month] ?? 2;
+      evalMonths = _academicMonths.sublist(0, currentAcademicIdx + 1);
+    }
+
+    // Process each student for due academic months (consistent with web & backend)
     final List<Map<String, dynamic>> processed = [];
     for (final s in _rawStudents) {
       final sId = int.tryParse(s['id']?.toString() ?? '') ?? 0;
@@ -231,9 +254,8 @@ class _FeesPortalScreenState extends State<FeesPortalScreen> {
       final configKey = '${studentAyId}_$studentClassId';
       final Map<String, dynamic> monthlyFees = configMap[configKey] ?? {};
 
-
       double outstandingDues = 0.0;
-      for (final m in _academicMonths) {
+      for (final m in evalMonths) {
         final payKey = '${sId}_${studentAyId}_$m';
         final alreadyPaid = monthlyPaidMap[payKey] ?? 0.0;
         final configuredFee = double.tryParse(monthlyFees[m]?.toString() ?? '0') ?? 0.0;
@@ -1589,6 +1611,7 @@ class _FeesPortalScreenState extends State<FeesPortalScreen> {
           studentId: studentSummary['id'],
           studentSummary: studentSummary,
           feeService: _feeService,
+          workingAyStatus: _workingAyStatus,
           onPaymentSuccess: () {
             _loadPortalData();
           },
@@ -1603,6 +1626,7 @@ void openStudentLedgerSheet({
   required int studentId,
   required Map<String, dynamic> studentSummary,
   required FeeService feeService,
+  String workingAyStatus = 'ACTIVE',
   VoidCallback? onRefreshNeeded,
 }) {
   showModalBottomSheet(
@@ -1614,6 +1638,7 @@ void openStudentLedgerSheet({
         studentId: studentId,
         studentSummary: studentSummary,
         feeService: feeService,
+        workingAyStatus: workingAyStatus,
         onPaymentSuccess: onRefreshNeeded ?? () {},
       );
     },
@@ -1628,6 +1653,7 @@ class StudentLedgerSheet extends StatefulWidget {
   final Map<String, dynamic> studentSummary;
   final FeeService feeService;
   final VoidCallback onPaymentSuccess;
+  final String workingAyStatus;
 
   const StudentLedgerSheet({
     Key? key,
@@ -1635,6 +1661,7 @@ class StudentLedgerSheet extends StatefulWidget {
     required this.studentSummary,
     required this.feeService,
     required this.onPaymentSuccess,
+    this.workingAyStatus = 'ACTIVE',
   }) : super(key: key);
 
   @override
@@ -1655,6 +1682,7 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
   int _currentUserId = 0;
   String _currentUserRole = '';
   String _currentUserName = '';
+  String _workingAyStatus = 'ACTIVE';
   int _selectedLedgerTab = 0; // 0: Monthly Tuition Fees, 1: Additional Fees
 
   static const List<String> _academicMonths = [
@@ -1665,6 +1693,7 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
   @override
   void initState() {
     super.initState();
+    _workingAyStatus = widget.workingAyStatus;
     _loadCurrentUserInfo();
     _fetchDetail();
   }
@@ -1677,6 +1706,7 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
           _currentUserId = prefs.getInt('user_id') ?? 0;
           _currentUserRole = (prefs.getString('user_role') ?? '').toUpperCase();
           _currentUserName = (prefs.getString('user_name') ?? '').trim();
+          _workingAyStatus = prefs.getString('selected_academic_year_status') ?? widget.workingAyStatus;
         });
       }
     } catch (_) {}
@@ -2046,6 +2076,29 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
         .where((f) => (f['remaining'] as double) > 0.01)
         .toList();
 
+    // Determine academic months due up to current month (consistent with web & backend)
+    final List<String> evalMonths;
+    if (_workingAyStatus.toUpperCase() == 'ARCHIVED') {
+      evalMonths = _academicMonths;
+    } else {
+      const monthMapping = {
+        4: 0,  // April
+        5: 1,  // May
+        6: 2,  // June
+        7: 3,  // July
+        8: 4,  // August
+        9: 5,  // September
+        10: 6, // October
+        11: 7, // November
+        12: 8, // December
+        1: 9,  // January
+        2: 10, // February
+        3: 11  // March
+      };
+      final currentAcademicIdx = monthMapping[DateTime.now().month] ?? 2;
+      evalMonths = _academicMonths.sublist(0, currentAcademicIdx + 1);
+    }
+
     // Compute monthly breakdown
     double totalTuitionDues = 0.0;
     final List<Map<String, dynamic>> monthRows = [];
@@ -2061,7 +2114,10 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
       });
 
       final remaining = (configuredFee - paidThisMonth).clamp(0.0, double.infinity);
-      totalTuitionDues += remaining;
+      final isDueMonth = evalMonths.contains(m);
+      if (isDueMonth) {
+        totalTuitionDues += remaining;
+      }
 
       String status = 'UNPAID';
       if (configuredFee > 0 && remaining <= 0.01) {
@@ -2076,6 +2132,7 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
         'paid': paidThisMonth.round(),
         'remaining': remaining.round(),
         'status': status,
+        'isDue': isDueMonth,
       });
     }
 
@@ -2326,9 +2383,9 @@ class _StudentLedgerSheetState extends State<StudentLedgerSheet> {
                         'Monthly Tuition Fees Breakdown',
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF1E293B)),
                       ),
-                      if (monthRows.where((m) => (m['status'] as String) != 'PAID' && (m['fee'] as num) > 0).isNotEmpty)
+                      if (monthRows.where((m) => (m['status'] as String) != 'PAID' && (m['fee'] as num) > 0 && (m['isDue'] as bool? ?? true)).isNotEmpty)
                         Text(
-                          '${monthRows.where((m) => (m['status'] as String) != 'PAID' && (m['fee'] as num) > 0).length} Unpaid',
+                          '${monthRows.where((m) => (m['status'] as String) != 'PAID' && (m['fee'] as num) > 0 && (m['isDue'] as bool? ?? true)).length} Unpaid',
                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFD97706)),
                         ),
                     ],

@@ -1875,7 +1875,7 @@ class SchoolAdminController extends BaseController
     public function getClassFeeConfigurations(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $params = $request->getQueryParams();
         $classId = isset($params['class_id']) && $params['class_id'] !== '' ? (int)$params['class_id'] : null;
@@ -1889,7 +1889,7 @@ class SchoolAdminController extends BaseController
     public function saveClassFeeConfiguration(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $body = RequestParser::body($request);
         $data = $this->service->saveClassFeeConfiguration($user, $body);
@@ -1900,7 +1900,7 @@ class SchoolAdminController extends BaseController
     public function getClassCourseFeeConfigurations(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER', 'STAFF']);
+        $this->requireFeeCollectorAccess($user);
 
         $params = $request->getQueryParams();
         $classId = isset($params['class_id']) && $params['class_id'] !== '' ? (int)$params['class_id'] : null;
@@ -1914,7 +1914,7 @@ class SchoolAdminController extends BaseController
     public function saveClassCourseFeeConfiguration(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $body = RequestParser::body($request);
         $data = $this->service->saveClassCourseFeeConfiguration($user, $body);
@@ -1925,7 +1925,7 @@ class SchoolAdminController extends BaseController
     public function lockClassFeeConfiguration(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $body = RequestParser::body($request);
         $data = $this->service->lockClassFeeConfiguration($user, $body);
@@ -2292,7 +2292,7 @@ class SchoolAdminController extends BaseController
     public function getAdditionalFeeTypes(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $data = $this->service->getAdditionalFeeTypes($user);
 
@@ -2302,7 +2302,7 @@ class SchoolAdminController extends BaseController
     public function createAdditionalFeeType(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $body = RequestParser::body($request);
         $data = $this->service->createAdditionalFeeType($user, $body);
@@ -2313,7 +2313,7 @@ class SchoolAdminController extends BaseController
     public function getAdmissionFee(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $data = $this->service->getAdmissionFeeConfig($user);
 
@@ -2323,7 +2323,7 @@ class SchoolAdminController extends BaseController
     public function createAdmissionFee(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $body = RequestParser::body($request);
         $data = $this->service->createAdmissionFee($user, $body);
@@ -2334,7 +2334,7 @@ class SchoolAdminController extends BaseController
     public function createAnnualFee(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $body = RequestParser::body($request);
         $data = $this->service->createAnnualFee($user, $body);
@@ -2345,7 +2345,7 @@ class SchoolAdminController extends BaseController
     public function updateAdditionalFeeType(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $id = (int)($args['id'] ?? 0);
         $body = RequestParser::body($request);
@@ -2357,7 +2357,7 @@ class SchoolAdminController extends BaseController
     public function deleteAdditionalFeeType(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireFeeCollectorAccess($user);
 
         $id = (int)($args['id'] ?? 0);
         $data = $this->service->deleteAdditionalFeeType($user, $id);

@@ -3999,87 +3999,154 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                 ),
                 const SizedBox(height: 6),
 
-                // Curved Class Dropdown
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.02),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
+                // Curved Class Dropdown (Opens downwards with theme styling)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final selectedGroup = _monthlySelectedShortName != null
+                        ? classGroups.firstWhere(
+                            (g) => g.name == _monthlySelectedShortName,
+                            orElse: () => classGroups.first,
+                          )
+                        : null;
+                    return PopupMenuButton<String>(
+                      position: PopupMenuPosition.under,
+                      offset: const Offset(0, 6),
+                      constraints: BoxConstraints(
+                        minWidth: constraints.maxWidth,
+                        maxWidth: constraints.maxWidth,
+                        maxHeight: 280,
                       ),
-                    ],
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _monthlySelectedShortName,
-                      isExpanded: true,
-                      borderRadius: BorderRadius.circular(14),
-                      dropdownColor: Colors.white,
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF64748B)),
-                      hint: const Text(
-                        '-- Select Class --',
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontWeight: FontWeight.normal),
+                      elevation: 4,
+                      shadowColor: Colors.black.withOpacity(0.12),
+                      color: Colors.white,
+                      surfaceTintColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
                       ),
-                      items: classGroups.map((group) {
-                        return DropdownMenuItem<String>(
-                          value: group.name,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                group.name,
-                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
-                              ),
-                              if (group.isConfigured)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFECFDF5),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFFA7F3D0)),
-                                  ),
-                                  child: const Text(
-                                    'Configured',
-                                    style: TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
+                      onSelected: (val) {
                         setState(() {
                           _monthlySelectedShortName = val;
                           _monthlyErrorMessage = '';
                           _monthlySuccessMessage = '';
-                          if (val != null) {
-                            final sel = classGroups.firstWhere((g) => g.name == val);
-                            if (sel.isConfigured && sel.config != null) {
-                              final cfg = sel.config;
-                              if (cfg['mode'] == 'SAME') {
-                                final amt = cfg['monthly_fees']?['April'] ?? cfg['same_amount'] ?? '';
-                                _monthlyAmountController.text = amt.toString().replaceAll(RegExp(r'\.00$'), '');
-                              } else if (cfg['monthly_fees'] is Map) {
-                                final fees = cfg['monthly_fees'] as Map;
-                                final firstVal = fees.values.firstWhere(
-                                  (v) => v != null && v.toString().isNotEmpty,
-                                  orElse: () => '',
-                                );
-                                _monthlyAmountController.text = firstVal.toString().replaceAll(RegExp(r'\.00$'), '');
-                              }
-                            } else {
-                              _monthlyAmountController.clear();
+                          final sel = classGroups.firstWhere((g) => g.name == val);
+                          if (sel.isConfigured && sel.config != null) {
+                            final cfg = sel.config;
+                            if (cfg['mode'] == 'SAME') {
+                              final amt = cfg['monthly_fees']?['April'] ?? cfg['same_amount'] ?? '';
+                              _monthlyAmountController.text = amt.toString().replaceAll(RegExp(r'\.00$'), '');
+                            } else if (cfg['monthly_fees'] is Map) {
+                              final fees = cfg['monthly_fees'] as Map;
+                              final firstVal = fees.values.firstWhere(
+                                (v) => v != null && v.toString().isNotEmpty,
+                                orElse: () => '',
+                              );
+                              _monthlyAmountController.text = firstVal.toString().replaceAll(RegExp(r'\.00$'), '');
                             }
+                          } else {
+                            _monthlyAmountController.clear();
                           }
                         });
                       },
-                    ),
-                  ),
+                      itemBuilder: (ctx) => classGroups.map((group) {
+                        final isSelected = group.name == _monthlySelectedShortName;
+                        return PopupMenuItem<String>(
+                          value: group.name,
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: isSelected ? const Color(0xFFFEF3C7) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      group.name,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                        color: isSelected ? const Color(0xFFB45309) : const Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                    if (isSelected) ...[
+                                      const SizedBox(width: 8),
+                                      const Icon(Icons.check_rounded, size: 16, color: Color(0xFFD97706)),
+                                    ],
+                                  ],
+                                ),
+                                if (group.isConfigured)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFECFDF5),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: const Color(0xFFA7F3D0)),
+                                    ),
+                                    child: const Text(
+                                      'Configured',
+                                      style: TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.02),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  _monthlySelectedShortName ?? '-- Select Class --',
+                                  style: TextStyle(
+                                    color: _monthlySelectedShortName != null ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                                    fontSize: 13,
+                                    fontWeight: _monthlySelectedShortName != null ? FontWeight.w600 : FontWeight.normal,
+                                  ),
+                                ),
+                                if (selectedGroup != null && selectedGroup.isConfigured) ...[
+                                  const SizedBox(width: 10),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFECFDF5),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: const Color(0xFFA7F3D0)),
+                                    ),
+                                    child: const Text(
+                                      'Configured',
+                                      style: TextStyle(color: Color(0xFF059669), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF64748B)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
 
                 const SizedBox(height: 18),
@@ -4712,77 +4779,144 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                 ),
                 const SizedBox(height: 6),
 
-                // Curved Class Dropdown
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.02),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
+                // Curved Class Dropdown (Opens downwards with theme styling)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final selectedGroup = _courseSelectedShortName != null
+                        ? classGroups.firstWhere(
+                            (g) => g.name == _courseSelectedShortName,
+                            orElse: () => classGroups.first,
+                          )
+                        : null;
+                    return PopupMenuButton<String>(
+                      position: PopupMenuPosition.under,
+                      offset: const Offset(0, 6),
+                      constraints: BoxConstraints(
+                        minWidth: constraints.maxWidth,
+                        maxWidth: constraints.maxWidth,
+                        maxHeight: 280,
                       ),
-                    ],
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _courseSelectedShortName,
-                      isExpanded: true,
-                      borderRadius: BorderRadius.circular(14),
-                      dropdownColor: Colors.white,
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF64748B)),
-                      hint: const Text(
-                        '-- Select Class --',
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontWeight: FontWeight.normal),
+                      elevation: 4,
+                      shadowColor: Colors.black.withOpacity(0.12),
+                      color: Colors.white,
+                      surfaceTintColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: const BorderSide(color: Color(0xFFE2E8F0)),
                       ),
-                      items: classGroups.map((group) {
-                        return DropdownMenuItem<String>(
-                          value: group.name,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                group.name,
-                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
-                              ),
-                              if (group.isConfigured)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFECFDF5),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFFA7F3D0)),
-                                  ),
-                                  child: const Text(
-                                    'Configured',
-                                    style: TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
+                      onSelected: (val) {
                         setState(() {
                           _courseSelectedShortName = val;
                           _courseErrorMessage = '';
                           _courseSuccessMessage = '';
-                          if (val != null) {
-                            final sel = classGroups.firstWhere((g) => g.name == val);
-                            if (sel.isConfigured && sel.config != null) {
-                              final amt = sel.config['amount'] ?? '';
-                              _courseAmountController.text = amt.toString().replaceAll(RegExp(r'\.00$'), '');
-                            } else {
-                              _courseAmountController.clear();
-                            }
+                          final sel = classGroups.firstWhere((g) => g.name == val);
+                          if (sel.isConfigured && sel.config != null) {
+                            final amt = sel.config['amount'] ?? '';
+                            _courseAmountController.text = amt.toString().replaceAll(RegExp(r'\.00$'), '');
+                          } else {
+                            _courseAmountController.clear();
                           }
                         });
                       },
-                    ),
-                  ),
+                      itemBuilder: (ctx) => classGroups.map((group) {
+                        final isSelected = group.name == _courseSelectedShortName;
+                        return PopupMenuItem<String>(
+                          value: group.name,
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: isSelected ? const Color(0xFFFEF3C7) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      group.name,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                        color: isSelected ? const Color(0xFFB45309) : const Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                    if (isSelected) ...[
+                                      const SizedBox(width: 8),
+                                      const Icon(Icons.check_rounded, size: 16, color: Color(0xFFD97706)),
+                                    ],
+                                  ],
+                                ),
+                                if (group.isConfigured)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFECFDF5),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: const Color(0xFFA7F3D0)),
+                                    ),
+                                    child: const Text(
+                                      'Configured',
+                                      style: TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.02),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  _courseSelectedShortName ?? '-- Select Class --',
+                                  style: TextStyle(
+                                    color: _courseSelectedShortName != null ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                                    fontSize: 13,
+                                    fontWeight: _courseSelectedShortName != null ? FontWeight.w600 : FontWeight.normal,
+                                  ),
+                                ),
+                                if (selectedGroup != null && selectedGroup.isConfigured) ...[
+                                  const SizedBox(width: 10),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFECFDF5),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: const Color(0xFFA7F3D0)),
+                                    ),
+                                    child: const Text(
+                                      'Configured',
+                                      style: TextStyle(color: Color(0xFF059669), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF64748B)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
 
                 const SizedBox(height: 18),
