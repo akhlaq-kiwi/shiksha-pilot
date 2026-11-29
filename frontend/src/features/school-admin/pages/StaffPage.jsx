@@ -1846,43 +1846,56 @@ export default function StaffPage() {
                       )}
                     </div>
 
-                    {!isReadOnly && (
-                      <div className="absolute top-3 right-3 z-10" onClick={(e) => e.stopPropagation()}>
-                        <DropdownMenu>
-                          <DropdownItem onClick={() => { setSelectedTeacherId(t.id); setView('details'); }}>
-                            View Details
+                    <div className="absolute top-3 right-3 z-10" onClick={(e) => e.stopPropagation()}>
+                      <DropdownMenu
+                        trigger={
+                          <button
+                            type="button"
+                            className="flex items-center justify-center rounded-lg p-1.5 text-text-muted hover:text-text-primary hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                            title="Actions"
+                          >
+                            <MoreVertical className="h-4.5 w-4.5" />
+                          </button>
+                        }
+                      >
+                        <DropdownItem onClick={() => { setSelectedTeacherId(t.id); setView('details'); }}>
+                          View Details
+                        </DropdownItem>
+                        {!isReadOnly && (
+                          <DropdownItem onClick={() => handleEditClick(t)}>
+                            Edit Profile
                           </DropdownItem>
+                        )}
+                        <DropdownItem onClick={() => {
+                          setSelectedTeacherForIdCard(t.id);
+                          setView('identity-cards');
+                        }}>
+                          Identity Card
+                        </DropdownItem>
+                        {isSchoolAdmin && !isReadOnly && (
                           <DropdownItem onClick={() => {
-                            setSelectedTeacherForIdCard(t.id);
-                            setView('identity-cards');
+                            openPrincipalModal(t, isPrincipal ? 'unassign' : 'assign');
                           }}>
-                            Identity Card
+                            {isPrincipal ? 'Unassign Principal' : 'Principal'}
                           </DropdownItem>
-                          {isSchoolAdmin && (
-                            <DropdownItem onClick={() => {
-                              openPrincipalModal(t, isPrincipal ? 'unassign' : 'assign');
-                            }}>
-                              {isPrincipal ? 'Unassign Principal' : 'Principal'}
-                            </DropdownItem>
-                          )}
-                          {isSchoolAdmin && (
-                            <DropdownItem onClick={() => {
-                              openFeeCollectorModal(t, isFeeCollector ? 'unassign' : 'assign');
-                            }}>
-                              {isFeeCollector ? 'Unassign Fee Collector' : 'Fee Collector'}
-                            </DropdownItem>
-                          )}
-                          {canViewCredentials && (
-                            <DropdownItem onClick={() => {
-                              setCredentialsTarget(t);
-                              setIsCredentialsOpen(true);
-                            }}>
-                              Credentials
-                            </DropdownItem>
-                          )}
-                        </DropdownMenu>
-                      </div>
-                    )}
+                        )}
+                        {isSchoolAdmin && !isReadOnly && (
+                          <DropdownItem onClick={() => {
+                            openFeeCollectorModal(t, isFeeCollector ? 'unassign' : 'assign');
+                          }}>
+                            {isFeeCollector ? 'Unassign Fee Collector' : 'Fee Collector'}
+                          </DropdownItem>
+                        )}
+                        {canViewCredentials && (
+                          <DropdownItem onClick={() => {
+                            setCredentialsTarget(t);
+                            setIsCredentialsOpen(true);
+                          }}>
+                            Credentials
+                          </DropdownItem>
+                        )}
+                      </DropdownMenu>
+                    </div>
 
                     <div className="flex flex-col items-center w-full">
                       {/* Photo / Avatar */}
