@@ -2336,32 +2336,7 @@ class _RevenueScreenState extends State<RevenueScreen> {
                   const SizedBox(width: 8),
 
                   // Status Action Badge
-                  if (_isReadOnly)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: (status == 'Settled' || status == 'Handed Over')
-                            ? const Color(0xFFDCFCE7)
-                            : (status == 'Rejected' ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7)),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: (status == 'Settled' || status == 'Handed Over')
-                              ? const Color(0xFF86EFAC)
-                              : (status == 'Rejected' ? const Color(0xFFFCA5A5) : const Color(0xFFFDE68A)),
-                        ),
-                      ),
-                      child: Text(
-                        status.toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: (status == 'Settled' || status == 'Handed Over')
-                              ? const Color(0xFF166534)
-                              : (status == 'Rejected' ? const Color(0xFFDC2626) : const Color(0xFF92400E)),
-                        ),
-                      ),
-                    )
-                  else if (isHandingOver)
+                  if (isHandingOver)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
@@ -2403,22 +2378,25 @@ class _RevenueScreenState extends State<RevenueScreen> {
                         ],
                       ),
                     )
-                  else if (_isSchoolAdmin) ...[
-                    // School Admin View
-                    if (status == 'Hand Over')
-                      Container(
+                  else if (status == 'Hand Over')
+                    InkWell(
+                      onTap: () => _showHandOverConfirmDialog(r),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
                           color: const Color(0xFFFEF3C7),
                           borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFFFDE68A)),
+                          border: Border.all(color: const Color(0xFFF59E0B)),
                         ),
                         child: const Text(
-                          'AWAITING HANDOVER',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
+                          'HAND OVER',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFFB45309)),
                         ),
-                      )
-                    else if (status == 'Pending' || status == 'Request Sent')
+                      ),
+                    )
+                  else if (status == 'Pending' || status == 'Request Sent') ...[
+                    if (_isSchoolAdmin)
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -2470,21 +2448,37 @@ class _RevenueScreenState extends State<RevenueScreen> {
                           ),
                         ],
                       )
-                    else if (status == 'Settled' || status == 'Handed Over')
+                    else
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFDCFCE7),
+                          color: const Color(0xFFFEF3C7),
                           borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF86EFAC)),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
                         ),
                         child: const Text(
-                          'SETTLED',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
+                          'PENDING APPROVAL',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
                         ),
-                      )
-                    else if (status == 'Rejected')
-                      Container(
+                      ),
+                  ] else if (status == 'Settled' || status == 'Handed Over')
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDCFCE7),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFF86EFAC)),
+                      ),
+                      child: const Text(
+                        'SETTLED',
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
+                      ),
+                    )
+                  else if (status == 'Rejected')
+                    InkWell(
+                      onTap: () => _showHandOverConfirmDialog(r),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
                           color: const Color(0xFFFEE2E2),
@@ -2495,70 +2489,8 @@ class _RevenueScreenState extends State<RevenueScreen> {
                           'REJECTED',
                           style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFDC2626)),
                         ),
-                      )
-                  ] else ...[
-                    // Fee Collector View
-                    if (status == 'Hand Over')
-                      InkWell(
-                        onTap: () => _showHandOverConfirmDialog(r),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: const Color(0xFFF59E0B)),
-                          ),
-                          child: const Text(
-                            'HAND OVER',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFFB45309)),
-                          ),
-                        ),
-                      )
-                    else if (status == 'Pending' || status == 'Request Sent')
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFFFDE68A)),
-                        ),
-                        child: const Text(
-                          'PENDING',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
-                        ),
-                      )
-                    else if (status == 'Settled' || status == 'Handed Over')
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDCFCE7),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF86EFAC)),
-                        ),
-                        child: const Text(
-                          'SETTLED',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
-                        ),
-                      )
-                    else if (status == 'Rejected')
-                      InkWell(
-                        onTap: () => _showHandOverConfirmDialog(r),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFEE2E2),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: const Color(0xFFFCA5A5)),
-                          ),
-                          child: const Text(
-                            'REJECTED',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFDC2626)),
-                          ),
-                        ),
                       ),
-                  ],
+                    ),
                 ],
               ),
 

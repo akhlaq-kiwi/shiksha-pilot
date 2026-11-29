@@ -431,6 +431,26 @@ export default function FinancialReportsPage() {
     }
   };
 
+  const handleUpdateReportStatus = async (report, newStatus) => {
+    setSubmitting(true);
+    setError('');
+    setSuccess('');
+    try {
+      await schoolService.updateFinancialReportStatus(report.id, { status: newStatus });
+      setSuccess(newStatus === 'Settled'
+        ? `Financial report ${report.report_id} approved successfully.`
+        : `Financial report ${report.report_id} marked as rejected.`
+      );
+      await loadReports();
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || `Failed to update report status to ${newStatus}.`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       
@@ -645,9 +665,27 @@ export default function FinancialReportsPage() {
                           Hand Over
                         </button>
                       ) : (r.status === 'Pending' || r.status === 'Request Sent') ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-bold uppercase border bg-amber-500/15 text-amber-800 border-amber-500/30 font-sans">
-                          Pending
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase border bg-amber-500/15 text-amber-800 border-amber-500/30 font-sans">
+                            Pending
+                          </span>
+                          <button
+                            onClick={() => handleUpdateReportStatus(r, 'Settled')}
+                            disabled={submitting}
+                            title="Approve Report"
+                            className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase border bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 font-sans cursor-pointer shadow-2xs"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            onClick={() => handleUpdateReportStatus(r, 'Rejected')}
+                            disabled={submitting}
+                            title="Reject Report"
+                            className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase border bg-red-100 text-red-600 border-red-300 hover:bg-red-200 font-sans cursor-pointer shadow-2xs"
+                          >
+                            Reject
+                          </button>
+                        </div>
                       ) : (r.status === 'Handed Over' || r.status === 'Settled') ? (
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-bold uppercase border bg-emerald-500/10 text-emerald-700 border-emerald-500/30 font-sans">
                           Settled
