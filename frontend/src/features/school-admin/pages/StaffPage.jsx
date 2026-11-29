@@ -318,6 +318,20 @@ const getVisibleMonths = (joiningDateStr, workingYearStartStr) => {
 export default function StaffPage() {
   const { user: authUser, role: authRole } = useAuth();
   const isSchoolAdmin = (authRole?.toString().toUpperCase() === 'SCHOOL_ADMIN' || authUser?.role?.toString().toUpperCase() === 'SCHOOL_ADMIN');
+  const currentUserIsPrincipal = !isSchoolAdmin && (
+    authRole?.toString().toUpperCase() === 'PRINCIPAL' ||
+    authUser?.role?.toString().toUpperCase() === 'PRINCIPAL' ||
+    authUser?.is_principal === 1 ||
+    authUser?.is_principal === true ||
+    authUser?.is_principal === '1'
+  );
+  const currentUserIsFeeCollector = !isSchoolAdmin && (
+    authRole?.toString().toUpperCase() === 'FEE_COLLECTOR' ||
+    authUser?.role?.toString().toUpperCase() === 'FEE_COLLECTOR' ||
+    authUser?.is_fee_collector === 1 ||
+    authUser?.is_fee_collector === true ||
+    authUser?.is_fee_collector === '1'
+  );
   const { currentYear, isReadOnly, isDraft } = useAcademicYear();
   const [searchParams] = useSearchParams();
   const [view, setView] = useState('list'); // 'list', 'details', 'identity-cards'
@@ -1802,6 +1816,10 @@ export default function StaffPage() {
               {sortedStaff.map(t => {
                 const isPrincipal = (t.role && String(t.role).toUpperCase() === 'PRINCIPAL') || t.is_principal === 1 || t.is_principal === true;
                 const isFeeCollector = t.is_fee_collector === 1 || t.is_fee_collector === true;
+                const canViewCredentials = isSchoolAdmin || !(
+                  (currentUserIsPrincipal && isFeeCollector) ||
+                  (currentUserIsFeeCollector && isPrincipal)
+                );
                 return (
                   <div 
                     key={t.id}
@@ -1854,12 +1872,14 @@ export default function StaffPage() {
                               {isFeeCollector ? 'Unassign Fee Collector' : 'Fee Collector'}
                             </DropdownItem>
                           )}
-                          <DropdownItem onClick={() => {
-                            setCredentialsTarget(t);
-                            setIsCredentialsOpen(true);
-                          }}>
-                            Credentials
-                          </DropdownItem>
+                          {canViewCredentials && (
+                            <DropdownItem onClick={() => {
+                              setCredentialsTarget(t);
+                              setIsCredentialsOpen(true);
+                            }}>
+                              Credentials
+                            </DropdownItem>
+                          )}
                         </DropdownMenu>
                       </div>
                     )}

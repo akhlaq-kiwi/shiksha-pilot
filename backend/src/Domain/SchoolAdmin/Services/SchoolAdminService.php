@@ -4829,14 +4829,14 @@ class SchoolAdminService extends BaseService
                         exit_date, current_address_line, current_city, current_state, current_country,
                         current_pin_code, permanent_address_line, permanent_city, permanent_state,
                         permanent_country, permanent_pin_code, same_as_current, assigned_periods, max_periods,
-                        academic_year_id, parent_occupation, is_principal, is_fee_collector
+                        academic_year_id, is_principal, is_fee_collector
                     ) VALUES (
                         :school_id, :name, :employee_id, :role, :department, :phone, :email, 'ACTIVE',
                         :salary, :joining_date, :photo_path, :father_name, :mother_name, :emergency_phone,
                         :exit_date, :current_address_line, :current_city, :current_state, :current_country,
                         :current_pin_code, :permanent_address_line, :permanent_city, :permanent_state,
                         :permanent_country, :permanent_pin_code, :same_as_current, 0, :max_periods,
-                        :academic_year_id, :parent_occupation, :is_principal, :is_fee_collector
+                        :academic_year_id, :is_principal, :is_fee_collector
                     )
                 ");
 
@@ -4888,7 +4888,6 @@ class SchoolAdminService extends BaseService
                         ':same_as_current'        => $as['same_as_current'],
                         ':max_periods'            => $as['max_periods'] ?? 8,
                         ':academic_year_id'       => $newYearId,
-                        ':parent_occupation'      => $as['parent_occupation'] ?? null,
                         ':is_principal'           => (int)($as['is_principal'] ?? 0),
                         ':is_fee_collector'       => (int)($as['is_fee_collector'] ?? 0)
                     ]);
@@ -21286,12 +21285,29 @@ Only approve the settlement after reviewing all financial records.
         $role = strtoupper($role);
 
         if ($role === 'TEACHER') {
-            $stmt = $pdo->prepare("SELECT phone, name FROM staff WHERE id = :id AND school_id = :sid LIMIT 1");
+            $stmt = $pdo->prepare("SELECT phone, name, role, is_principal, is_fee_collector FROM staff WHERE id = :id AND school_id = :sid LIMIT 1");
             $stmt->execute(['id' => $id, 'sid' => $schoolId]);
             $staff = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!$staff) {
                 throw new NotFoundException('Teacher not found in this school.');
             }
+
+            $targetIsPrincipal = (strtoupper((string)($staff['role'] ?? '')) === 'PRINCIPAL') || ((int)($staff['is_principal'] ?? 0) === 1);
+            $targetIsFeeCollector = ((int)($staff['is_fee_collector'] ?? 0) === 1);
+
+            $callerIsAdmin = in_array(strtoupper((string)($user['role'] ?? '')), ['SCHOOL_ADMIN', 'SUPER_ADMIN'], true);
+            if (!$callerIsAdmin) {
+                $callerIsPrincipal = (strtoupper((string)($user['role'] ?? '')) === 'PRINCIPAL') || $this->isPrincipal($user);
+                $callerIsFeeCollector = $this->isFeeCollector($user);
+
+                if ($callerIsPrincipal && $targetIsFeeCollector) {
+                    throw new ForbiddenException('Access Denied: Principal cannot view Fee Collector credentials.');
+                }
+                if ($callerIsFeeCollector && $targetIsPrincipal) {
+                    throw new ForbiddenException('Access Denied: Fee Collector cannot view Principal credentials.');
+                }
+            }
+
             $phone = $staff['phone'] ?? '';
             $userRole = 'TEACHER';
         } else if ($role === 'PARENT' || $role === 'STUDENT') {
@@ -21340,12 +21356,29 @@ Only approve the settlement after reviewing all financial records.
         $id = (int)$data['id'];
 
         if ($role === 'TEACHER') {
-            $stmt = $pdo->prepare("SELECT phone, name FROM staff WHERE id = :id AND school_id = :sid LIMIT 1");
+            $stmt = $pdo->prepare("SELECT phone, name, role, is_principal, is_fee_collector FROM staff WHERE id = :id AND school_id = :sid LIMIT 1");
             $stmt->execute(['id' => $id, 'sid' => $schoolId]);
             $staff = $stmt->fetch(\PDO::FETCH_ASSOC);
             if (!$staff) {
                 throw new NotFoundException('Teacher not found in this school.');
             }
+
+            $targetIsPrincipal = (strtoupper((string)($staff['role'] ?? '')) === 'PRINCIPAL') || ((int)($staff['is_principal'] ?? 0) === 1);
+            $targetIsFeeCollector = ((int)($staff['is_fee_collector'] ?? 0) === 1);
+
+            $callerIsAdmin = in_array(strtoupper((string)($user['role'] ?? '')), ['SCHOOL_ADMIN', 'SUPER_ADMIN'], true);
+            if (!$callerIsAdmin) {
+                $callerIsPrincipal = (strtoupper((string)($user['role'] ?? '')) === 'PRINCIPAL') || $this->isPrincipal($user);
+                $callerIsFeeCollector = $this->isFeeCollector($user);
+
+                if ($callerIsPrincipal && $targetIsFeeCollector) {
+                    throw new ForbiddenException('Access Denied: Principal cannot update Fee Collector credentials.');
+                }
+                if ($callerIsFeeCollector && $targetIsPrincipal) {
+                    throw new ForbiddenException('Access Denied: Fee Collector cannot update Principal credentials.');
+                }
+            }
+
             $phone = trim((string)($staff['phone'] ?? ''));
             $name = $staff['name'] ?? '';
             $userRole = 'TEACHER';

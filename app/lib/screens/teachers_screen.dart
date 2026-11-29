@@ -53,6 +53,9 @@ class _TeachersScreenState extends State<TeachersScreen> {
     return role == 'SCHOOL_ADMIN' || role == 'SUPER_ADMIN' || role.contains('ADMIN');
   }
 
+  bool get _currentUserIsPrincipal => !_isSchoolAdmin && (widget.isPrincipal || widget.userRole.toUpperCase() == 'PRINCIPAL');
+  bool get _currentUserIsFeeCollector => !_isSchoolAdmin && (widget.isFeeCollector || widget.userRole.toUpperCase() == 'FEE_COLLECTOR');
+
   final TextEditingController _searchController = TextEditingController();
 
   @override
@@ -465,6 +468,11 @@ class _TeachersScreenState extends State<TeachersScreen> {
         t['is_fee_collector'] == true ||
         t['is_fee_collector'] == '1';
 
+    final bool canViewCredentials = _isSchoolAdmin || !(
+      (_currentUserIsPrincipal && isFeeCollector) ||
+      (_currentUserIsFeeCollector && isPrincipal)
+    );
+
     final String name = (t['name'] ?? 'Teacher').toString();
     final String dept = (t['department'] ?? 'General').toString();
     final String photoPath = (t['photo_path'] ?? '').toString();
@@ -598,16 +606,17 @@ class _TeachersScreenState extends State<TeachersScreen> {
                           ),
                         ),
                       ],
-                      const PopupMenuItem(
-                        value: 'credentials',
-                        child: Row(
-                          children: [
-                            Icon(Icons.lock_reset_rounded, size: 16, color: Color(0xFF4F46E5)),
-                            SizedBox(width: 8),
-                            Text('Credentials', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
-                          ],
+                      if (canViewCredentials)
+                        const PopupMenuItem(
+                          value: 'credentials',
+                          child: Row(
+                            children: [
+                              Icon(Icons.lock_reset_rounded, size: 16, color: Color(0xFF4F46E5)),
+                              SizedBox(width: 8),
+                              Text('Credentials', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ],
@@ -767,7 +776,20 @@ class _TeachersScreenState extends State<TeachersScreen> {
         _openRoleAssignmentDialog(t, 'Fee Collector', isFeeCollector ? 'unassign' : 'assign');
         break;
       case 'credentials':
-        _openCredentialsDialog(t);
+        final isPrincipal = (t['role']?.toString().toUpperCase() == 'PRINCIPAL') ||
+            t['is_principal'] == 1 ||
+            t['is_principal'] == true ||
+            t['is_principal'] == '1';
+        final isFeeCollector = t['is_fee_collector'] == 1 ||
+            t['is_fee_collector'] == true ||
+            t['is_fee_collector'] == '1';
+        final canViewCredentials = _isSchoolAdmin || !(
+          (_currentUserIsPrincipal && isFeeCollector) ||
+          (_currentUserIsFeeCollector && isPrincipal)
+        );
+        if (canViewCredentials) {
+          _openCredentialsDialog(t);
+        }
         break;
     }
   }

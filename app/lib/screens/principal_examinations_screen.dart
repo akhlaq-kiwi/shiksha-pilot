@@ -4219,39 +4219,31 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
   }
 
   DateTime? _getExamMinStartDate(dynamic targetTest, dynamic parentTerm) {
-    List<dynamic> siblings = [];
-    if (parentTerm != null && parentTerm['sub_tests'] is List) {
-      siblings = List<dynamic>.from(parentTerm['sub_tests']);
-    } else if (_exams.isNotEmpty) {
-      final targetId = targetTest['id']?.toString();
-      for (final ex in _exams) {
-        if (ex['sub_tests'] is List) {
-          final subs = ex['sub_tests'] as List;
-          if (subs.any((s) => s['id']?.toString() == targetId)) {
-            siblings = List<dynamic>.from(subs);
-            break;
-          }
-        }
+    // 1. Gather all sub-tests across all exams sequentially
+    final allTests = _getAllSubTests();
+    final targetId = targetTest['id']?.toString();
+    int targetIdx = targetId != null ? allTests.indexWhere((e) => e['id']?.toString() == targetId) : -1;
+
+    List<dynamic> testsList = allTests;
+    if (targetIdx == -1) {
+      if (parentTerm != null && parentTerm['sub_tests'] is List) {
+        testsList = List<dynamic>.from(parentTerm['sub_tests']);
+        targetIdx = targetId != null ? testsList.indexWhere((e) => e['id']?.toString() == targetId) : -1;
       }
     }
 
-    if (siblings.isEmpty) return null;
+    if (testsList.isEmpty) return null;
 
-    final targetId = targetTest['id']?.toString();
-    final targetIdx = targetId != null ? siblings.indexWhere((e) => e['id']?.toString() == targetId) : -1;
-
-    final preceding = siblings.where((e) {
-      final idx = siblings.indexOf(e);
+    final preceding = testsList.where((e) {
+      final idx = testsList.indexOf(e);
       final isBefore = (targetIdx == -1 || idx < targetIdx) && e['id']?.toString() != targetId;
-      final hasEnd = (e['end_date'] ?? '').toString().trim().isNotEmpty;
+      final hasEnd = (e['end_date'] ?? '').toString().trim().isNotEmpty || (e['start_date'] ?? '').toString().trim().isNotEmpty;
       return isBefore && hasEnd;
     }).toList();
 
-    if (preceding.isEmpty) return null;
-
     DateTime? latestEndDate;
     for (final e in preceding) {
-      final ed = (e['end_date'] ?? '').toString().trim();
+      final ed = (e['end_date'] ?? e['start_date'] ?? '').toString().trim();
       final dt = _parseDmyOrIsoDate(ed);
       if (dt != null) {
         if (latestEndDate == null || dt.isAfter(latestEndDate)) {
@@ -4260,36 +4252,49 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
       }
     }
 
-    if (latestEndDate == null) return null;
-    return latestEndDate.add(const Duration(days: 1));
-  }
+    DateTime? minAllowed;
+    if (latestEndDate != null) {
+      minAllowed = latestEndDate.add(const Duration(days: 1));
+    }
 
-  DateTime? _getExamMaxEndDate(dynamic targetTest, dynamic parentTerm) {
-    List<dynamic> siblings = [];
-    if (parentTerm != null && parentTerm['sub_tests'] is List) {
-      siblings = List<dynamic>.from(parentTerm['sub_tests']);
-    } else if (_exams.isNotEmpty) {
-      final targetId = targetTest['id']?.toString();
-      for (final ex in _exams) {
-        if (ex['sub_tests'] is List) {
-          final subs = ex['sub_tests'] as List;
-          if (subs.any((s) => s['id']?.toString() == targetId)) {
-            siblings = List<dynamic>.from(subs);
-            break;
-          }
-        }
+    // Always require future date (today or onwards) across all tests
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (minAllowed == null || today.isAfter(minAllowed)) {
+      minAllowed = today;
+    }
+
+    // If target already has an existing start_date that is earlier (viewing/editing existing test), preserve it
+    final existingStartStr = (targetTest['start_date'] ?? '').toString().trim();
+    if (existingStartStr.isNotEmpty) {
+      final existingStart = _parseDmyOrIsoDate(existingStartStr);
+      if (existingStart != null && existingStart.isBefore(minAllowed)) {
+        minAllowed = existingStart;
       }
     }
 
-    if (siblings.isEmpty) return null;
+    return minAllowed;
+  }
 
+  DateTime? _getExamMaxEndDate(dynamic targetTest, dynamic parentTerm) {
+    // 1. Gather all sub-tests across all exams sequentially
+    final allTests = _getAllSubTests();
     final targetId = targetTest['id']?.toString();
-    final targetIdx = targetId != null ? siblings.indexWhere((e) => e['id']?.toString() == targetId) : -1;
-    if (targetIdx == -1) return null;
+    int targetIdx = targetId != null ? allTests.indexWhere((e) => e['id']?.toString() == targetId) : -1;
 
-    final succeeding = siblings.where((e) {
-      final idx = siblings.indexOf(e);
-      final isAfter = idx > targetIdx && e['id']?.toString() != targetId;
+    List<dynamic> testsList = allTests;
+    if (targetIdx == -1) {
+      if (parentTerm != null && parentTerm['sub_tests'] is List) {
+        testsList = List<dynamic>.from(parentTerm['sub_tests']);
+        targetIdx = targetId != null ? testsList.indexWhere((e) => e['id']?.toString() == targetId) : -1;
+      }
+    }
+
+    if (testsList.isEmpty) return null;
+
+    final succeeding = testsList.where((e) {
+      final idx = testsList.indexOf(e);
+      final isAfter = (targetIdx != -1 && idx > targetIdx) && e['id']?.toString() != targetId;
       final hasStart = (e['start_date'] ?? '').toString().trim().isNotEmpty;
       return isAfter && hasStart;
     }).toList();

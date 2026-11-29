@@ -1323,29 +1323,38 @@ export default function ExamsPage() {
   };
 
   const getExamMinStartDate = (targetExamId, examsList = [], explicitParentId = null) => {
-    let siblings = [];
+    const isCBSEClassic = (examsList || []).some(e => e.sub_tests && Array.isArray(e.sub_tests));
+    let allSubTests = [];
+    if (isCBSEClassic) {
+      allSubTests = (examsList || []).flatMap(e => e.sub_tests || []);
+    }
 
-    let parentId = explicitParentId;
-    if (!parentId && targetExamId) {
-      for (const ex of (examsList || [])) {
-        if (Number(ex.id) === Number(targetExamId)) {
-          parentId = ex.parent_id || null;
-          break;
-        }
-        if (ex.sub_tests) {
-          const foundSub = ex.sub_tests.find(s => Number(s.id) === Number(targetExamId));
-          if (foundSub) {
-            parentId = foundSub.parent_id || ex.id;
+    let siblings = [];
+    if (allSubTests.length > 0 && targetExamId && allSubTests.some(s => Number(s.id) === Number(targetExamId))) {
+      siblings = allSubTests;
+    } else {
+      let parentId = explicitParentId;
+      if (!parentId && targetExamId) {
+        for (const ex of (examsList || [])) {
+          if (Number(ex.id) === Number(targetExamId)) {
+            parentId = ex.parent_id || null;
             break;
+          }
+          if (ex.sub_tests) {
+            const foundSub = ex.sub_tests.find(s => Number(s.id) === Number(targetExamId));
+            if (foundSub) {
+              parentId = foundSub.parent_id || ex.id;
+              break;
+            }
           }
         }
       }
-    }
 
-    if (parentId) {
-      siblings = getSubTestsForParent(parentId, examsList);
-    } else {
-      siblings = (examsList || []).filter(e => !e.parent_id);
+      if (parentId) {
+        siblings = getSubTestsForParent(parentId, examsList);
+      } else {
+        siblings = (examsList || []).filter(e => !e.parent_id);
+      }
     }
 
     const sorted = [...siblings].sort((a, b) => {
@@ -1357,40 +1366,68 @@ export default function ExamsPage() {
 
     const targetIdx = targetExamId ? sorted.findIndex(e => Number(e.id) === Number(targetExamId)) : sorted.length;
     
-    const preceding = sorted.filter((e, idx) => (targetIdx === -1 || idx < targetIdx) && Number(e.id) !== Number(targetExamId) && e.end_date);
-    if (preceding.length === 0) return null;
-
-    const latestEndDate = preceding.reduce((max, e) => (e.end_date > max ? e.end_date : max), '');
-    if (!latestEndDate) return null;
-
-    const dayAfter = addDays(latestEndDate, 1);
-    return dayAfter;
-  };
-
-  const getExamMaxEndDate = (targetExamId, examsList = [], explicitParentId = null) => {
-    let siblings = [];
-
-    let parentId = explicitParentId;
-    if (!parentId && targetExamId) {
-      for (const ex of (examsList || [])) {
-        if (Number(ex.id) === Number(targetExamId)) {
-          parentId = ex.parent_id || null;
-          break;
-        }
-        if (ex.sub_tests) {
-          const foundSub = ex.sub_tests.find(s => Number(s.id) === Number(targetExamId));
-          if (foundSub) {
-            parentId = foundSub.parent_id || ex.id;
-            break;
-          }
-        }
+    const preceding = sorted.filter((e, idx) => (targetIdx === -1 || idx < targetIdx) && Number(e.id) !== Number(targetExamId) && (e.end_date || e.start_date));
+    
+    let minDate = null;
+    if (preceding.length > 0) {
+      const latestEndDate = preceding.reduce((max, e) => {
+        const d = e.end_date || e.start_date;
+        return (d > max ? d : max);
+      }, '');
+      if (latestEndDate) {
+        minDate = addDays(latestEndDate, 1);
       }
     }
 
-    if (parentId) {
-      siblings = getSubTestsForParent(parentId, examsList);
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    if (!minDate || todayStr > minDate) {
+      minDate = todayStr;
+    }
+
+    // Preserve existing earlier start_date when editing an already scheduled test
+    if (targetExamId) {
+      const current = sorted.find(e => Number(e.id) === Number(targetExamId));
+      if (current && current.start_date && current.start_date < minDate) {
+        minDate = current.start_date;
+      }
+    }
+
+    return minDate;
+  };
+
+  const getExamMaxEndDate = (targetExamId, examsList = [], explicitParentId = null) => {
+    const isCBSEClassic = (examsList || []).some(e => e.sub_tests && Array.isArray(e.sub_tests));
+    let allSubTests = [];
+    if (isCBSEClassic) {
+      allSubTests = (examsList || []).flatMap(e => e.sub_tests || []);
+    }
+
+    let siblings = [];
+    if (allSubTests.length > 0 && targetExamId && allSubTests.some(s => Number(s.id) === Number(targetExamId))) {
+      siblings = allSubTests;
     } else {
-      siblings = (examsList || []).filter(e => !e.parent_id);
+      let parentId = explicitParentId;
+      if (!parentId && targetExamId) {
+        for (const ex of (examsList || [])) {
+          if (Number(ex.id) === Number(targetExamId)) {
+            parentId = ex.parent_id || null;
+            break;
+          }
+          if (ex.sub_tests) {
+            const foundSub = ex.sub_tests.find(s => Number(s.id) === Number(targetExamId));
+            if (foundSub) {
+              parentId = foundSub.parent_id || ex.id;
+              break;
+            }
+          }
+        }
+      }
+
+      if (parentId) {
+        siblings = getSubTestsForParent(parentId, examsList);
+      } else {
+        siblings = (examsList || []).filter(e => !e.parent_id);
+      }
     }
 
     const sorted = [...siblings].sort((a, b) => {
