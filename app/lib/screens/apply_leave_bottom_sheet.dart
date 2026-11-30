@@ -158,6 +158,7 @@ class _ApplyLeaveBottomSheetState extends State<ApplyLeaveBottomSheet> {
           if (_selectedStudentId == null && _children.isNotEmpty) {
             final firstId = _children[0]['id'];
             _selectedStudentId = firstId is int ? firstId : int.tryParse(firstId.toString());
+            _loadDisabledFuture = _loadDisabledDates();
           }
           _isLoadingChildren = false;
         });
@@ -312,6 +313,37 @@ class _ApplyLeaveBottomSheetState extends State<ApplyLeaveBottomSheet> {
         _errorMessage = 'End date cannot be earlier than start date.';
       });
       return;
+    }
+
+    // Pre-validate dates locally
+    DateTime cur = _fromDate!;
+    while (!cur.isAfter(_toDate!)) {
+      final curStr = '${cur.year.toString().padLeft(4, '0')}-${cur.month.toString().padLeft(2, '0')}-${cur.day.toString().padLeft(2, '0')}';
+      if (cur.weekday == DateTime.sunday) {
+        setState(() {
+          _errorMessage = 'Leave cannot be applied on Sunday ($curStr).';
+        });
+        return;
+      }
+      if (_holidayDates.contains(curStr)) {
+        setState(() {
+          _errorMessage = 'Leave cannot be applied on official school holiday ($curStr).';
+        });
+        return;
+      }
+      if (_presentDates.contains(curStr)) {
+        setState(() {
+          _errorMessage = 'Leave cannot be applied on $curStr because attendance is already marked as Present.';
+        });
+        return;
+      }
+      if (_disabledDates.contains(curStr)) {
+        setState(() {
+          _errorMessage = 'A leave request is already submitted or approved for $curStr.';
+        });
+        return;
+      }
+      cur = cur.add(const Duration(days: 1));
     }
 
     final reason = _reasonController.text.trim();
