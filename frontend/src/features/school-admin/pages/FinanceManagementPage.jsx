@@ -1356,14 +1356,11 @@ export default function FinanceManagementPage() {
         }
       } else {
         const activeClassAmounts = {};
-        const missingClasses = [];
         const invalidClasses = [];
 
         uniqueClasses.forEach(uc => {
           const val = classAmountsMap[uc.name];
-          if (val === undefined || val === null || val.trim() === '') {
-            missingClasses.push(uc.name);
-          } else {
+          if (val !== undefined && val !== null && val.trim() !== '') {
             if (!/^[1-9]\d*$/.test(val.trim())) {
               invalidClasses.push(uc.name);
             } else {
@@ -1375,10 +1372,10 @@ export default function FinanceManagementPage() {
           }
         });
 
-        if (missingClasses.length > 0) {
-          errors.classAmounts = `Fee amount for all classes is mandatory. Missing for: ${missingClasses.join(', ')}`;
-        } else if (invalidClasses.length > 0) {
-          errors.classAmounts = `Fee amount must be a positive whole number (no decimals or negative values) for all classes. Invalid for: ${invalidClasses.join(', ')}`;
+        if (invalidClasses.length > 0) {
+          errors.classAmounts = `Fee amount must be a positive whole number (no decimals or negative values). Invalid for: ${invalidClasses.join(', ')}`;
+        } else if (Object.keys(activeClassAmounts).length === 0) {
+          errors.classAmounts = 'Please enter an amount for at least one class.';
         } else {
           payload.class_amounts = activeClassAmounts;
         }

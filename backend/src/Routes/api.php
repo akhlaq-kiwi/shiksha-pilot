@@ -269,6 +269,7 @@ return function (App $app) {
 
     // Leave Requests System
     $app->get('/api/school/leave-requests', [LeaveRequestController::class, 'getLeaveRequests']);
+    $app->get('/api/school/leave-requests/disabled-dates', [LeaveRequestController::class, 'getDisabledDates']);
     $app->post('/api/school/leave-requests', [LeaveRequestController::class, 'applyLeaveRequest']);
     $app->put('/api/school/leave-requests/{id}/status', [LeaveRequestController::class, 'updateLeaveStatus']);
     $app->put('/api/school/leave-requests/{id}/cancel', [LeaveRequestController::class, 'cancelLeaveRequest']);

@@ -601,7 +601,6 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
   Widget _buildAdditionalFeeCard(dynamic ft) {
     final name = (ft['name'] ?? '').toString();
     final assignedTo = (ft['assigned_to'] ?? 'For All Classes').toString();
-    final dueDate = ft['due_date'];
     final amount = ft['amount'];
     final isAnnual = name.trim().toLowerCase() == 'annual fee';
     final totalAmount = ft['total_amount'];
@@ -638,7 +637,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                       children: [
                         Flexible(
                           child: Text(
-                            name,
+                            name.toUpperCase(),
                             style: const TextStyle(
                               color: Color(0xFF0F172A),
                               fontWeight: FontWeight.bold,
@@ -732,27 +731,10 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
 
           const Divider(height: 20, color: Color(0xFFF1F5F9)),
 
-          // Info row: Due Date (Annual only) & Amount
+          // Info row: Amount
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              if (dueDate != null && isAnnual)
-                Row(
-                  children: [
-                    const Icon(Icons.calendar_today_rounded, size: 14, color: Color(0xFF94A3B8)),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Due: ${_formatDate(dueDate)}',
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                )
-              else
-                const SizedBox.shrink(),
               Text(
                 _formatCurrency(amount),
                 style: const TextStyle(
@@ -910,7 +892,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                   ),
                   const SizedBox(height: 14),
                   const Text(
-                    'Admission Fee',
+                    'ADMISSION FEE',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
@@ -1175,7 +1157,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                   ),
                   const SizedBox(height: 14),
                   const Text(
-                    'Annual Fee',
+                    'ANNUAL FEE',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
@@ -1186,11 +1168,6 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                   Text(
                     'Assigned To: ${annualFee['assigned_to'] ?? 'For All Classes'}',
                     style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Due Date: ${_formatDate(annualFee['due_date'])}',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                   ),
                   const Divider(height: 24),
 
@@ -1719,9 +1696,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final name = (ft['name'] ?? '').toString();
-        final isAnnual = name.trim().toLowerCase() == 'annual fee';
         final assignedTo = (ft['assigned_to'] ?? 'For All Classes').toString();
-        final dueDate = ft['due_date'];
         final amount = ft['amount'];
         final totalAmount = ft['total_amount'] ?? 0;
         final collectedAmount = ft['collected_amount'] ?? 0;
@@ -1754,7 +1729,7 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                 children: [
                   Expanded(
                     child: Text(
-                      name,
+                      name.toUpperCase(),
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                     ),
                   ),
@@ -1771,12 +1746,8 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
               ),
               const SizedBox(height: 12),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  if (dueDate != null && isAnnual)
-                    Text('Due Date: ${_formatDate(dueDate)}', style: const TextStyle(fontSize: 13, color: Color(0xFF475569)))
-                  else
-                    const SizedBox.shrink(),
                   Text('Amount: ${_formatCurrency(amount)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFFD97706))),
                 ],
               ),
@@ -2201,13 +2172,10 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                                       payload['amount'] = amt;
                                     } else {
                                       final classAmountsPayload = <String, dynamic>{};
-                                      final missing = <String>[];
                                       final invalid = <String>[];
                                       for (final uc in uniqueClasses) {
                                         final val = classAmounts[uc['name'] as String]?.trim() ?? '';
-                                        if (val.isEmpty) {
-                                          missing.add(uc['displayName'] ?? uc['name']);
-                                        } else {
+                                        if (val.isNotEmpty) {
                                           final amt = int.tryParse(val);
                                           if (amt == null || amt <= 0) {
                                             invalid.add(uc['displayName'] ?? uc['name']);
@@ -2218,12 +2186,12 @@ class _ManageFinanceFeesScreenState extends State<ManageFinanceFeesScreen> with 
                                           }
                                         }
                                       }
-                                      if (missing.isNotEmpty) {
-                                        setModalState(() => error = 'Amount required for: ${missing.join(', ')}');
-                                        return;
-                                      }
                                       if (invalid.isNotEmpty) {
                                         setModalState(() => error = 'Positive whole number required for: ${invalid.join(', ')}');
+                                        return;
+                                      }
+                                      if (classAmountsPayload.isEmpty) {
+                                        setModalState(() => error = 'Please enter an amount for at least one class.');
                                         return;
                                       }
                                       payload['class_amounts'] = classAmountsPayload;

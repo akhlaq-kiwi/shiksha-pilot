@@ -209,6 +209,21 @@ class LeaveService {
     }
   }
 
+  Future<Map<String, dynamic>> getDisabledDates({int? studentId}) async {
+    final queryParams = <String, String>{};
+    if (studentId != null) queryParams['student_id'] = studentId.toString();
+
+    final uri = Uri.parse('$baseUrl/api/school/leave-requests/disabled-dates').replace(queryParameters: queryParams);
+    final response = await http.get(uri, headers: _headers);
+
+    if (response.statusCode == 200) {
+      final decoded = json.decode(response.body);
+      return (decoded['data'] is Map<String, dynamic>) ? decoded['data'] : <String, dynamic>{};
+    } else {
+      return <String, dynamic>{};
+    }
+  }
+
   void _handleErrorResponse(http.Response response, String defaultMsg) {
     try {
       final decoded = json.decode(response.body);

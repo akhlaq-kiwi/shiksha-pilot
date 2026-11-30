@@ -876,7 +876,7 @@ class _TeacherSalaryDisbursementScreenState extends State<TeacherSalaryDisbursem
                         ),
                         onPressed: () => _navigateToTeacherProfile(staffId, name),
                         child: const Text(
-                          'Disburse',
+                          'Salary Card',
                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                         ),
                       )

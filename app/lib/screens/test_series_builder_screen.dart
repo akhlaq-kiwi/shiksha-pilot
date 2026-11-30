@@ -69,16 +69,26 @@ class _OptionDraft {
   final FocusNode focusNode;
   String imageUrl;
   bool isUploading;
+  VoidCallback? _listener;
 
   _OptionDraft({
     this.id,
     String text = '',
     this.imageUrl = '',
+    VoidCallback? onChanged,
   })  : textController = TextEditingController(text: text),
         focusNode = FocusNode(),
-        isUploading = false;
+        isUploading = false {
+    if (onChanged != null) {
+      _listener = onChanged;
+      textController.addListener(onChanged);
+    }
+  }
 
   void dispose() {
+    if (_listener != null) {
+      textController.removeListener(_listener!);
+    }
     textController.dispose();
     focusNode.dispose();
   }
@@ -91,6 +101,7 @@ class _QuestionDraft {
   bool isUploadingImage;
   int correctOptionIndex;
   final List<_OptionDraft> options;
+  VoidCallback? _listener;
 
   _QuestionDraft({
     this.id,
@@ -98,17 +109,26 @@ class _QuestionDraft {
     this.imageUrl = '',
     this.correctOptionIndex = 0,
     List<_OptionDraft>? options,
+    VoidCallback? onChanged,
   })  : textController = TextEditingController(text: text),
         isUploadingImage = false,
         options = options ??
             [
-              _OptionDraft(),
-              _OptionDraft(),
-              _OptionDraft(),
-              _OptionDraft(),
-            ];
+              _OptionDraft(onChanged: onChanged),
+              _OptionDraft(onChanged: onChanged),
+              _OptionDraft(onChanged: onChanged),
+              _OptionDraft(onChanged: onChanged),
+            ] {
+    if (onChanged != null) {
+      _listener = onChanged;
+      textController.addListener(onChanged);
+    }
+  }
 
   void dispose() {
+    if (_listener != null) {
+      textController.removeListener(_listener!);
+    }
     textController.dispose();
     for (final o in options) {
       o.dispose();
@@ -176,8 +196,38 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
   bool _exitDialogOpen = false;
   String _loadError = '';
 
+  void _onAnyFieldChanged() {
+    if (mounted) setState(() {});
+  }
+
   void _onDescriptionChanged() {
     if (mounted) setState(() {});
+  }
+
+  _OptionDraft _newOptionDraft({int? id, String text = '', String imageUrl = ''}) {
+    return _OptionDraft(
+      id: id,
+      text: text,
+      imageUrl: imageUrl,
+      onChanged: _onAnyFieldChanged,
+    );
+  }
+
+  _QuestionDraft _newQuestionDraft({
+    int? id,
+    String text = '',
+    String imageUrl = '',
+    int correctOptionIndex = 0,
+    List<_OptionDraft>? options,
+  }) {
+    return _QuestionDraft(
+      id: id,
+      text: text,
+      imageUrl: imageUrl,
+      correctOptionIndex: correctOptionIndex,
+      options: options,
+      onChanged: _onAnyFieldChanged,
+    );
   }
 
   String _currentSnapshot() {
@@ -206,7 +256,14 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
 
   bool get _canSaveDraft {
     if (_isSaving) return false;
-    return _questions.any(_isQuestionFullyFilled);
+    // Enable saving draft if user modified content or if there is any question/title entered
+    if (_hasUnsavedContent) return true;
+    if (_titleController.text.trim().isNotEmpty) return true;
+    if (_questions.any(_isQuestionFullyFilled)) return true;
+    return _questions.any((q) =>
+        q.textController.text.trim().isNotEmpty ||
+        q.imageUrl.trim().isNotEmpty ||
+        q.options.any((o) => o.textController.text.trim().isNotEmpty || o.imageUrl.trim().isNotEmpty));
   }
 
   void _addInstructionBullet() {
@@ -288,13 +345,14 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
     _targetClassName = parsed.className;
     _targetSectionName = parsed.sectionName;
 
+    _titleController.addListener(_onAnyFieldChanged);
     _descriptionController.addListener(_onDescriptionChanged);
 
     if (_isEditMode) {
       _loadExisting();
     } else {
       _descriptionController.text = _kDefaultInstructions;
-      _questions.add(_QuestionDraft());
+      _questions.add(_newQuestionDraft());
       if (widget.initialDraft != null) {
         _applyDraftData(widget.initialDraft!);
       } else if (widget.initialDraftId != null) {
@@ -307,6 +365,7 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
 
   @override
   void dispose() {
+    _titleController.removeListener(_onAnyFieldChanged);
     _descriptionController.removeListener(_onDescriptionChanged);
     _titleController.dispose();
     _descriptionController.dispose();
@@ -367,19 +426,19 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
           if (rawO is! Map) continue;
           final oMap = Map<String, dynamic>.from(rawO);
           optDrafts.add(
-            _OptionDraft(
+            _newOptionDraft(
               text: (oMap['option_text'] ?? '').toString(),
               imageUrl: (oMap['option_image_url'] ?? '').toString(),
             ),
           );
         }
         while (optDrafts.length < 2) {
-          optDrafts.add(_OptionDraft());
+          optDrafts.add(_newOptionDraft());
         }
         final corrIdx = ((qMap['correct_option_index'] as num?)?.toInt() ?? 0)
             .clamp(0, optDrafts.length - 1);
         _questions.add(
-          _QuestionDraft(
+          _newQuestionDraft(
             text: (qMap['question_text'] ?? '').toString(),
             imageUrl: (qMap['question_image_url'] ?? '').toString(),
             correctOptionIndex: corrIdx,
@@ -388,7 +447,7 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
         );
       }
       if (_questions.isEmpty) {
-        _questions.add(_QuestionDraft());
+        _questions.add(_newQuestionDraft());
       }
     }
 
@@ -655,7 +714,7 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
             corrIdx = i;
           }
           optDrafts.add(
-            _OptionDraft(
+            _newOptionDraft(
               id: (oMap['id'] as num?)?.toInt(),
               text: (oMap['option_text'] ?? '').toString(),
               imageUrl: (oMap['option_image_url'] ?? '').toString(),
@@ -664,11 +723,11 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
         }
         if (optDrafts.length < 2) {
           while (optDrafts.length < 2) {
-            optDrafts.add(_OptionDraft());
+            optDrafts.add(_newOptionDraft());
           }
         }
         _questions.add(
-          _QuestionDraft(
+          _newQuestionDraft(
             id: (qMap['id'] as num?)?.toInt(),
             text: (qMap['question_text'] ?? '').toString(),
             imageUrl: (qMap['question_image_url'] ?? '').toString(),
@@ -678,7 +737,7 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
         );
       }
       if (_questions.isEmpty) {
-        _questions.add(_QuestionDraft());
+        _questions.add(_newQuestionDraft());
       }
 
       setState(() {
@@ -911,7 +970,7 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
       return;
     }
     setState(() {
-      _questions.add(_QuestionDraft());
+      _questions.add(_newQuestionDraft());
     });
   }
 
@@ -933,7 +992,7 @@ class _TestSeriesBuilderScreenState extends State<TestSeriesBuilderScreen> {
       return;
     }
     setState(() {
-      q.options.add(_OptionDraft());
+      q.options.add(_newOptionDraft());
     });
   }
 

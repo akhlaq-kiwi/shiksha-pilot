@@ -2192,6 +2192,21 @@ class StudentService extends BaseService
             }
         }
 
+        $stmtSt = $pdo->query("SHOW COLUMNS FROM announcements LIKE 'student_id'");
+        $hasStudentId = $stmtSt && (bool)$stmtSt->fetch(PDO::FETCH_ASSOC);
+        if ($stmtSt) {
+            $stmtSt->closeCursor();
+        }
+        if (!$hasStudentId) {
+            try {
+                $pdo->exec("ALTER TABLE announcements ADD COLUMN student_id INT NULL DEFAULT NULL AFTER audience");
+            } catch (\PDOException $e) {
+                if ((int)($e->errorInfo[1] ?? 0) !== 1060) {
+                    throw $e;
+                }
+            }
+        }
+
         $stmtReads = $pdo->query("SHOW TABLES LIKE 'announcement_reads'");
         $hasReadsTable = $stmtReads && (bool)$stmtReads->fetch(PDO::FETCH_NUM);
         if ($stmtReads) {
@@ -2370,6 +2385,13 @@ class StudentService extends BaseService
         $statusClause = $isPrincipalOrAdmin ? "1=1" : "a.status = 'Published'";
         $noticeStudentId = $this->resolveNoticeStudentId($pdo, $user);
 
+        $targetClause = "1=1";
+        if ($role === 'TEACHER') {
+            $targetClause = "a.student_id IS NULL";
+        } elseif ($role === 'PARENT' || $role === 'STUDENT') {
+            $targetClause = "(a.student_id IS NULL OR a.student_id = " . (int)$noticeStudentId . ")";
+        }
+
         // Build in clause query
         $inQuery = implode(',', array_fill(0, count($allowedAud), '?'));
         $stmt = $pdo->prepare("
@@ -2377,7 +2399,7 @@ class StudentService extends BaseService
                    (CASE WHEN ar.id IS NOT NULL THEN 1 ELSE 0 END) AS is_read
             FROM announcements a
             LEFT JOIN announcement_reads ar ON a.id = ar.announcement_id AND ar.user_id = ? AND ar.student_id = ?
-            WHERE a.school_id = ? AND a.audience IN ({$inQuery}) AND {$statusClause}
+            WHERE a.school_id = ? AND a.audience IN ({$inQuery}) AND {$statusClause} AND {$targetClause}
             ORDER BY a.created_at DESC
         ");
 
@@ -2482,6 +2504,13 @@ class StudentService extends BaseService
         $userPhone = trim($user['phone'] ?? '');
         $noticeStudentId = $this->resolveNoticeStudentId($pdo, $user);
 
+        $targetClause = "1=1";
+        if ($role === 'TEACHER') {
+            $targetClause = "a.student_id IS NULL";
+        } elseif ($role === 'PARENT' || $role === 'STUDENT') {
+            $targetClause = "(a.student_id IS NULL OR a.student_id = " . (int)$noticeStudentId . ")";
+        }
+
         $inQuery = implode(',', array_fill(0, count($allowedAud), '?'));
         $sql = "
             SELECT a.id, a.created_by
@@ -2490,6 +2519,7 @@ class StudentService extends BaseService
             WHERE a.school_id = ? 
               AND a.audience IN ({$inQuery}) 
               AND a.status = 'Published'
+              AND {$targetClause}
               AND ar.id IS NULL
         ";
         $params = array_merge([$userId, $noticeStudentId, $schoolId], $allowedAud);
@@ -2538,6 +2568,13 @@ class StudentService extends BaseService
 
         $noticeStudentId = $this->resolveNoticeStudentId($pdo, $user);
 
+        $targetClause = "1=1";
+        if ($role === 'TEACHER') {
+            $targetClause = "a.student_id IS NULL";
+        } elseif ($role === 'PARENT' || $role === 'STUDENT') {
+            $targetClause = "(a.student_id IS NULL OR a.student_id = " . (int)$noticeStudentId . ")";
+        }
+
         $inQuery = implode(',', array_fill(0, count($allowedAud), '?'));
         $sql = "
             SELECT a.id 
@@ -2546,6 +2583,7 @@ class StudentService extends BaseService
             WHERE a.school_id = ? 
               AND a.audience IN ({$inQuery}) 
               AND a.status = 'Published'
+              AND {$targetClause}
               AND ar.id IS NULL
         ";
         $params = array_merge([$userId, $noticeStudentId, $schoolId], $allowedAud);

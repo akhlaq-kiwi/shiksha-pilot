@@ -181,6 +181,32 @@ class LeaveRequestService extends BaseService
             throw new ForbiddenException('Only teachers, students, or parents can apply for leave.');
         }
 
+        // Validate that no date in from_date to to_date is a Sunday, Holiday, or Present
+        $fromDt = new \DateTime($data['from_date']);
+        $toDt = (new \DateTime($data['to_date']))->modify('+1 day');
+        $checkPeriod = new \DatePeriod($fromDt, new \DateInterval('P1D'), $toDt);
+
+        $disabledData = $this->getDisabledDates($user, ['student_id' => $studentId]);
+        $holidaysSet = array_flip($disabledData['holiday_dates']);
+        $presentsSet = array_flip($disabledData['present_dates']);
+        $holidayNamesMap = $disabledData['holiday_names'] ?? [];
+
+        foreach ($checkPeriod as $dt) {
+            $dStr = $dt->format('Y-m-d');
+            $dayOfWeek = (int)$dt->format('N');
+
+            if ($dayOfWeek === 7) {
+                throw new ValidationException(['from_date' => "Leave cannot be applied on Sunday ($dStr)."]);
+            }
+            if (isset($holidaysSet[$dStr])) {
+                $hName = $holidayNamesMap[$dStr] ?? 'Official Holiday';
+                throw new ValidationException(['from_date' => "Leave cannot be applied on official school holiday ($dStr - $hName)."]);
+            }
+            if (isset($presentsSet[$dStr])) {
+                throw new ValidationException(['from_date' => "Leave cannot be applied on $dStr because attendance is already marked as Present."]);
+            }
+        }
+
         // 5. Create leave request record
         $id = $this->repo->create([
             'school_id' => $schoolId,
@@ -897,5 +923,142 @@ class LeaveRequestService extends BaseService
         if ($eventKey !== null && $role !== 'SCHOOL_ADMIN') {
             PushDispatcher::pushOnly($pdo, $schoolId, $role, null, $eventKey, $title, $message, $link);
         }
+    }
+
+    public function getDisabledDates(array $user, array $params = []): array
+    {
+        $schoolId = (int)($user['school_id'] ?? 0);
+        $pdo = $this->repo->getPdo();
+        $role = strtoupper($user['role'] ?? '');
+
+        // 1. Fetch official holidays
+        $stmtHol = $pdo->prepare("SELECT date, start_date, end_date, name FROM holidays WHERE school_id = :sid");
+        $stmtHol->execute([':sid' => $schoolId]);
+        $holidays = $stmtHol->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $holidayDates = [];
+        $holidayNames = [];
+        foreach ($holidays as $h) {
+            $s = !empty($h['start_date']) ? $h['start_date'] : ($h['date'] ?? null);
+            $e = !empty($h['end_date']) ? $h['end_date'] : $s;
+            $name = $h['name'] ?? 'Official Holiday';
+            if ($s && $e) {
+                try {
+                    $startDt = new \DateTime($s);
+                    $endDt = (new \DateTime($e))->modify('+1 day');
+                    $interval = new \DateInterval('P1D');
+                    foreach (new \DatePeriod($startDt, $interval, $endDt) as $dt) {
+                        $dStr = $dt->format('Y-m-d');
+                        $holidayDates[] = $dStr;
+                        $holidayNames[$dStr] = $name;
+                    }
+                } catch (\Exception $ex) {
+                    if ($s) {
+                        $holidayDates[] = $s;
+                        $holidayNames[$s] = $name;
+                    }
+                }
+            } elseif ($s) {
+                $holidayDates[] = $s;
+                $holidayNames[$s] = $name;
+            }
+        }
+        $holidayDates = array_values(array_unique($holidayDates));
+
+        // 2. Fetch Present dates and existing leave dates
+        $presentDates = [];
+        $existingLeaveDates = [];
+
+        if ($role === 'TEACHER') {
+            $teacher = $this->resolveTeacher($user);
+            $staffId = (int)($teacher['id'] ?? 0);
+            $uid = (int)($user['id'] ?? 0);
+
+            // Present dates in teacher_attendance
+            $stmtPres = $pdo->prepare("
+                SELECT DISTINCT date FROM teacher_attendance 
+                WHERE school_id = :sid 
+                  AND (staff_id = :st_id OR (user_id IS NOT NULL AND user_id = :uid))
+                  AND status = 'Present'
+            ");
+            $stmtPres->execute([':sid' => $schoolId, ':st_id' => $staffId, ':uid' => $uid]);
+            $presentDates = $stmtPres->fetchAll(PDO::FETCH_COLUMN) ?: [];
+
+            // Existing pending/approved leave requests
+            $stmtLeaves = $pdo->prepare("
+                SELECT from_date, to_date FROM leave_requests 
+                WHERE school_id = :sid AND teacher_id = :tid AND status IN ('PENDING', 'APPROVED')
+            ");
+            $stmtLeaves->execute([':sid' => $schoolId, ':tid' => $staffId]);
+            $leaves = $stmtLeaves->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            foreach ($leaves as $lv) {
+                $s = $lv['from_date'];
+                $e = $lv['to_date'];
+                if ($s && $e) {
+                    try {
+                        $startDt = new \DateTime($s);
+                        $endDt = (new \DateTime($e))->modify('+1 day');
+                        foreach (new \DatePeriod($startDt, new \DateInterval('P1D'), $endDt) as $dt) {
+                            $existingLeaveDates[] = $dt->format('Y-m-d');
+                        }
+                    } catch (\Exception $ex) {
+                        $existingLeaveDates[] = $s;
+                    }
+                }
+            }
+        } elseif ($role === 'PARENT' || $role === 'STUDENT') {
+            $students = $this->resolveStudentsForUser($user);
+            $studentId = null;
+            if (!empty($params['student_id'])) {
+                $studentId = (int)$params['student_id'];
+            } elseif (!empty($students)) {
+                $studentId = (int)$students[0]['id'];
+            }
+
+            if ($studentId > 0) {
+                // Present dates in student attendance
+                $stmtPres = $pdo->prepare("
+                    SELECT DISTINCT date FROM attendance 
+                    WHERE school_id = :sid AND student_id = :st_id AND (UPPER(status) = 'PRESENT')
+                ");
+                $stmtPres->execute([':sid' => $schoolId, ':st_id' => $studentId]);
+                $presentDates = $stmtPres->fetchAll(PDO::FETCH_COLUMN) ?: [];
+
+                // Existing pending/approved leave requests
+                $stmtLeaves = $pdo->prepare("
+                    SELECT from_date, to_date FROM leave_requests 
+                    WHERE school_id = :sid AND student_id = :st_id AND status IN ('PENDING', 'APPROVED')
+                ");
+                $stmtLeaves->execute([':sid' => $schoolId, ':st_id' => $studentId]);
+                $leaves = $stmtLeaves->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                foreach ($leaves as $lv) {
+                    $s = $lv['from_date'];
+                    $e = $lv['to_date'];
+                    if ($s && $e) {
+                        try {
+                            $startDt = new \DateTime($s);
+                            $endDt = (new \DateTime($e))->modify('+1 day');
+                            foreach (new \DatePeriod($startDt, new \DateInterval('P1D'), $endDt) as $dt) {
+                                $existingLeaveDates[] = $dt->format('Y-m-d');
+                            }
+                        } catch (\Exception $ex) {
+                            $existingLeaveDates[] = $s;
+                        }
+                    }
+                }
+            }
+        }
+
+        $presentDates = array_values(array_unique($presentDates));
+        $existingLeaveDates = array_values(array_unique($existingLeaveDates));
+        $disabledDates = array_values(array_unique(array_merge($presentDates, $holidayDates, $existingLeaveDates)));
+
+        return [
+            'present_dates' => $presentDates,
+            'holiday_dates' => $holidayDates,
+            'holiday_names' => $holidayNames,
+            'existing_leave_dates' => $existingLeaveDates,
+            'disabled_dates' => $disabledDates,
+        ];
     }
 }

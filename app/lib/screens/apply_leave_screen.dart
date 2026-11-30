@@ -37,6 +37,12 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
   String? _errorMessage;
   int _charCount = 0;
 
+  // Disabled dates (Present days, official holidays, existing leaves)
+  Set<String> _disabledDates = {};
+  Set<String> _presentDates = {};
+  Set<String> _holidayDates = {};
+  Future<void>? _loadDisabledFuture;
+
   // Parent child selection
   List<dynamic> _children = [];
   int? _selectedStudentId;
@@ -61,9 +67,68 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
     super.initState();
     _selectedStudentId = widget.selectedStudentId;
     _reasonController.addListener(_updateCharCount);
+    _loadDisabledFuture = _loadDisabledDates();
     if (widget.userRole.toUpperCase() == 'PARENT') {
       _loadChildren();
     }
+  }
+
+  Future<void> _loadDisabledDates() async {
+    try {
+      final res = await widget.leaveService.getDisabledDates(studentId: _selectedStudentId);
+      if (mounted) {
+        final List<dynamic> disabled = res['disabled_dates'] ?? [];
+        final List<dynamic> presents = res['present_dates'] ?? [];
+        final List<dynamic> holidays = res['holiday_dates'] ?? [];
+        setState(() {
+          _disabledDates = disabled.map((e) => e.toString()).toSet();
+          _presentDates = presents.map((e) => e.toString()).toSet();
+          _holidayDates = holidays.map((e) => e.toString()).toSet();
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading disabled leave dates: $e');
+    }
+  }
+
+  bool _isDateSelectable(DateTime day) {
+    // 1. Sunday is not selectable
+    if (day.weekday == DateTime.sunday) {
+      return false;
+    }
+    final dateStr = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+
+    // 2. Official school holidays are not selectable
+    if (_holidayDates.contains(dateStr)) {
+      return false;
+    }
+
+    // 3. Days marked as Present are not selectable
+    if (_presentDates.contains(dateStr)) {
+      return false;
+    }
+
+    // 4. Any other disabled date (existing pending/approved leave)
+    if (_disabledDates.contains(dateStr)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  DateTime _findValidInitialDate(DateTime candidate) {
+    if (_isDateSelectable(candidate)) return candidate;
+    // Look forward up to 60 days
+    for (int i = 1; i <= 60; i++) {
+      final next = candidate.add(Duration(days: i));
+      if (_isDateSelectable(next)) return next;
+    }
+    // Look backward up to 60 days
+    for (int i = 1; i <= 60; i++) {
+      final prev = candidate.subtract(Duration(days: i));
+      if (_isDateSelectable(prev)) return prev;
+    }
+    return candidate;
   }
 
   @override
@@ -129,16 +194,22 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
 
   Future<void> _pickDate(BuildContext context, bool isFromDate) async {
     FocusScope.of(context).unfocus();
+    if (_loadDisabledFuture != null) {
+      await _loadDisabledFuture;
+      if (!mounted) return;
+    }
     final now = DateTime.now();
-    final initial = isFromDate
+    final initialCandidate = isFromDate
         ? (_fromDate ?? now)
         : (_toDate ?? _fromDate ?? now);
+    final initial = _findValidInitialDate(initialCandidate);
 
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
       firstDate: now.subtract(const Duration(days: 60)),
       lastDate: now.add(const Duration(days: 365)),
+      selectableDayPredicate: _isDateSelectable,
       builder: (pickerCtx, child) {
         return Theme(
           data: Theme.of(pickerCtx).copyWith(
@@ -591,7 +662,10 @@ class _ApplyLeaveScreenState extends State<ApplyLeaveScreen> {
                 if (val != null) {
                   setState(() {
                     _selectedStudentId = val;
+                    _fromDate = null;
+                    _toDate = null;
                   });
+                  _loadDisabledFuture = _loadDisabledDates();
                 }
               },
             ),

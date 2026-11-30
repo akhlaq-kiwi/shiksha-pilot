@@ -22273,6 +22273,21 @@ Only approve the settlement after reviewing all financial records.
             }
         }
 
+        $stmtSt = $pdo->query("SHOW COLUMNS FROM announcements LIKE 'student_id'");
+        $hasStudentId = $stmtSt && (bool)$stmtSt->fetch(PDO::FETCH_ASSOC);
+        if ($stmtSt) {
+            $stmtSt->closeCursor();
+        }
+        if (!$hasStudentId) {
+            try {
+                $pdo->exec("ALTER TABLE announcements ADD COLUMN student_id INT NULL DEFAULT NULL AFTER audience");
+            } catch (\PDOException $e) {
+                if ((int)($e->errorInfo[1] ?? 0) !== 1060) {
+                    throw $e;
+                }
+            }
+        }
+
         $stmtReads = $pdo->query("SHOW TABLES LIKE 'announcement_reads'");
         $hasReadsTable = $stmtReads && (bool)$stmtReads->fetch(PDO::FETCH_NUM);
         if ($stmtReads) {
@@ -22530,10 +22545,12 @@ Only approve the settlement after reviewing all financial records.
             }
         }
 
+        $studentId = !empty($data['student_id']) ? (int)$data['student_id'] : null;
+
         // Insert
         $stmt = $pdo->prepare("
-            INSERT INTO announcements (school_id, subject, description, audio_url, audio_duration, audience, status, published_at, created_by)
-            VALUES (:sch, :sub, :desc, :audio, :dur, :aud, :status, :pub, :by)
+            INSERT INTO announcements (school_id, subject, description, audio_url, audio_duration, audience, student_id, status, published_at, created_by)
+            VALUES (:sch, :sub, :desc, :audio, :dur, :aud, :stid, :status, :pub, :by)
         ");
         $stmt->execute([
             ':sch' => $schoolId,
@@ -22542,6 +22559,7 @@ Only approve the settlement after reviewing all financial records.
             ':audio' => $audioUrl,
             ':dur' => $audioDuration,
             ':aud' => $audience,
+            ':stid' => $studentId,
             ':status' => $status,
             ':pub' => $publishedAt,
             ':by' => $actorName
@@ -22556,7 +22574,7 @@ Only approve the settlement after reviewing all financial records.
 
         // Broadcast notifications if published
         if ($status === 'Published') {
-            $this->broadcastAnnouncementNotification($pdo, $schoolId, $subject, $description, $audience);
+            $this->broadcastAnnouncementNotification($pdo, $schoolId, $subject, $description, $audience, $studentId);
             $this->logAudit($pdo, $user, 'Announcements', 'Announcement Published', "Published announcement: '{$subject}'");
         } else {
             $this->logAudit($pdo, $user, 'Announcements', 'Announcement Draft Created', "Created announcement draft: '{$subject}'");
@@ -22691,8 +22709,38 @@ Only approve the settlement after reviewing all financial records.
         return ['id' => $id];
     }
 
-    private function broadcastAnnouncementNotification($pdo, $schoolId, $subject, $description, $audience): void
+    private function broadcastAnnouncementNotification($pdo, $schoolId, $subject, $description, $audience, ?int $studentId = null): void
     {
+        $plainText = trim(preg_replace('/\s+/', ' ', strip_tags($description)));
+        if (mb_strlen($plainText) > 120) {
+            $plainText = mb_substr($plainText, 0, 117) . '...';
+        }
+
+        // If targeted to a specific student, notify only that student/parent
+        if ($studentId !== null && $studentId > 0) {
+            $targetUserId = null;
+            try {
+                $stmtStUser = $pdo->prepare("
+                    SELECT u.id FROM users u
+                    JOIN students s ON (s.user_id = u.id OR s.phone = u.phone)
+                    WHERE s.id = :stid AND s.school_id = :sid
+                    LIMIT 1
+                ");
+                $stmtStUser->execute([':stid' => $studentId, ':sid' => $schoolId]);
+                $uid = $stmtStUser->fetchColumn();
+                if ($uid) {
+                    $targetUserId = (int)$uid;
+                }
+            } catch (\Throwable $e) {}
+
+            if ($targetUserId !== null) {
+                try {
+                    \App\Shared\Notifications\PushDispatcher::pushOnly($pdo, $schoolId, 'STUDENT', $targetUserId, 'ANNOUNCEMENT_PUBLISHED', $subject, $plainText, '/notice');
+                } catch (\Throwable $e) {}
+            }
+            return;
+        }
+
         $rolesToNotify = [];
         if ($audience === 'Teachers') {
             $rolesToNotify = ['TEACHER', 'PRINCIPAL'];
@@ -22700,11 +22748,6 @@ Only approve the settlement after reviewing all financial records.
             $rolesToNotify = ['PARENT', 'STUDENT'];
         } else {
             $rolesToNotify = ['TEACHER', 'PRINCIPAL', 'PARENT', 'STUDENT'];
-        }
-
-        $plainText = trim(preg_replace('/\s+/', ' ', strip_tags($description)));
-        if (mb_strlen($plainText) > 120) {
-            $plainText = mb_substr($plainText, 0, 117) . '...';
         }
 
         // Announcement notifications are not shown in dashboard_notifications listing

@@ -559,6 +559,7 @@ class _ClassTeacherAssignmentScreenState extends State<ClassTeacherAssignmentScr
                             final tid = teacher['id'] is int ? teacher['id'] as int : int.parse(teacher['id'].toString());
                             final isSelected = tid == currentTeacherId;
                             final name = teacher['name']?.toString() ?? '';
+                            final assignedClassesCount = _localAssignments.values.where((id) => id == tid).length;
 
                             return InkWell(
                               onTap: () {
@@ -599,15 +600,31 @@ class _ClassTeacherAssignmentScreenState extends State<ClassTeacherAssignmentScr
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Text(
-                                            name,
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                              color: isSelected
-                                                  ? const Color(0xFF92400E)
-                                                  : const Color(0xFF0F172A),
+                                          Text.rich(
+                                            TextSpan(
+                                              text: name,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                                                color: isSelected
+                                                    ? const Color(0xFF92400E)
+                                                    : const Color(0xFF0F172A),
+                                              ),
+                                              children: [
+                                                TextSpan(
+                                                  text: ' (Assigned Classes: $assignedClassesCount)',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: isSelected
+                                                        ? const Color(0xFFB45309)
+                                                        : const Color(0xFF64748B),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                           if (teacher['department'] != null && teacher['department'].toString().isNotEmpty)
                                             Text(

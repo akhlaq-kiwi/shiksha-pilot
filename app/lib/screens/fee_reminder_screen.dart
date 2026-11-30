@@ -1140,6 +1140,7 @@ class _FeeReminderScreenState extends State<FeeReminderScreen> {
     final id = item['id'] is int ? item['id'] : int.parse(item['id'].toString());
     Map<String, dynamic> detail = item;
     bool loadingDetails = true;
+    bool isSendingReminder = false;
 
     showModalBottomSheet(
       context: context,
@@ -1343,26 +1344,70 @@ class _FeeReminderScreenState extends State<FeeReminderScreen> {
                                   ),
                                 ],
                               ),
-                              if (detail['mobile_number'] != null &&
-                                  detail['mobile_number'].toString().trim() != '—' &&
-                                  detail['mobile_number'].toString().trim().isNotEmpty)
-                                ElevatedButton.icon(
-                                  onPressed: () {
-                                    final phone = detail['mobile_number'].toString().trim();
-                                    Clipboard.setData(ClipboardData(text: phone));
-                                    _showToast('Copied $phone to clipboard');
-                                  },
-                                  icon: const Icon(Icons.copy_rounded, size: 14),
-                                  label: const Text('Copy Phone', style: TextStyle(fontSize: 11)),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF0F172A),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                    minimumSize: Size.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                  ),
+                              ElevatedButton.icon(
+                                onPressed: isSendingReminder
+                                    ? null
+                                    : () async {
+                                        final rawStudentId = detail['student_id'] ?? item['student_id'];
+                                        final studentId = rawStudentId != null ? int.tryParse(rawStudentId.toString()) : null;
+                                        if (studentId == null || studentId <= 0) {
+                                          _showToast('Student ID not found for reminder.');
+                                          return;
+                                        }
+
+                                        setModalState(() => isSendingReminder = true);
+                                        try {
+                                          final sName = (detail['student_name'] ?? item['student_name'] ?? 'Student').toString();
+                                          final pAmount = _formatAmount(detail['pending_amount'] ?? item['pending_amount'] ?? 0);
+                                          final rawPDate = detail['promised_date'] ?? item['promised_date'];
+                                          final pDate = _formatDate(rawPDate?.toString());
+
+                                          final subject = 'Fee Payment Reminder - $sName';
+                                          final description = '<p>Dear Parent / Student,</p>'
+                                              '<p>This is a gentle reminder regarding the pending fee amount of <strong>₹$pAmount</strong> for <strong>$sName</strong>.</p>'
+                                              '<p>The payment was promised by <strong>$pDate</strong>. We kindly request you to deposit the pending dues at the school accounts counter at your earliest convenience.</p>'
+                                              '<p>If the payment has already been deposited, please ignore this notice.</p>'
+                                              '<p>Thank you for your prompt cooperation.</p>';
+
+                                          await widget.service.sendFeeReminderNotice(
+                                            studentId: studentId,
+                                            subject: subject,
+                                            description: description,
+                                          );
+
+                                          if (modalCtx.mounted) {
+                                            _showToast('Fee reminder notice sent to $sName successfully.');
+                                          }
+                                        } catch (e) {
+                                          if (modalCtx.mounted) {
+                                            _showToast('Failed to send reminder: ${e.toString().replaceAll('Exception:', '').trim()}');
+                                          }
+                                        } finally {
+                                          if (modalCtx.mounted) {
+                                            setModalState(() => isSendingReminder = false);
+                                          }
+                                        }
+                                      },
+                                icon: isSendingReminder
+                                    ? const SizedBox(
+                                        width: 12,
+                                        height: 12,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Icon(Icons.notifications_active_rounded, size: 14),
+                                label: Text(
+                                  isSendingReminder ? 'Sending...' : 'Send Reminder',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                                 ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFD97706),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                              ),
                             ],
                           ),
                           const SizedBox(height: 12),

@@ -347,42 +347,97 @@ class _OutstandingScreenState extends State<OutstandingScreen> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xFFFDE68A), width: 1.2),
               ),
-              child: Row(
-                children: [
-                  const Icon(Icons.school_outlined, color: Color(0xFFD97706), size: 20),
-                  const SizedBox(width: 10),
-                  const Text(
-                    'Class:',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFFB45309)),
-                  ),
-                  const SizedBox(width: 12),
-                  Flexible(
-                    fit: FlexFit.loose,
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<int>(
-                        value: _selectedClassId,
-                        isExpanded: false,
-                        icon: const Icon(Icons.arrow_drop_down_rounded, color: Color(0xFFD97706)),
-                        style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A), fontSize: 13.5),
-                        items: sortClassesAscending(_assignedClasses).map((cls) {
-                          final int id = cls['id'] is int ? cls['id'] : int.parse(cls['id'].toString());
-                          final String rawName = (cls['full_class_name'] ?? cls['name'] ?? 'Class').toString();
-                          final String sec = (cls['section'] ?? cls['class_section'] ?? '').toString();
-                          final String name = formatShortClassName(rawName, section: sec);
-                          return DropdownMenuItem<int>(
-                            value: id,
-                            child: Text(name),
-                          );
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null && val != _selectedClassId) {
-                            _fetchOutstandingData(val);
-                          }
-                        },
+              child: Builder(
+                builder: (context) {
+                  final sortedClasses = sortClassesAscending(_assignedClasses);
+                  final selectedClass = sortedClasses.firstWhere(
+                    (cls) {
+                      final int id = cls['id'] is int ? cls['id'] : int.parse(cls['id'].toString());
+                      return id == _selectedClassId;
+                    },
+                    orElse: () => sortedClasses.isNotEmpty ? sortedClasses.first : {'name': 'Class'},
+                  );
+                  final String selectedRawName = (selectedClass['full_class_name'] ?? selectedClass['name'] ?? 'Class').toString();
+                  final String selectedSec = (selectedClass['section'] ?? selectedClass['class_section'] ?? '').toString();
+                  final String selectedDisplayName = formatShortClassName(selectedRawName, section: selectedSec);
+
+                  return Row(
+                    children: [
+                      const Icon(Icons.school_outlined, color: Color(0xFFD97706), size: 20),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Class:',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFFB45309)),
                       ),
-                    ),
-                  ),
-                ],
+                      const SizedBox(width: 12),
+                      Flexible(
+                        fit: FlexFit.loose,
+                        child: PopupMenuButton<int>(
+                          position: PopupMenuPosition.under,
+                          offset: const Offset(0, 6),
+                          elevation: 4,
+                          shadowColor: Colors.black.withOpacity(0.12),
+                          color: const Color(0xFFFFFBEB),
+                          surfaceTintColor: Colors.transparent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            side: const BorderSide(color: Color(0xFFFDE68A), width: 1.2),
+                          ),
+                          onSelected: (val) {
+                            if (val != _selectedClassId) {
+                              _fetchOutstandingData(val);
+                            }
+                          },
+                          itemBuilder: (ctx) => sortedClasses.map((cls) {
+                            final int id = cls['id'] is int ? cls['id'] : int.parse(cls['id'].toString());
+                            final String rawName = (cls['full_class_name'] ?? cls['name'] ?? 'Class').toString();
+                            final String sec = (cls['section'] ?? cls['class_section'] ?? '').toString();
+                            final String name = formatShortClassName(rawName, section: sec);
+                            final isSelected = id == _selectedClassId;
+
+                            return PopupMenuItem<int>(
+                              value: id,
+                              height: 42,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    name,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                      color: isSelected ? const Color(0xFFB45309) : const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  if (isSelected)
+                                    const Icon(Icons.check_rounded, size: 16, color: Color(0xFFD97706)),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  selectedDisplayName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0F172A),
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(Icons.arrow_drop_down_rounded, color: Color(0xFFD97706), size: 22),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),

@@ -591,6 +591,10 @@ export const schoolService = {
     return apiClient.post('/api/school/leave-requests', data);
   },
 
+  getLeaveDisabledDates(params = {}) {
+    return apiClient.get(buildUrl('/api/school/leave-requests/disabled-dates', params));
+  },
+
   updateLeaveRequestStatus(id, data) {
     return apiClient.put(`/api/school/leave-requests/${id}/status`, data);
   },

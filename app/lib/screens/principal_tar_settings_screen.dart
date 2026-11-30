@@ -340,12 +340,6 @@ class _PrincipalTarSettingsScreenState extends State<PrincipalTarSettingsScreen>
                     width: 260,
                     height: 260,
                   ),
-                  pw.SizedBox(height: 24),
-                  pw.Text(
-                    'Display or print this QR Code at the school entrance for teachers to scan via the Teacher Mobile App.',
-                    textAlign: pw.TextAlign.center,
-                    style: pw.TextStyle(fontSize: 11, color: PdfColors.grey600),
-                  ),
                 ],
               ),
             );

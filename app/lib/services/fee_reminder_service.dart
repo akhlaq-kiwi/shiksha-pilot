@@ -238,4 +238,31 @@ class FeeReminderService {
       return [];
     }
   }
+
+  /// Send fee reminder notice directly to specific student
+  Future<Map<String, dynamic>> sendFeeReminderNotice({
+    required int studentId,
+    required String subject,
+    required String description,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/school/announcements');
+    final res = await http.post(
+      uri,
+      headers: _headers,
+      body: jsonEncode({
+        'subject': subject,
+        'description': description,
+        'audience': 'Students',
+        'student_id': studentId,
+        'status': 'Published',
+      }),
+    );
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      final decoded = json.decode(res.body);
+      return Map<String, dynamic>.from(decoded['data'] ?? decoded);
+    } else {
+      final decoded = json.decode(res.body);
+      throw Exception(decoded['message'] ?? 'Failed to send reminder notice.');
+    }
+  }
 }

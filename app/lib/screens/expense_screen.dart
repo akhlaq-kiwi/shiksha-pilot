@@ -71,7 +71,7 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
   String _searchQuery = '';
   String _selectedAddedBy = 'ALL';
   String _selectedStatus = 'ALL'; // 'ALL', 'APPROVED', 'PENDING', 'REJECTED'
-  String _selectedLock = 'ALL'; // 'ALL', 'LOCKED', 'UNLOCKED'
+  String _selectedReportFilter = 'ALL'; // 'ALL' (All Expenses), 'SINCE_LAST_REPORT' (Since Last Report)
 
   String _formatCreatorName(String? name) {
     if (name == null || name.trim().isEmpty) return '';
@@ -601,7 +601,7 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
 
     try {
       final list = await _expenseService.getExpenses(
-        month: _selectedMonth == 'ALL' ? null : _selectedMonth,
+        month: null,
       );
       if (mounted) {
         setState(() {
@@ -617,17 +617,6 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
         });
       }
     }
-  }
-
-  void _onMonthChanged(String newMonth) {
-    if (_selectedMonth == newMonth) return;
-    setState(() {
-      _selectedMonth = newMonth;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToMonth(newMonth, animate: true);
-    });
-    _loadExpenses();
   }
 
   String _formatCurrency(num amount) {
@@ -772,10 +761,9 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
         final status = (e['approval_status'] ?? 'Approved').toString().toUpperCase();
         if (status != _selectedStatus) return false;
       }
-      if (_selectedLock != 'ALL') {
+      if (_selectedReportFilter == 'SINCE_LAST_REPORT') {
         final locked = _isExpenseLocked(e);
-        if (_selectedLock == 'LOCKED' && !locked) return false;
-        if (_selectedLock == 'UNLOCKED' && locked) return false;
+        if (locked) return false;
       }
       return true;
     }).toList();
@@ -881,8 +869,6 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
                     ],
                   ),
                 ),
-              // 1. Month Selector Bar
-              _buildMonthSelectorHeader(),
 
               // Main scrollable area
               Expanded(
@@ -949,51 +935,6 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
       ),
     ),
   ),
-    );
-  }
-
-  Widget _buildMonthSelectorHeader() {
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: SizedBox(
-        height: 38,
-        child: ListView.separated(
-          controller: _monthScrollController,
-          scrollDirection: Axis.horizontal,
-          itemCount: _academicMonths.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (context, idx) {
-            final month = _academicMonths[idx];
-            final isSelected = month == _selectedMonth;
-            final label = month == 'ALL' ? 'All Months' : month;
-            return GestureDetector(
-              key: _monthKeys[month],
-              onTap: () => _onMonthChanged(month),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isSelected ? const Color(0xFFD97706) : const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isSelected ? const Color(0xFFD97706) : const Color(0xFFE2E8F0),
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.bold,
-                      color: isSelected ? Colors.white : const Color(0xFF475569),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
     );
   }
 
@@ -1136,7 +1077,6 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
   }
 
   Widget _buildTotalExpenseCard(double total, int count, {int pendingCount = 0, double approvedTotal = 0}) {
-    final monthLabel = _selectedMonth == 'ALL' ? 'Selected Period' : _selectedMonth;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1171,9 +1111,9 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'TOTAL EXPENSES FOR $monthLabel'.toUpperCase(),
-                      style: const TextStyle(
+                    const Text(
+                      'TOTAL EXPENSES',
+                      style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 0.5,
@@ -1246,10 +1186,9 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
       'REJECTED': 'Rejected',
     };
 
-    final Map<String, String> lockOptions = {
-      'ALL': 'All Locks',
-      'LOCKED': 'Locked',
-      'UNLOCKED': 'Unlocked',
+    final Map<String, String> reportFilterOptions = {
+      'ALL': 'All Expenses',
+      'SINCE_LAST_REPORT': 'Since Last Report',
     };
 
     return Row(
@@ -1284,15 +1223,15 @@ class _ExpenseScreenState extends State<ExpenseScreen> {
         ),
         const SizedBox(width: 8),
 
-        // 3. Locked/Unlocked Dropdown
+        // 3. Since Last Report / All Expenses Dropdown
         Expanded(
           child: _buildWholeClickableDropdown(
             context: context,
-            value: _selectedLock,
-            items: lockOptions,
+            value: _selectedReportFilter,
+            items: reportFilterOptions,
             onChanged: (val) {
               setState(() {
-                _selectedLock = val;
+                _selectedReportFilter = val;
               });
             },
           ),
