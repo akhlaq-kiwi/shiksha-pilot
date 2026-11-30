@@ -4254,26 +4254,54 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
 
     DateTime? minAllowed;
     if (latestEndDate != null) {
+      // Case 2: Preceding test exists, so minAllowed is next day after latest preceding test ends
       minAllowed = latestEndDate.add(const Duration(days: 1));
     }
-
-    // Always require future date (today or onwards) across all tests
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    if (minAllowed == null || today.isAfter(minAllowed)) {
-      minAllowed = today;
-    }
+    // Case 1: No preceding test has been scheduled yet.
+    // minAllowed stays null, so the teacher can select any past date within the current academic year.
 
     // If target already has an existing start_date that is earlier (viewing/editing existing test), preserve it
     final existingStartStr = (targetTest['start_date'] ?? '').toString().trim();
     if (existingStartStr.isNotEmpty) {
       final existingStart = _parseDmyOrIsoDate(existingStartStr);
-      if (existingStart != null && existingStart.isBefore(minAllowed)) {
+      if (existingStart != null && (minAllowed == null || existingStart.isBefore(minAllowed))) {
         minAllowed = existingStart;
       }
     }
 
     return minAllowed;
+  }
+
+  DateTime? _getAcademicYearStartDate(dynamic targetTest, dynamic parentTerm) {
+    final startStr = (targetTest?['academic_year_start'] ?? parentTerm?['academic_year_start'] ?? '').toString().trim();
+    final parsed = _parseDmyOrIsoDate(startStr);
+    if (parsed != null) return parsed;
+
+    final ayName = (targetTest?['academic_year_name'] ?? parentTerm?['academic_year_name'] ?? '').toString();
+    final match = RegExp(r'(\d{4})').firstMatch(ayName);
+    if (match != null) {
+      final year = int.tryParse(match.group(1)!);
+      if (year != null && year >= 2020 && year <= 2040) {
+        return DateTime(year, 4, 1);
+      }
+    }
+    return null;
+  }
+
+  DateTime? _getAcademicYearEndDate(dynamic targetTest, dynamic parentTerm) {
+    final endStr = (targetTest?['academic_year_end'] ?? parentTerm?['academic_year_end'] ?? '').toString().trim();
+    final parsed = _parseDmyOrIsoDate(endStr);
+    if (parsed != null) return parsed;
+
+    final ayName = (targetTest?['academic_year_name'] ?? parentTerm?['academic_year_name'] ?? '').toString();
+    final match = RegExp(r'\d{4}[^\d]+(\d{4})').firstMatch(ayName);
+    if (match != null) {
+      final year = int.tryParse(match.group(1)!);
+      if (year != null && year >= 2020 && year <= 2040) {
+        return DateTime(year, 3, 31);
+      }
+    }
+    return null;
   }
 
   DateTime? _getExamMaxEndDate(dynamic targetTest, dynamic parentTerm) {
@@ -4328,6 +4356,8 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
     final maxMarksCtrl = TextEditingController(text: _formatMarksInt(test['max_marks']));
     final startCtrl = TextEditingController(text: _formatIsoToDmy(test['start_date']));
     final endCtrl = TextEditingController(text: _formatIsoToDmy(test['end_date']));
+    final ayStart = _getAcademicYearStartDate(test, parentTerm) ?? DateTime(DateTime.now().year - 1, 4, 1);
+    final ayEnd = _getAcademicYearEndDate(test, parentTerm) ?? DateTime(DateTime.now().year + 1, 3, 31);
     final minAllowedStart = _getExamMinStartDate(test, parentTerm);
     final maxAllowedEnd = _getExamMaxEndDate(test, parentTerm);
     String? localError;
@@ -4519,10 +4549,20 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                               InkWell(
                                 borderRadius: BorderRadius.circular(12),
                                 onTap: () async {
-                                  final firstStartLimit = minAllowedStart ?? DateTime(2020);
-                                  final lastStartLimit = maxAllowedEnd ?? DateTime(2035);
-                                  DateTime cur = _parseDmyOrIsoDate(startCtrl.text) ?? (minAllowedStart ?? DateTime.now());
-                                  cur = _findFirstSelectableDate(cur, firstStartLimit, lastStartLimit);
+                                  final firstStartLimit = minAllowedStart ?? ayStart;
+                                  final lastStartLimit = maxAllowedEnd ?? ayEnd;
+                                  final now = DateTime.now();
+                                  DateTime initialCandidate;
+                                  if (startCtrl.text.trim().isNotEmpty) {
+                                    initialCandidate = _parseDmyOrIsoDate(startCtrl.text) ?? now;
+                                  } else if (!now.isBefore(firstStartLimit) && !now.isAfter(lastStartLimit)) {
+                                    initialCandidate = now;
+                                  } else if (minAllowedStart != null) {
+                                    initialCandidate = minAllowedStart;
+                                  } else {
+                                    initialCandidate = firstStartLimit;
+                                  }
+                                  DateTime cur = _findFirstSelectableDate(initialCandidate, firstStartLimit, lastStartLimit);
 
                                   final picked = await showDatePicker(
                                     context: context,
@@ -4599,10 +4639,22 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                                 borderRadius: BorderRadius.circular(12),
                                 onTap: () async {
                                   final selectedStart = _parseDmyOrIsoDate(startCtrl.text);
-                                  final firstEndLimit = selectedStart ?? minAllowedStart ?? DateTime(2020);
-                                  final lastEndLimit = maxAllowedEnd ?? DateTime(2035);
-                                  DateTime cur = _parseDmyOrIsoDate(endCtrl.text) ?? (selectedStart ?? minAllowedStart ?? DateTime.now());
-                                  cur = _findFirstSelectableDate(cur, firstEndLimit, lastEndLimit);
+                                  final firstEndLimit = selectedStart ?? minAllowedStart ?? ayStart;
+                                  final lastEndLimit = maxAllowedEnd ?? ayEnd;
+                                  final now = DateTime.now();
+                                  DateTime initialCandidate;
+                                  if (endCtrl.text.trim().isNotEmpty) {
+                                    initialCandidate = _parseDmyOrIsoDate(endCtrl.text) ?? now;
+                                  } else if (selectedStart != null) {
+                                    initialCandidate = selectedStart;
+                                  } else if (!now.isBefore(firstEndLimit) && !now.isAfter(lastEndLimit)) {
+                                    initialCandidate = now;
+                                  } else if (minAllowedStart != null) {
+                                    initialCandidate = minAllowedStart;
+                                  } else {
+                                    initialCandidate = firstEndLimit;
+                                  }
+                                  DateTime cur = _findFirstSelectableDate(initialCandidate, firstEndLimit, lastEndLimit);
 
                                   final picked = await showDatePicker(
                                     context: context,
@@ -4724,6 +4776,15 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
 
                                     if (eDate.compareTo(sDate) < 0) {
                                       setSheetState(() => localError = 'End Date cannot be before Start Date.');
+                                      return;
+                                    }
+
+                                    if (sDateParsed.isBefore(ayStart) || sDateParsed.isAfter(ayEnd)) {
+                                      setSheetState(() => localError = 'Start Date must fall within the academic year (${_formatDateDmy(ayStart)} to ${_formatDateDmy(ayEnd)}).');
+                                      return;
+                                    }
+                                    if (eDateParsed.isBefore(ayStart) || eDateParsed.isAfter(ayEnd)) {
+                                      setSheetState(() => localError = 'End Date must fall within the academic year (${_formatDateDmy(ayStart)} to ${_formatDateDmy(ayEnd)}).');
                                       return;
                                     }
 

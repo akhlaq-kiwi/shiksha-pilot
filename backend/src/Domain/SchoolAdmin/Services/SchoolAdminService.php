@@ -16596,8 +16596,12 @@ Only approve the settlement after reviewing all financial records.
 
         $stmt = $pdo->prepare("
             SELECT e.*,
+                   ay.name as academic_year_name,
+                   ay.start_date as academic_year_start,
+                   ay.end_date as academic_year_end,
                    (SELECT COUNT(*) FROM examination_papers ep WHERE ep.exam_id = e.id) as papers_count
             FROM examinations e 
+            LEFT JOIN academic_years ay ON e.academic_year_id = ay.id
             WHERE e.school_id = :sid 
               AND e.academic_year_id = :ayid
               AND (

@@ -1379,16 +1379,10 @@ export default function ExamsPage() {
       }
     }
 
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    if (!minDate || todayStr > minDate) {
-      minDate = todayStr;
-    }
-
     // Preserve existing earlier start_date when editing an already scheduled test
     if (targetExamId) {
       const current = sorted.find(e => Number(e.id) === Number(targetExamId));
-      if (current && current.start_date && current.start_date < minDate) {
+      if (current && current.start_date && (!minDate || current.start_date < minDate)) {
         minDate = current.start_date;
       }
     }
@@ -1471,7 +1465,7 @@ export default function ExamsPage() {
       return;
     }
     const minAllowedStart = getExamMinStartDate(null, exams, newExam.parent_id);
-    if (newExam.start_date && newExam.start_date < minAllowedStart) {
+    if (newExam.start_date && minAllowedStart && newExam.start_date < minAllowedStart) {
       setError(`Start Date cannot be before ${formatDateString(minAllowedStart)} because previous test/examination is scheduled until ${formatDateString(subDays(minAllowedStart, 1))}.`);
       return;
     }
@@ -1563,7 +1557,7 @@ export default function ExamsPage() {
       return;
     }
     const minAllowedStart = getExamMinStartDate(editExamData.id, exams, editExamData.parent_id);
-    if (editExamData.start_date && editExamData.start_date < minAllowedStart) {
+    if (editExamData.start_date && minAllowedStart && editExamData.start_date < minAllowedStart) {
       setError(`Start Date cannot be before ${formatDateString(minAllowedStart)} because previous test/examination is scheduled until ${formatDateString(subDays(minAllowedStart, 1))}.`);
       return;
     }
@@ -5003,7 +4997,7 @@ export default function ExamsPage() {
               <label className="text-xs font-bold text-text-secondary uppercase">Start Date *</label>
               <Input 
                 type="date" 
-                min={getExamMinStartDate(null, exams, newExam?.parent_id)} 
+                min={getExamMinStartDate(null, exams, newExam?.parent_id) || undefined} 
                 value={newExam.start_date || ''} 
                 onChange={e => setNewExam(p => ({ ...p, start_date: e.target.value }))} 
                 required 
@@ -5126,7 +5120,7 @@ export default function ExamsPage() {
                 <label className="text-xs font-bold text-text-secondary uppercase">Start Date *</label>
                 <Input 
                   type="date" 
-                  min={getExamMinStartDate(editExamData.id, exams, editExamData.parent_id)} 
+                  min={getExamMinStartDate(editExamData.id, exams, editExamData.parent_id) || undefined} 
                   max={getExamMaxEndDate(editExamData.id, exams, editExamData.parent_id) || undefined}
                   value={editExamData.start_date || ''} 
                   onChange={e => setEditExamData(p => ({ ...p, start_date: e.target.value }))} 
