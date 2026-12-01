@@ -490,40 +490,22 @@ export default function TimetablePage() {
     }
   };
 
-  // Publish week's schedule
-  const handlePublishWeek = async () => {
-    setActionLoading('publish-week');
+  // Publish all draft days for the class at once (sends 1 notification)
+  const handlePublishAllDraftDays = async (dateStr) => {
+    if (!selectedClassId) return;
+    setActionLoading('publish-all');
     setError('');
     try {
       await schoolAdminService.publishTimetable({
-        class_id: parseInt(selectedClassId),
-        date: currentDate
+        class_id: parseInt(selectedClassId, 10),
+        date: dateStr || currentDate
       });
       await loadTimetable();
       await loadStaff();
+      toast.success('Draft timetable schedules published successfully!');
     } catch (err) {
       console.error(err);
-      setError(err.response?.data?.message || err.message || 'Failed to publish week.');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  // Publish day's schedule
-  const handlePublishDay = async (dayName, dateStr) => {
-    setActionLoading('publish-' + dayName);
-    setError('');
-    try {
-      await schoolAdminService.publishTimetable({
-        class_id: parseInt(selectedClassId),
-        date: dateStr,
-        day_of_week: dayName
-      });
-      await loadTimetable();
-      await loadStaff();
-    } catch (err) {
-      console.error(err);
-      setError(err.response?.data?.message || err.message || `Failed to publish schedule for ${dayName}.`);
+      setError(err.response?.data?.message || err.message || 'Failed to publish timetable.');
     } finally {
       setActionLoading(null);
     }
@@ -1065,8 +1047,15 @@ export default function TimetablePage() {
           )}
 
           {/* Six working day cards grid */}
+          {(() => {
+            const workingDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+            const hasAnyDraftDays = workingDays.some(d => {
+              const ps = timetableData[d]?.periods || [];
+              return ps.length > 0 && ps.some(p => p.is_published !== 1 && p.is_published !== true);
+            });
+            return (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(dayName => {
+            {workingDays.map(dayName => {
               const weekDates = getWeekDates(currentDate);
               const dayData = timetableData[dayName] || { date: '', periods: [] };
               const dateStr = dayData.date || weekDates[dayName] || '';
@@ -1140,6 +1129,12 @@ export default function TimetablePage() {
                         {!isDayLocked && !isSelectionMode && (
                           <div className="flex-shrink-0">
                             <DropdownMenu>
+                              <DropdownItem
+                                disabled={!hasAnyDraftDays || actionLoading === 'publish-all'}
+                                onClick={() => handlePublishAllDraftDays(dateStr)}
+                              >
+                                {actionLoading === 'publish-all' ? 'Publishing...' : 'Publish'}
+                              </DropdownItem>
                               <DropdownItem 
                                 disabled={periodsList.length === 0}
                                 onClick={() => handleCopySchedule(dayName)}
@@ -1165,7 +1160,11 @@ export default function TimetablePage() {
                       </div>
                     </div>
 
-                    <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1 pb-1">
+                    <div className={`space-y-2 overflow-y-auto pr-1 pb-1 ${
+                      !isHoliday && !isDayLocked && !(loading || !dateStr) && !(periodsList.length < periodConfigs.length)
+                        ? 'max-h-[360px]'
+                        : 'max-h-[310px]'
+                    }`}>
                       {periodsList.length === 0 ? (
                         <div className="py-12 text-center text-xs text-text-muted font-semibold">
                           No periods scheduled.
@@ -1253,9 +1252,8 @@ export default function TimetablePage() {
                     </div>
                   ) : loading || !dateStr ? (
                     <div className="h-9 w-full bg-zinc-100 dark:bg-zinc-850 rounded-xl animate-pulse mt-4"></div>
-                  ) : (
+                  ) : periodsList.length < periodConfigs.length ? (
                     <div className="mt-4 pt-3 border-t border-border/80 space-y-2.5">
-                      {periodsList.length < periodConfigs.length && (
                         <div className="space-y-2">
                           <div className="grid grid-cols-2 gap-2">
                             <CustomSelect
@@ -1350,21 +1348,14 @@ export default function TimetablePage() {
                             )}
                           </Button>
                         </div>
-                      )}
-
-                      <Button
-                        onClick={() => handlePublishDay(dayName, dateStr)}
-                        disabled={actionLoading === 'publish-' + dayName || isPublished || periodsList.length === 0}
-                        className="w-full h-9 bg-primary hover:bg-primary/95 text-white font-bold rounded-lg shadow-sm transition-all flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        Publish
-                      </Button>
                     </div>
-                  )}
+                  ) : null}
                 </Card>
               );
             })}
           </div>
+            );
+          })()}
         </>
       )}
 

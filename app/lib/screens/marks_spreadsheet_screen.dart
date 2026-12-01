@@ -54,6 +54,9 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
   final Map<int, FocusNode> _markFocusNodes = {};
   final Map<int, bool> _absentStates = {};
   final ScrollController _subjectScrollController = ScrollController();
+  final PageController _subjectPageController = PageController();
+  final Map<int, GlobalKey> _subjectTabKeys = {};
+  bool _suppressSubjectPageChanged = false;
 
   @override
   void initState() {
@@ -80,7 +83,51 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
       f.dispose();
     }
     _subjectScrollController.dispose();
+    _subjectPageController.dispose();
     super.dispose();
+  }
+
+  void _scrollSubjectTabIntoView(int subId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _subjectTabKeys[subId]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          alignment: 0.45,
+        );
+      }
+    });
+  }
+
+  Future<void> _selectSubjectByIndex(int index, {bool animatePage = false}) async {
+    if (index < 0 || index >= _scheduledSubjects.length) return;
+    final subId = int.tryParse(_scheduledSubjects[index]['id']?.toString() ?? '0');
+    if (subId == null || subId == _selectedSubjectId) return;
+
+    FocusScope.of(context).unfocus();
+    final prevSubId = _selectedSubjectId;
+    if (prevSubId != null) {
+      _flushPendingMarkInBackground(widget.examId, _selectedClassId, prevSubId);
+    }
+
+    setState(() => _selectedSubjectId = subId);
+    _scrollSubjectTabIntoView(subId);
+    _fetchMarksSheet(widget.examId, _selectedClassId, subId);
+
+    if (animatePage && _subjectPageController.hasClients) {
+      _suppressSubjectPageChanged = true;
+      try {
+        await _subjectPageController.animateToPage(
+          index,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      } finally {
+        _suppressSubjectPageChanged = false;
+      }
+    }
   }
 
   bool _isPaperGrade(dynamic p) {
@@ -175,6 +222,7 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
     setState(() => _loadingMarks = true);
     try {
       final sheet = await _examService.getExamMarksSheet(examId, classId, subjectId);
+      if (!mounted || subjectId != _selectedSubjectId) return;
       final students = (sheet['students'] as List<dynamic>?) ?? [];
 
       _markControllers.forEach((_, c) => c.dispose());
@@ -203,7 +251,7 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && subjectId == _selectedSubjectId) {
         setState(() => _loadingMarks = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -679,7 +727,7 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
   }
 
   Widget _buildBody() {
-    if (_loadingMarks) {
+    if (_loadingMarks && _scheduledSubjects.isEmpty) {
       return const Center(child: CircularProgressIndicator(color: Color(0xFFD97706)));
     }
 
@@ -752,26 +800,21 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
             child: Row(
-              children: _scheduledSubjects.map((sub) {
+              children: List.generate(_scheduledSubjects.length, (subIdx) {
+                final sub = _scheduledSubjects[subIdx];
                 final subId = int.tryParse(sub['id']?.toString() ?? '0');
                 final isSelected = subId == _selectedSubjectId;
                 final subName = (sub['name']?.toString() ?? 'Subject').toUpperCase();
+                final tabKey = subId != null
+                    ? _subjectTabKeys.putIfAbsent(subId, () => GlobalKey())
+                    : null;
 
                 return Padding(
+                  key: tabKey,
                   padding: const EdgeInsets.only(right: 8),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      if (subId != null && subId != _selectedSubjectId) {
-                        FocusScope.of(context).unfocus();
-                        final prevSubId = _selectedSubjectId;
-                        if (prevSubId != null) {
-                          _flushPendingMarkInBackground(widget.examId, _selectedClassId, prevSubId);
-                        }
-                        setState(() => _selectedSubjectId = subId);
-                        _fetchMarksSheet(widget.examId, _selectedClassId, subId);
-                      }
-                    },
+                    onTap: () => _selectSubjectByIndex(subIdx, animatePage: true),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -803,7 +846,7 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
                     ),
                   ),
                 );
-              }).toList(),
+              }),
             ),
           ),
         ),
@@ -859,16 +902,36 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
         ),
         const Divider(height: 1, color: Color(0xFFE2E8F0)),
 
-        // STUDENTS LIST
+        // STUDENTS LIST (Swipable left/right across subjects smoothly)
         Expanded(
-          child: students.isEmpty
-              ? const Center(
+          child: PageView.builder(
+            controller: _subjectPageController,
+            physics: const BouncingScrollPhysics(),
+            itemCount: _scheduledSubjects.length,
+            onPageChanged: (index) {
+              if (_suppressSubjectPageChanged) return;
+              _selectSubjectByIndex(index, animatePage: false);
+            },
+            itemBuilder: (context, subIdx) {
+              final pageSubId = int.tryParse(_scheduledSubjects[subIdx]['id']?.toString() ?? '0');
+              final bool isPageLoaded = !_loadingMarks && pageSubId == _selectedSubjectId;
+
+              if (!isPageLoaded) {
+                return const Center(
+                  child: CircularProgressIndicator(color: Color(0xFFD97706)),
+                );
+              }
+
+              if (students.isEmpty) {
+                return const Center(
                   child: Text(
                     'No students found in this class.',
                     style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                   ),
-                )
-              : ListView.separated(
+                );
+              }
+
+              return ListView.separated(
                   padding: const EdgeInsets.all(12),
                   itemCount: students.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -1206,7 +1269,9 @@ class _MarksSpreadsheetScreenState extends State<MarksSpreadsheetScreen> {
                       ),
                     );
                   },
-                ),
+                );
+            },
+          ),
         ),
       ],
     );

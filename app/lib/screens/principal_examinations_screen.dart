@@ -91,6 +91,9 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
   final Map<int, FocusNode> _markFocusNodes = {};
   final Set<int> _savingMarkStudentIds = {};
   final ScrollController _marksSubjectScrollController = ScrollController();
+  final PageController _marksSubjectPageController = PageController();
+  final Map<int, GlobalKey> _marksSubjectTabKeys = {};
+  bool _suppressMarksSubjectPageChanged = false;
 
   // Report Cards view states
   List<dynamic> _reportCards = [];
@@ -141,7 +144,54 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
       c.dispose();
     }
     _marksSubjectScrollController.dispose();
+    _marksSubjectPageController.dispose();
     super.dispose();
+  }
+
+  void _scrollMarksSubjectTabIntoView(int subId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _marksSubjectTabKeys[subId]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          alignment: 0.45,
+        );
+      }
+    });
+  }
+
+  Future<void> _selectMarksSubjectByIndex(int index, {bool animatePage = false}) async {
+    if (index < 0 || index >= _marksScheduledSubjects.length) return;
+    if (_selectedExam == null || _selectedClassId == null) return;
+    final subId = int.tryParse(_marksScheduledSubjects[index]['id']?.toString() ?? '0');
+    if (subId == null || subId == _selectedSubjectId) return;
+
+    FocusScope.of(context).unfocus();
+    final examId = int.parse(_selectedExam!['id'].toString());
+    final classId = int.parse(_selectedClassId!);
+    final prevSubId = _selectedSubjectId;
+    if (prevSubId != null) {
+      _flushPendingMarkInBackground(examId, classId, prevSubId);
+    }
+
+    setState(() => _selectedSubjectId = subId);
+    _scrollMarksSubjectTabIntoView(subId);
+    _fetchMarksSheet(examId, classId, subId);
+
+    if (animatePage && _marksSubjectPageController.hasClients) {
+      _suppressMarksSubjectPageChanged = true;
+      try {
+        await _marksSubjectPageController.animateToPage(
+          index,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      } finally {
+        _suppressMarksSubjectPageChanged = false;
+      }
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -2263,6 +2313,11 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
       }
 
       _selectedSubjectId = firstSubId;
+      if (_marksSubjectPageController.hasClients) {
+        _suppressMarksSubjectPageChanged = true;
+        _marksSubjectPageController.jumpToPage(0);
+        _suppressMarksSubjectPageChanged = false;
+      }
 
       if (_selectedSubjectId != null) {
         await _fetchMarksSheet(examId, classId, _selectedSubjectId!);
@@ -2284,9 +2339,12 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
     setState(() => _loadingMarks = true);
     try {
       final sheet = await widget.examService.getExamMarksSheet(examId, classId, subjectId);
+      if (!mounted || subjectId != _selectedSubjectId) return;
       final students = (sheet['students'] as List<dynamic>?) ?? [];
 
+      _markControllers.forEach((_, c) => c.dispose());
       _markControllers.clear();
+      _remarkControllers.forEach((_, c) => c.dispose());
       _remarkControllers.clear();
       _absentStates.clear();
       for (var f in _markFocusNodes.values) {
@@ -2310,7 +2368,9 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
         _loadingMarks = false;
       });
     } catch (e) {
-      setState(() => _loadingMarks = false);
+      if (mounted && subjectId == _selectedSubjectId) {
+        setState(() => _loadingMarks = false);
+      }
       _showAppSnackBar(
         http.isNetworkError(e)
             ? http.kNetworkErrorMessage
@@ -6042,7 +6102,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
   }
 
   Widget _buildMarksSpreadsheetView() {
-    if (_loadingMarks) {
+    if (_loadingMarks && _marksScheduledSubjects.isEmpty) {
       return const Center(child: CircularProgressIndicator(color: Color(0xFFD97706)));
     }
 
@@ -6115,30 +6175,21 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
             child: Row(
-              children: _marksScheduledSubjects.map((sub) {
+              children: List.generate(_marksScheduledSubjects.length, (subIdx) {
+                final sub = _marksScheduledSubjects[subIdx];
                 final subId = int.tryParse(sub['id']?.toString() ?? '0');
                 final isSelected = subId == _selectedSubjectId;
                 final subName = sub['name']?.toString() ?? 'Subject';
+                final tabKey = subId != null
+                    ? _marksSubjectTabKeys.putIfAbsent(subId, () => GlobalKey())
+                    : null;
 
                 return Padding(
+                  key: tabKey,
                   padding: const EdgeInsets.only(right: 8),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      if (subId != null && subId != _selectedSubjectId) {
-                        FocusScope.of(context).unfocus();
-                        final prevSubId = _selectedSubjectId;
-                        if (_selectedExam != null && _selectedClassId != null && prevSubId != null) {
-                          final examId = int.parse(_selectedExam!['id'].toString());
-                          final classId = int.parse(_selectedClassId!);
-                          _flushPendingMarkInBackground(examId, classId, prevSubId);
-                        }
-                        setState(() => _selectedSubjectId = subId);
-                        final examId = int.parse(_selectedExam!['id'].toString());
-                        final classId = int.parse(_selectedClassId!);
-                        _fetchMarksSheet(examId, classId, subId);
-                      }
-                    },
+                    onTap: () => _selectMarksSubjectByIndex(subIdx, animatePage: true),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -6170,7 +6221,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                     ),
                   ),
                 );
-              }).toList(),
+              }),
             ),
           ),
         ),
@@ -6226,16 +6277,36 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
         ),
         const Divider(height: 1, color: Color(0xFFE2E8F0)),
 
-        // STUDENTS LIST
+        // STUDENTS LIST (Swipable left/right across subjects smoothly)
         Expanded(
-          child: students.isEmpty
-              ? const Center(
+          child: PageView.builder(
+            controller: _marksSubjectPageController,
+            physics: const BouncingScrollPhysics(),
+            itemCount: _marksScheduledSubjects.length,
+            onPageChanged: (index) {
+              if (_suppressMarksSubjectPageChanged) return;
+              _selectMarksSubjectByIndex(index, animatePage: false);
+            },
+            itemBuilder: (context, subIdx) {
+              final pageSubId = int.tryParse(_marksScheduledSubjects[subIdx]['id']?.toString() ?? '0');
+              final bool isPageLoaded = !_loadingMarks && pageSubId == _selectedSubjectId;
+
+              if (!isPageLoaded) {
+                return const Center(
+                  child: CircularProgressIndicator(color: Color(0xFFD97706)),
+                );
+              }
+
+              if (students.isEmpty) {
+                return const Center(
                   child: Text(
                     'No students found in this class.',
                     style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                   ),
-                )
-              : ListView.separated(
+                );
+              }
+
+              return ListView.separated(
                   padding: const EdgeInsets.all(12),
                   itemCount: students.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -6573,7 +6644,9 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                       ),
                     );
                   },
-                ),
+                );
+            },
+          ),
         ),
       ],
     );
