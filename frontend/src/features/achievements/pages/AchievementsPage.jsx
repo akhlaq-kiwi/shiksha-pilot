@@ -774,7 +774,7 @@ export default function AchievementsPage() {
             </div>
 
             {/* Subject Marks Table */}
-            <div className="border border-border rounded-2xl overflow-hidden shadow-2xs">
+            <div className="border border-border rounded-2xl overflow-x-auto md:overflow-hidden shadow-2xs">
               <table className="w-full text-left text-xs">
                 <thead className="bg-secondary/40 border-b border-border text-text-secondary uppercase text-[11px] font-bold">
                   <tr>

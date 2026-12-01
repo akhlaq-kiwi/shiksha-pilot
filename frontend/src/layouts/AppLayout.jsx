@@ -175,17 +175,17 @@ const AppLayout = ({ children }) => {
       {/* First tab stop: lets keyboard users bypass the header nav. */}
       <a href="#main-content" className="skip-link">Skip to main content</a>
       {/* Sticky header */}
-      <header className="sticky top-0 z-50 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 backdrop-blur-md no-print">
-        <div className="w-full px-6">
-          <div className="flex items-center justify-between h-14 gap-4">
+      <header className="sticky top-0 z-50 border-b border-border bg-zinc-50/95 md:bg-zinc-50/50 dark:bg-zinc-900/95 md:dark:bg-zinc-900/50 backdrop-blur-md no-print">
+        <div className="w-full px-3 md:px-6">
+          <div className="flex items-center justify-between h-14 gap-2 md:gap-4">
             
             {/* Left side dynamic header */}
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               {role !== 'SUPER_ADMIN' ? (
                 schoolProfile ? (
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
                     <span 
-                      className="text-lg sm:text-[1.2rem] font-black text-text-primary font-display tracking-tight leading-none truncate uppercase"
+                      className="text-sm sm:text-[1.2rem] font-black text-text-primary font-display tracking-tight leading-none truncate uppercase"
                       style={{ fontWeight: 900 }}
                     >
                       {schoolProfile.name}
@@ -194,9 +194,9 @@ const AppLayout = ({ children }) => {
                     {currentYear && (
                       <>
                         <div className="h-4 w-px bg-border flex-shrink-0" aria-hidden="true"></div>
-                        <div className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-sunken px-2.5 py-1 flex-shrink-0">
-                          <span className="text-body-xs font-bold text-text-primary">
-                            {currentYear.name} {currentYear.status === 'ACTIVE' ? '(Active)' : currentYear.status === 'Archived' ? '(Archived)' : `(${currentYear.status})`}
+                        <div className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-sunken px-1.5 sm:px-2.5 py-0.5 sm:py-1 flex-shrink-0">
+                          <span className="text-[11px] sm:text-body-xs font-bold text-text-primary whitespace-nowrap">
+                            {currentYear.name}<span className="hidden sm:inline"> {currentYear.status === 'ACTIVE' ? '(Active)' : currentYear.status === 'Archived' ? '(Archived)' : `(${currentYear.status})`}</span>
                           </span>
                         </div>
                       </>
@@ -238,7 +238,7 @@ const AppLayout = ({ children }) => {
                   </Button>
                   
                   {showNotifDropdown && (
-                    <div className="absolute right-0 mt-2 w-80 max-h-96 overflow-y-auto bg-surface border border-border rounded-xl shadow-xl z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] sm:w-80 max-h-96 overflow-y-auto bg-surface border border-border rounded-xl shadow-xl z-50 animate-in fade-in slide-in-from-top-2 duration-200">
                       <div className="p-3.5 border-b border-border flex items-center justify-between">
                         <span className="font-bold text-xs tracking-tight text-text-primary">Notifications</span>
                         {unreadNotifCount > 0 && (
@@ -345,7 +345,7 @@ const AppLayout = ({ children }) => {
                     className="flex items-center gap-2.5 hover:opacity-85 transition-all text-left focus:outline-hidden"
                   >
                     {/* Avatar */}
-                    <div className="w-[50px] h-[50px] rounded-full border border-border flex items-center justify-center overflow-hidden bg-surface-sunken text-text-primary text-xs font-bold uppercase flex-shrink-0 shadow-2xs p-1.5">
+                    <div className="w-9 h-9 md:w-[50px] md:h-[50px] rounded-full border border-border flex items-center justify-center overflow-hidden bg-surface-sunken text-text-primary text-xs font-bold uppercase flex-shrink-0 shadow-2xs p-1 md:p-1.5">
                       {!logoError && schoolProfile?.logo_path ? (
                         <img 
                           src={schoolProfile.logo_path} 

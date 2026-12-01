@@ -254,7 +254,7 @@ export default function AcademicsPage({ timetable, subjects, results }) {
               </div>
 
               {/* Marks Table */}
-              <div className="py-6">
+              <div className="py-6 overflow-x-auto">
                 <table className="w-full text-left text-xs border border-zinc-400 border-collapse">
                   <thead>
                     <tr className="bg-zinc-100 border-b border-zinc-400">

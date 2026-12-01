@@ -138,7 +138,7 @@ const AppSidebar = ({
   return (
     <>
       {/* ---- Mobile: trigger labelled with where you currently are ---- */}
-      <div className="sticky top-14 z-30 flex items-center gap-3 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 px-4 py-2 md:hidden no-print">
+      <div className="sticky top-14 z-30 flex items-center gap-3 border-b border-border bg-zinc-50/95 dark:bg-zinc-900/95 backdrop-blur-md px-4 py-2 md:hidden no-print">
         <button
           ref={triggerRef}
           type="button"
@@ -165,7 +165,7 @@ const AppSidebar = ({
               role="dialog"
               aria-modal="true"
               aria-label={title}
-              className="absolute inset-y-0 left-0 flex w-[280px] max-w-[85vw] flex-col border-r border-border bg-zinc-50/50 dark:bg-zinc-900/50 p-4 shadow-lg"
+              className="absolute inset-y-0 left-0 flex w-[280px] max-w-[85vw] flex-col border-r border-border bg-surface dark:bg-zinc-900 p-4 shadow-xl"
             >
               <div className="mb-4 flex items-center justify-between">
                 <p className="text-display-xs text-text-primary">{title}</p>

@@ -306,11 +306,11 @@ export default function ReportCardTemplatesPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <Button
               type="button"
               onClick={() => window.print()}
-              className="flex items-center gap-2 text-xs font-bold"
+              className="flex items-center gap-2 text-xs font-bold whitespace-nowrap"
             >
               <Printer className="h-4 w-4" /> Print Preview
             </Button>
@@ -318,7 +318,7 @@ export default function ReportCardTemplatesPage() {
               type="button"
               variant="outline"
               onClick={() => setPreviewTemplate(null)}
-              className="text-xs font-bold"
+              className="text-xs font-bold whitespace-nowrap"
             >
               Close Preview
             </Button>
@@ -326,8 +326,8 @@ export default function ReportCardTemplatesPage() {
         </div>
 
         {/* Full Page Report Card View */}
-        <div className="w-full py-8 bg-zinc-200 dark:bg-zinc-900 rounded-2xl flex justify-center items-start shadow-inner overflow-x-auto min-h-[calc(100vh-160px)]">
-          <div className="shadow-2xl bg-white rounded-2xl overflow-hidden border border-zinc-300">
+        <div className="w-full py-4 md:py-8 px-2 md:px-4 bg-zinc-200 dark:bg-zinc-900 rounded-2xl flex justify-start md:justify-center items-start shadow-inner overflow-x-auto min-h-[calc(100vh-160px)]">
+          <div className="shrink-0 shadow-2xl bg-white rounded-2xl overflow-hidden border border-zinc-300">
             <ReportCardRenderer
               card={MOCK_CBSE_CLASSIC_CARD}
               schoolProfile={MOCK_SCHOOL_PROFILE}

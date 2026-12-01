@@ -56,7 +56,7 @@ export const TabsList = ({ children, className = '', label = 'Tabs' }) => {
       aria-label={label}
       onKeyDown={handleKeyDown}
       className={twMerge(
-        'inline-flex h-9 items-center justify-center rounded-lg border border-border bg-secondary/80 p-0.5 text-text-secondary',
+        'inline-flex h-9 max-w-full items-center justify-start md:justify-center overflow-x-auto scrollbar-none rounded-lg border border-border bg-secondary/80 p-0.5 text-text-secondary',
         className
       )}
     >

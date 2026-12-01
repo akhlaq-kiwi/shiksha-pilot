@@ -134,7 +134,7 @@ export default function TeacherPortal() {
         title="Teacher menu"
       />
 
-      <div className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-6 md:p-8">
+      <div className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-3.5 sm:p-6 md:p-8">
       {/* Page content */}
       <div className="min-h-[400px]">
         {loading ? (

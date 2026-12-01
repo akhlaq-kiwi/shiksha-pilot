@@ -3008,31 +3008,31 @@ export default function ExamsPage() {
         `}} />
 
         {/* Top Sticky Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-surface border border-border p-4 rounded-xl shadow-xs sticky top-16 z-20 no-print">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 bg-surface border border-border p-3 md:p-4 rounded-xl shadow-xs sticky top-[106px] md:top-16 z-20 no-print">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={handleCloseReportCardView}
-              className="font-bold text-zinc-900 dark:text-zinc-50 border border-zinc-200 dark:border-zinc-800 bg-surface hover:bg-zinc-50 px-4 py-2 rounded-lg text-sm transition-all shadow-2xs cursor-pointer"
+              className="font-bold text-zinc-900 dark:text-zinc-50 border border-zinc-200 dark:border-zinc-800 bg-surface hover:bg-zinc-50 px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs sm:text-sm transition-all shadow-2xs cursor-pointer shrink-0"
             >
               Back
             </button>
-            <div>
-              <h2 className="text-base font-bold text-text-primary font-display">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-text-primary font-display truncate">
                 Report Card: {studentName}
               </h2>
-              <p className="text-[11px] text-text-muted">
+              <p className="text-[11px] text-text-muted truncate">
                 {selectedExam?.name || 'Final Academic Session Report Card'} {selectedClass ? `— Class ${selectedClass.name} (${selectedClass.section || ''})` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               onClick={handleDownloadAllClassReportCards}
               disabled={generatingClassPdf}
-              className="flex items-center gap-2 text-xs font-bold"
+              className="flex items-center gap-1.5 sm:gap-2 text-xs font-bold whitespace-nowrap"
             >
               {generatingClassPdf ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -3045,7 +3045,7 @@ export default function ExamsPage() {
               type="button"
               variant="outline"
               onClick={() => handleDownloadSingleReportCardPdf(selectedReportCard)}
-              className="flex items-center gap-2 text-xs font-bold border-border bg-background hover:bg-muted"
+              className="flex items-center gap-1.5 sm:gap-2 text-xs font-bold border-border bg-background hover:bg-muted whitespace-nowrap"
             >
               <Download className="h-4 w-4" /> Download PDF
             </Button>
@@ -3053,7 +3053,7 @@ export default function ExamsPage() {
               type="button"
               variant="outline"
               onClick={handleCloseReportCardView}
-              className="text-xs font-bold"
+              className="text-xs font-bold whitespace-nowrap"
             >
               Close Full View
             </Button>
@@ -3061,8 +3061,8 @@ export default function ExamsPage() {
         </div>
 
         {/* Full Page Report Document Render Container */}
-        <div className="w-full py-8 bg-zinc-200 dark:bg-zinc-900 rounded-2xl flex justify-center items-start shadow-inner overflow-x-auto min-h-[calc(100vh-160px)]">
-          <div id="printable-single-report-card" className="shadow-2xl bg-white rounded-2xl overflow-hidden border border-zinc-300">
+        <div className="w-full py-4 md:py-8 px-2 md:px-4 bg-zinc-200 dark:bg-zinc-900 rounded-2xl flex justify-start md:justify-center items-start shadow-inner overflow-x-auto min-h-[calc(100vh-160px)]">
+          <div id="printable-single-report-card" className="shrink-0 shadow-2xl bg-white rounded-2xl overflow-hidden border border-zinc-300">
             <ReportCardRenderer
               card={selectedReportCard}
               schoolProfile={schoolProfile}
@@ -5909,11 +5909,11 @@ export default function ExamsPage() {
         maxWidth="max-w-6xl w-full"
         className="h-[98vh] max-h-[98vh] overflow-hidden"
         headerClassName="px-4 py-2 sm:px-5 sm:py-2.5"
-        contentClassName="p-2 sm:p-4 bg-zinc-200/90 dark:bg-zinc-900/90 flex justify-center items-start overflow-y-auto overflow-x-auto"
+        contentClassName="p-2 sm:p-4 bg-zinc-200/90 dark:bg-zinc-900/90 flex justify-start md:justify-center items-start overflow-y-auto overflow-x-auto"
       >
         <div 
           id="preview-report-card-render-canvas"
-          className="shadow-2xl rounded-sm origin-top my-1"
+          className="shrink-0 shadow-2xl rounded-sm origin-top my-1"
           style={{ 
             width: '194mm',
             backgroundColor: REPORT_CARD_THEMES[previewThemeKey]?.styles?.cardBg || '#ffffff'

@@ -589,7 +589,7 @@ export default function SchoolAdminPortal() {
       />
 
       {/* Main Area */}
-      <div className="flex-1 min-w-0 p-6 md:p-8 max-w-7xl mx-auto w-full">
+      <div className="flex-1 min-w-0 p-3.5 sm:p-6 md:p-8 max-w-7xl mx-auto w-full">
         {remainingDays !== null && (remainingDays === 7 || remainingDays === 3 || remainingDays === 1) && (
           <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 rounded-2xl text-sm font-semibold flex items-start gap-3 animate-in slide-in-from-top-2 duration-300">
             <AlertCircle className="h-5 w-5 text-amber-500 flex-shrink-0 mt-0.5" />

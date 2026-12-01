@@ -492,6 +492,18 @@ input[type="date"]:active {
 }
 
 /* ============================================================================
+   Mobile-only layout containment (< 768px) — zero effect on laptop/desktop
+   ========================================================================= */
+
+@media (max-width: 767px) {
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+}
+
+/* ============================================================================
    Print — report cards, receipts and salary slips are the most-kept artefacts
    of the product, so they get real print rules rather than screen styling.
    ========================================================================= */

@@ -204,7 +204,7 @@ export default function SuperAdminPortal() {
       />
 
       {/* Main content */}
-      <div className="flex-1 min-w-0 p-6 md:p-8 max-w-7xl mx-auto w-full">
+      <div className="flex-1 min-w-0 p-3.5 sm:p-6 md:p-8 max-w-7xl mx-auto w-full">
         {error && (
           <div className="mb-6 p-4 bg-red-500/10 border border-red-500/20 text-red-600 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-2">
             <AlertCircle className="h-4 w-4 flex-shrink-0" />
