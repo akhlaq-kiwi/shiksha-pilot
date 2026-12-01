@@ -282,17 +282,17 @@ final class NotificationCatalog
         'FEE_FOLLOWUP_DUE_TODAY' => [
             'category' => self::CAT_FEES,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['TEACHER'],
             'priority' => 'high',
-            'link'     => '/school-admin/fee-follow-ups',
+            'link'     => '/school-admin/fee-follow-ups?status=due_today',
             'label'    => 'A fee follow-up promise date is today',
         ],
         'FEE_FOLLOWUP_OVERDUE' => [
             'category' => self::CAT_FEES,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['TEACHER'],
             'priority' => 'high',
-            'link'     => '/school-admin/fee-follow-ups',
+            'link'     => '/school-admin/fee-follow-ups?status=overdue',
             'label'    => 'A fee follow-up is overdue',
         ],
         'SALARY_DISBURSED' => [

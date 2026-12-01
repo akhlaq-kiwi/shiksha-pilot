@@ -20404,67 +20404,9 @@ Only approve the settlement after reviewing all financial records.
         ");
         $stmtOverdue->execute([':sid' => $schoolId, ':today' => $today]);
 
-        // 3. Generate dashboard notifications for DUE_TODAY followups
-        $stmtGetDue = $pdo->prepare("
-            SELECT f.*, s.name AS student_name, c.name AS class_name
-            FROM fee_follow_ups f
-            JOIN students s ON f.student_id = s.id
-            LEFT JOIN classes c ON s.class_id = c.id
-            WHERE f.school_id = :sid AND f.status = 'DUE_TODAY'
-        ");
-        $stmtGetDue->execute([':sid' => $schoolId]);
-        $duesToday = $stmtGetDue->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($duesToday as $d) {
-            $stmtNotifCheck = $pdo->prepare("
-                SELECT COUNT(*) FROM dashboard_notifications 
-                WHERE school_id = :sid 
-                  AND title = 'Fee Follow-up Due Today' 
-                  AND message LIKE :msg
-            ");
-            $likeMsg = '%' . $d['student_name'] . '%';
-            $stmtNotifCheck->execute([':sid' => $schoolId, ':msg' => $likeMsg]);
-            if ((int)$stmtNotifCheck->fetchColumn() === 0) {
-                $stmtInsNotif = $pdo->prepare("
-                    INSERT INTO dashboard_notifications (school_id, user_role, title, message, link)
-                    VALUES (:sid, 'SCHOOL_ADMIN', 'Fee Follow-up Due Today', :msg, :link)
-                ");
-                $msg = "{$d['student_name']} (Class {$d['class_name']}) - ₹" . number_format((float)$d['pending_amount'], 2) . " Pending\nPromise Date: " . date('d M Y', strtotime($d['promised_date']));
-                $link = "/school-admin/fee-follow-ups?id=" . $d['id'];
-                $stmtInsNotif->execute([':sid' => $schoolId, ':msg' => $msg, ':link' => $link]);
-            }
-        }
-
-        // 4. Generate dashboard notifications for OVERDUE followups
-        $stmtGetOverdue = $pdo->prepare("
-            SELECT f.*, s.name AS student_name, c.name AS class_name
-            FROM fee_follow_ups f
-            JOIN students s ON f.student_id = s.id
-            LEFT JOIN classes c ON s.class_id = c.id
-            WHERE f.school_id = :sid AND f.status = 'OVERDUE'
-        ");
-        $stmtGetOverdue->execute([':sid' => $schoolId]);
-        $overdues = $stmtGetOverdue->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($overdues as $o) {
-            $daysOverdue = (int)floor((time() - strtotime($o['promised_date'])) / (60 * 60 * 24));
-            if ($daysOverdue < 0) $daysOverdue = 0;
-            
-            $stmtNotifCheck = $pdo->prepare("
-                SELECT COUNT(*) FROM dashboard_notifications 
-                WHERE school_id = :sid 
-                  AND title = 'Overdue Fee Follow-up' 
-                  AND message LIKE :msg
-            ");
-            $likeMsg = '%' . $o['student_name'] . '%';
-            $stmtNotifCheck->execute([':sid' => $schoolId, ':msg' => $likeMsg]);
-            if ((int)$stmtNotifCheck->fetchColumn() === 0) {
-                $stmtInsNotif = $pdo->prepare("
-                    INSERT INTO dashboard_notifications (school_id, user_role, title, message, link)
-                    VALUES (:sid, 'SCHOOL_ADMIN', 'Overdue Fee Follow-up', :msg, :link)
-                ");
-                $msg = "Student Name: {$o['student_name']}\nPending Amount: ₹" . number_format((float)$o['pending_amount'], 2) . "\nDays Overdue: {$daysOverdue} days";
-                $link = "/school-admin/fee-follow-ups?id=" . $o['id'];
-                $stmtInsNotif->execute([':sid' => $schoolId, ':msg' => $msg, ':link' => $link]);
-            }
+        // 3. Sync grouped DUE_TODAY notification strictly for Fee Collector(s) (never School Admin)
+        if (!$this->isFeeCollector($user)) {
+            $this->dispatchFeeFollowUpDueTodayNotification($pdo, $schoolId, $today, false);
         }
 
         // Count cards
@@ -21166,6 +21108,9 @@ Only approve the settlement after reviewing all financial records.
                   AND (link != '/notice' OR link IS NULL)
                   AND (event_key != 'ANNOUNCEMENT_PUBLISHED' OR event_key IS NULL)
                   AND (category != 'ANNOUNCEMENT' OR category IS NULL)
+                  AND (event_key NOT IN ('FEE_FOLLOWUP_DUE_TODAY', 'FEE_FOLLOWUP_OVERDUE') OR event_key IS NULL)
+                  AND LOWER(COALESCE(title, '')) NOT LIKE '%fee follow-up%'
+                  AND LOWER(COALESCE(title, '')) NOT LIKE '%fee reminder%'
                 ORDER BY id DESC
                 LIMIT :limit OFFSET :offset
             ");
@@ -21181,6 +21126,9 @@ Only approve the settlement after reviewing all financial records.
                   AND (link != '/notice' OR link IS NULL)
                   AND (event_key != 'ANNOUNCEMENT_PUBLISHED' OR event_key IS NULL)
                   AND (category != 'ANNOUNCEMENT' OR category IS NULL)
+                  AND (event_key NOT IN ('FEE_FOLLOWUP_DUE_TODAY', 'FEE_FOLLOWUP_OVERDUE') OR event_key IS NULL)
+                  AND LOWER(COALESCE(title, '')) NOT LIKE '%fee follow-up%'
+                  AND LOWER(COALESCE(title, '')) NOT LIKE '%fee reminder%'
             ");
             $stmtUnread->execute([':sid' => $schoolId]);
             $unreadCount = (int)$stmtUnread->fetchColumn();
@@ -24225,6 +24173,159 @@ Only approve the settlement after reviewing all financial records.
         }
     }
 
+    private function dispatchFeeFollowUpDueTodayNotification(
+        PDO $pdo,
+        int $schoolId,
+        string $today,
+        bool $force = false,
+        ?int $overrideCount = null,
+        ?string $entryTimeStr = null
+    ): array {
+        $stmtAlreadySent = $pdo->prepare("
+            SELECT COUNT(*)
+            FROM dashboard_notifications
+            WHERE school_id = :sid
+              AND event_key = 'FEE_FOLLOWUP_DUE_TODAY'
+              AND DATE(created_at) = :today
+        ");
+        $stmtAlreadySent->execute([':sid' => $schoolId, ':today' => $today]);
+        $alreadyCount = (int)$stmtAlreadySent->fetchColumn();
+
+        if ($alreadyCount > 0 && !$force) {
+            return [
+                'status' => 'skipped',
+                'reason' => 'Fee reminder push notification already triggered for today.',
+            ];
+        }
+
+        // Auto-transition PENDING to DUE_TODAY for today's promised dates
+        $pdo->prepare("
+            UPDATE fee_follow_ups
+            SET status = 'DUE_TODAY'
+            WHERE school_id = :sid
+              AND status = 'PENDING'
+              AND promised_date = :today
+        ")->execute([':sid' => $schoolId, ':today' => $today]);
+
+        // Fetch DUE_TODAY rows for today (deduped by student_id)
+        $stmtDueRows = $pdo->prepare("
+            SELECT f.id, f.student_id, f.pending_amount, f.promised_date, s.name AS student_name, c.name AS class_name
+            FROM fee_follow_ups f
+            JOIN students s ON f.student_id = s.id
+            LEFT JOIN classes c ON s.class_id = c.id
+            WHERE f.school_id = :sid
+              AND f.status = 'DUE_TODAY'
+              AND f.promised_date = :today
+            ORDER BY f.id ASC
+        ");
+        $stmtDueRows->execute([':sid' => $schoolId, ':today' => $today]);
+        $rawDueRows = $stmtDueRows->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $uniqueByStudent = [];
+        foreach ($rawDueRows as $row) {
+            $stuId = (int)$row['student_id'];
+            if (!isset($uniqueByStudent[$stuId])) {
+                $uniqueByStudent[$stuId] = $row;
+            }
+        }
+        $dueRows = array_values($uniqueByStudent);
+        $actualCount = count($dueRows);
+        $effectiveCount = ($overrideCount !== null && $overrideCount > 0) ? $overrideCount : $actualCount;
+
+        if ($effectiveCount <= 0) {
+            return [
+                'status' => 'skipped',
+                'reason' => 'No fee follow-ups due today.',
+            ];
+        }
+
+        // Find active Fee Collector user accounts for this school
+        $this->ensureStaffRoleFlagsColumns($pdo);
+        $stmtFC = $pdo->prepare("
+            SELECT DISTINCT u.id AS user_id, u.name, u.phone, u.role
+            FROM users u
+            JOIN staff s ON (
+                s.phone = u.phone OR (s.phone IS NOT NULL AND u.phone IS NOT NULL AND RIGHT(s.phone, 10) = RIGHT(u.phone, 10))
+            )
+            WHERE s.school_id = :sid
+              AND u.school_id = :usid
+              AND s.is_fee_collector = 1
+              AND (s.status IS NULL OR s.status = '' OR UPPER(s.status) = 'ACTIVE')
+              AND s.exit_date IS NULL
+              AND (u.status IS NULL OR u.status = '' OR UPPER(u.status) = 'ACTIVE')
+        ");
+        $stmtFC->execute([':sid' => $schoolId, ':usid' => $schoolId]);
+        $feeCollectors = $stmtFC->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        if (empty($feeCollectors)) {
+            return [
+                'status' => 'skipped',
+                'reason' => 'No staff assigned as Fee Collector found for school.',
+            ];
+        }
+
+        $title = 'Fee Follow-up Due Today';
+        $formattedDate = date('d M Y', strtotime($today));
+
+        if ($effectiveCount === 1 && !empty($dueRows)) {
+            $firstRow = $dueRows[0];
+            $classLabel = trim((string)($firstRow['class_name'] ?? ''));
+            $message = "{$firstRow['student_name']} (Class {$classLabel}) - ₹" .
+                number_format((float)$firstRow['pending_amount'], 2) .
+                " Pending\nPromise Date: " . date('d M Y', strtotime((string)$firstRow['promised_date']));
+            $link = '/school-admin/fee-follow-ups?status=due_today&id=' . $firstRow['id'];
+        } elseif ($effectiveCount === 1) {
+            $message = "1 student has promised to deposit their pending fees today ({$formattedDate}). Tap here to check.";
+            $link = '/school-admin/fee-follow-ups?status=due_today';
+        } else {
+            $message = "{$effectiveCount} students have promised to deposit their pending fees today ({$formattedDate}). Tap here to check.";
+            $link = '/school-admin/fee-follow-ups?status=due_today';
+        }
+
+        $sentUsers = [];
+        foreach ($feeCollectors as $fc) {
+            $fcUserId = (int)$fc['user_id'];
+            $role = strtoupper((string)($fc['role'] ?? 'TEACHER'));
+
+            $stmtIns = $pdo->prepare("
+                INSERT INTO dashboard_notifications
+                (school_id, user_role, user_id, title, message, link, is_read, category, event_key)
+                VALUES (:sid, :role, :uid, :title, :msg, :link, 0, 'FEES', 'FEE_FOLLOWUP_DUE_TODAY')
+            ");
+            $stmtIns->execute([
+                ':sid' => $schoolId,
+                ':role' => $role,
+                ':uid' => $fcUserId,
+                ':title' => $title,
+                ':msg' => $message,
+                ':link' => $link,
+            ]);
+
+            \App\Shared\Notifications\PushDispatcher::pushOnly(
+                $pdo,
+                $schoolId,
+                $role,
+                $fcUserId,
+                'FEE_FOLLOWUP_DUE_TODAY',
+                $title,
+                $message,
+                $link
+            );
+
+            $sentUsers[] = $fc['name'] . " (ID: {$fcUserId})";
+        }
+
+        $res = [
+            'status' => 'sent',
+            'students_due' => $effectiveCount,
+            'sent_to' => $sentUsers,
+        ];
+        if ($entryTimeStr !== null) {
+            $res['entry_time'] = $entryTimeStr;
+        }
+        return $res;
+    }
+
     public function checkAndSendFeeReminderDueTodayNotifications(?int $schoolId = null, bool $force = false): array
     {
         $pdo = $this->classRepo->getPdo();
@@ -24268,124 +24369,14 @@ Only approve the settlement after reviewing all financial records.
                 continue;
             }
 
-            $stmtAlreadySent = $pdo->prepare("
-                SELECT COUNT(*) 
-                FROM dashboard_notifications 
-                WHERE school_id = :sid 
-                  AND event_key = 'FEE_FOLLOWUP_DUE_TODAY' 
-                  AND DATE(created_at) = :today
-            ");
-            $stmtAlreadySent->execute([':sid' => $sid, ':today' => $today]);
-            $alreadyCount = (int)$stmtAlreadySent->fetchColumn();
-
-            if ($alreadyCount > 0 && !$force) {
-                $results[$sid] = [
-                    'status' => 'skipped',
-                    'reason' => 'Fee reminder push notification already triggered for today.'
-                ];
-                continue;
-            }
-
-            // Auto-transition PENDING to DUE_TODAY for today's promised dates
-            $pdo->prepare("
-                UPDATE fee_follow_ups 
-                SET status = 'DUE_TODAY' 
-                WHERE school_id = :sid 
-                  AND status = 'PENDING' 
-                  AND promised_date = :today
-            ")->execute([':sid' => $sid, ':today' => $today]);
-
-            // Count distinct students with DUE_TODAY commitments
-            $stmtDue = $pdo->prepare("
-                SELECT COUNT(DISTINCT student_id) 
-                FROM fee_follow_ups 
-                WHERE school_id = :sid 
-                  AND status = 'DUE_TODAY' 
-                  AND promised_date = :today
-            ");
-            $stmtDue->execute([':sid' => $sid, ':today' => $today]);
-            $dueCount = (int)$stmtDue->fetchColumn();
-
-            if ($dueCount <= 0 && !$force) {
-                $results[$sid] = [
-                    'status' => 'skipped',
-                    'reason' => 'No fee follow-ups due today.'
-                ];
-                continue;
-            }
-
-            if ($dueCount <= 0) {
-                $results[$sid] = [
-                    'status' => 'skipped',
-                    'reason' => 'No fee follow-ups due today.'
-                ];
-                continue;
-            }
-
-            $effectiveCount = $dueCount;
-
-            // Find Fee Collector users for this school
-            $stmtFC = $pdo->prepare("
-                SELECT DISTINCT u.id AS user_id, u.name, u.phone, u.role
-                FROM users u
-                JOIN staff s ON (s.phone = u.phone OR (s.phone IS NOT NULL AND u.phone IS NOT NULL AND RIGHT(s.phone, 10) = RIGHT(u.phone, 10)))
-                WHERE s.school_id = :sid AND s.is_fee_collector = 1
-            ");
-            $stmtFC->execute([':sid' => $sid]);
-            $feeCollectors = $stmtFC->fetchAll(PDO::FETCH_ASSOC);
-
-            if (empty($feeCollectors)) {
-                $results[$sid] = [
-                    'status' => 'skipped',
-                    'reason' => 'No staff assigned as Fee Collector found for school.'
-                ];
-                continue;
-            }
-
-            $studentText = $effectiveCount === 1 ? '1 student has a' : "{$effectiveCount} students have";
-            $title = "Fee Reminder: Due Today";
-            $message = "Today, {$studentText} fee payment commitment scheduled. Tap to review details.";
-            $link = "/school-admin/fee-follow-ups";
-
-            $sentUsers = [];
-            foreach ($feeCollectors as $fc) {
-                $fcUserId = (int)$fc['user_id'];
-                $role = strtoupper($fc['role'] ?? 'TEACHER');
-
-                $stmtIns = $pdo->prepare("
-                    INSERT INTO dashboard_notifications 
-                    (school_id, user_role, user_id, title, message, link, is_read, category, event_key)
-                    VALUES (:sid, :role, :uid, :title, :msg, :link, 0, 'FEES', 'FEE_FOLLOWUP_DUE_TODAY')
-                ");
-                $stmtIns->execute([
-                    ':sid' => $sid,
-                    ':role' => $role,
-                    ':uid' => $fcUserId,
-                    ':title' => $title,
-                    ':msg' => $message,
-                    ':link' => $link
-                ]);
-
-                \App\Shared\Notifications\PushDispatcher::pushOnly(
-                    $pdo,
-                    $sid,
-                    $role,
-                    $fcUserId,
-                    'FEE_FOLLOWUP_DUE_TODAY',
-                    $title,
-                    $message,
-                    $link
-                );
-
-                $sentUsers[] = $fc['name'] . " (ID: {$fcUserId})";
-            }
-
-            $results[$sid] = [
-                'status' => 'sent',
-                'students_due' => $effectiveCount,
-                'sent_to' => $sentUsers,
-                'entry_time' => $entryTimeStr
-            ];
+            $results[$sid] = $this->dispatchFeeFollowUpDueTodayNotification(
+                $pdo,
+                $sid,
+                $today,
+                $force,
+                null,
+                $entryTimeStr
+            );
         }
 
         return $results;
@@ -24420,65 +24411,13 @@ Only approve the settlement after reviewing all financial records.
         $stmtEntry->execute([':sid' => $sid]);
         $entryTimeStr = $stmtEntry->fetchColumn() ?: '08:05 AM';
 
-        $stmtFC = $pdo->prepare("
-            SELECT DISTINCT u.id AS user_id, u.name, u.phone, u.role
-            FROM users u
-            JOIN staff s ON (s.phone = u.phone OR (s.phone IS NOT NULL AND u.phone IS NOT NULL AND RIGHT(s.phone, 10) = RIGHT(u.phone, 10)))
-            WHERE s.school_id = :sid AND s.is_fee_collector = 1
-        ");
-        $stmtFC->execute([':sid' => $sid]);
-        $feeCollectors = $stmtFC->fetchAll(PDO::FETCH_ASSOC);
-
-        if (empty($feeCollectors)) {
-            return [
-                'status' => 'error',
-                'message' => 'No Fee Collector found for school ' . $schoolId
-            ];
-        }
-
-        $studentText = $studentCount === 1 ? '1 student has a' : "{$studentCount} students have";
-        $title = "Fee Reminder: Due Today";
-        $message = "Today, {$studentText} fee payment commitment scheduled. Tap to review details.";
-        $link = "/school-admin/fee-follow-ups";
-
-        $sentUsers = [];
-        foreach ($feeCollectors as $fc) {
-            $fcUserId = (int)$fc['user_id'];
-            $role = strtoupper($fc['role'] ?? 'TEACHER');
-
-            $stmtIns = $pdo->prepare("
-                INSERT INTO dashboard_notifications 
-                (school_id, user_role, user_id, title, message, link, is_read, category, event_key)
-                VALUES (:sid, :role, :uid, :title, :msg, :link, 0, 'FEES', 'FEE_FOLLOWUP_DUE_TODAY')
-            ");
-            $stmtIns->execute([
-                ':sid' => $sid,
-                ':role' => $role,
-                ':uid' => $fcUserId,
-                ':title' => $title,
-                ':msg' => $message,
-                ':link' => $link
-            ]);
-
-            \App\Shared\Notifications\PushDispatcher::pushOnly(
-                $pdo,
-                $sid,
-                $role,
-                $fcUserId,
-                'FEE_FOLLOWUP_DUE_TODAY',
-                $title,
-                $message,
-                $link
-            );
-
-            $sentUsers[] = $fc['name'] . " (ID: {$fcUserId})";
-        }
-
-        return [
-            'status' => 'sent',
-            'students_count' => $studentCount,
-            'sent_to' => $sentUsers,
-            'entry_time' => $entryTimeStr
-        ];
+        return $this->dispatchFeeFollowUpDueTodayNotification(
+            $pdo,
+            $sid,
+            $today,
+            true,
+            $studentCount,
+            $entryTimeStr
+        );
     }
 }

@@ -506,10 +506,16 @@ class NotificationHelper {
         studentId: notifStudentId ?? studentId,
       );
     } else if (link.contains('fee-reminder') || link.contains('fee-follow-up') || title.contains('fee reminder') || message.contains('fee reminder') || title.contains('fee follow-up') || message.contains('fee follow-up') || eventKey == 'FEE_FOLLOWUP_DUE_TODAY' || eventKey == NotificationEvent.feeFollowupDueToday) {
+      final isDueToday = eventKey == 'FEE_FOLLOWUP_DUE_TODAY' ||
+          eventKey == NotificationEvent.feeFollowupDueToday ||
+          link.contains('status=due_today') ||
+          title.contains('due today') ||
+          message.contains('due today');
       targetScreen = FeeReminderScreen(
         service: FeeReminderService(baseUrl: baseUrl, token: token),
         userRole: userRole,
         isFeeCollector: true,
+        initialStatusFilter: isDueToday ? 'DUE_TODAY' : 'ALL',
       );
     } else if (link.contains('teacher-attendance') || link.contains('tar') || title.contains('late teachers') || message.contains('were late') || eventKey == 'LATE_TEACHERS_ALERT') {
       targetScreen = PrincipalTarScreen(
@@ -639,11 +645,18 @@ class NotificationHelper {
         );
 
       case NotificationEvent.feeFollowupDueToday:
+        return FeeReminderScreen(
+          service: FeeReminderService(baseUrl: baseUrl, token: token),
+          userRole: userRole,
+          isFeeCollector: true,
+          initialStatusFilter: 'DUE_TODAY',
+        );
       case NotificationEvent.feeFollowupOverdue:
         return FeeReminderScreen(
           service: FeeReminderService(baseUrl: baseUrl, token: token),
           userRole: userRole,
           isFeeCollector: true,
+          initialStatusFilter: 'OVERDUE',
         );
 
       case 'DISCOUNT_REQUEST_APPROVED':

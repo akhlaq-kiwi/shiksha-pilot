@@ -155,10 +155,18 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
           final linkStr = (n['link'] ?? '').toString().toLowerCase();
           final catStr = (n['category'] ?? '').toString().toUpperCase();
           final evtStr = (n['event_key'] ?? '').toString().toUpperCase();
+          final titleStr = (n['title'] ?? '').toString().toLowerCase();
           if (linkStr == '/notice' || linkStr.contains('notice') || catStr == 'ANNOUNCEMENT' || evtStr == 'ANNOUNCEMENT_PUBLISHED') {
             return false;
           }
-          if (role == 'SCHOOL_ADMIN' && (catStr == 'LEAVE' || evtStr.contains('LEAVE') || linkStr.contains('leave'))) {
+          if (role == 'SCHOOL_ADMIN' &&
+              (catStr == 'LEAVE' ||
+                  evtStr.contains('LEAVE') ||
+                  linkStr.contains('leave') ||
+                  evtStr == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                  evtStr == 'FEE_FOLLOWUP_OVERDUE' ||
+                  titleStr.contains('fee follow-up') ||
+                  titleStr.contains('fee reminder'))) {
             return false;
           }
           return true;
@@ -223,10 +231,18 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
           final linkStr = (n['link'] ?? '').toString().toLowerCase();
           final catStr = (n['category'] ?? '').toString().toUpperCase();
           final evtStr = (n['event_key'] ?? '').toString().toUpperCase();
+          final titleStr = (n['title'] ?? '').toString().toLowerCase();
           if (linkStr == '/notice' || linkStr.contains('notice') || catStr == 'ANNOUNCEMENT' || evtStr == 'ANNOUNCEMENT_PUBLISHED') {
             return false;
           }
-          if (role == 'SCHOOL_ADMIN' && (catStr == 'LEAVE' || evtStr.contains('LEAVE') || linkStr.contains('leave'))) {
+          if (role == 'SCHOOL_ADMIN' &&
+              (catStr == 'LEAVE' ||
+                  evtStr.contains('LEAVE') ||
+                  linkStr.contains('leave') ||
+                  evtStr == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                  evtStr == 'FEE_FOLLOWUP_OVERDUE' ||
+                  titleStr.contains('fee follow-up') ||
+                  titleStr.contains('fee reminder'))) {
             return false;
           }
           return true;
@@ -782,6 +798,10 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                   titleLower.contains('fee follow-up') ||
                                   (notif['event_key'] ?? '').toString() == 'FEE_FOLLOWUP_DUE_TODAY';
                               if (isFeeReminderNotif) {
+                                final isDueToday = (notif['event_key'] ?? '').toString().toUpperCase() == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                                    linkStr.contains('status=due_today') ||
+                                    titleLower.contains('due today') ||
+                                    msgLower.contains('due today');
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
@@ -789,6 +809,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                       service: FeeReminderService(baseUrl: widget.baseUrl, token: widget.token),
                                       userRole: widget.userRole ?? 'TEACHER',
                                       isFeeCollector: true,
+                                      initialStatusFilter: isDueToday ? 'DUE_TODAY' : 'ALL',
                                     ),
                                   ),
                                 );

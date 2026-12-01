@@ -10,6 +10,7 @@ class FeeReminderScreen extends StatefulWidget {
   final String userRole;
   final bool? isPrincipal;
   final bool? isFeeCollector;
+  final String initialStatusFilter;
 
   const FeeReminderScreen({
     Key? key,
@@ -17,6 +18,7 @@ class FeeReminderScreen extends StatefulWidget {
     required this.userRole,
     this.isPrincipal,
     this.isFeeCollector,
+    this.initialStatusFilter = 'ALL',
   }) : super(key: key);
 
   @override
@@ -63,6 +65,9 @@ class _FeeReminderScreenState extends State<FeeReminderScreen> {
   @override
   void initState() {
     super.initState();
+    _statusFilter = widget.initialStatusFilter.isNotEmpty
+        ? widget.initialStatusFilter
+        : 'ALL';
     _markFeeReminderNotificationsRead();
     _loadInitialData();
   }

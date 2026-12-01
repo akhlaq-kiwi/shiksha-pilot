@@ -96,8 +96,16 @@ void callbackDispatcher() {
                   if (linkStr == '/notice' || linkStr.contains('notice') || catStr == 'ANNOUNCEMENT' || evtStr == 'ANNOUNCEMENT_PUBLISHED') {
                     return false;
                   }
+                  final titleStr = (n['title'] ?? '').toString().toLowerCase();
                   if (roleUpper == 'SCHOOL_ADMIN' &&
-                      (catStr == 'LEAVE' || catStr == 'LEAVE_MANAGEMENT' || evtStr.contains('LEAVE') || linkStr.contains('leave'))) {
+                      (catStr == 'LEAVE' ||
+                          catStr == 'LEAVE_MANAGEMENT' ||
+                          evtStr.contains('LEAVE') ||
+                          linkStr.contains('leave') ||
+                          evtStr == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                          evtStr == 'FEE_FOLLOWUP_OVERDUE' ||
+                          titleStr.contains('fee follow-up') ||
+                          titleStr.contains('fee reminder'))) {
                     return false;
                   }
                   final int nId = n['id'] is int ? n['id'] : int.parse(n['id'].toString());

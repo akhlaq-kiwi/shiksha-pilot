@@ -938,14 +938,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         int count = data.where((n) {
           if (!isUnread(n)) return false;
           if (isNoticeNotif(n)) return false;
-          if (roleUpper == 'SCHOOL_ADMIN' && isLeaveNotif(n)) return false;
+          if (roleUpper == 'SCHOOL_ADMIN' && (isLeaveNotif(n) || isFeeReminderNotif(n))) return false;
           return true;
         }).length;
 
         int timetableCount = data.where((n) => isUnread(n) && isTimetableNotif(n)).length;
         int salaryCount = data.where((n) => isUnread(n) && isSalaryNotif(n)).length;
         int examsCount = data.where((n) => isUnread(n) && isExamsNotif(n)).length;
-        int feeReminderCount = data.where((n) => isUnread(n) && isFeeReminderNotif(n)).length;
+        int feeReminderCount = roleUpper == 'SCHOOL_ADMIN'
+            ? 0
+            : data.where((n) => isUnread(n) && isFeeReminderNotif(n)).length;
         int tarCount = isSchoolStaff ? data.where((n) => isUnread(n) && isTarNotif(n)).length : 0;
         int feesPortalCount = isSchoolStaff ? data.where((n) => isUnread(n) && isFeesPortalNotif(n)).length : 0;
         int leaveCount = roleUpper == 'SCHOOL_ADMIN' ? 0 : data.where((n) => isUnread(n) && isLeaveNotif(n)).length;
@@ -1442,6 +1444,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   });
                 }
                 final Future<void> markFuture = _markFeatureNotificationsRead('fee_reminder');
+                final bool isDueToday = eventKey == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                    linkLower.contains('status=due_today') ||
+                    titleLower.contains('due today') ||
+                    msgLower.contains('due today');
                 if (!mounted) return;
                 Navigator.of(this.context).push(
                   MaterialPageRoute(
@@ -1453,6 +1459,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       userRole: widget.userRole,
                       isPrincipal: _isPrincipal || (widget.userRole.toUpperCase() == 'SCHOOL_ADMIN'),
                       isFeeCollector: true,
+                      initialStatusFilter: isDueToday ? 'DUE_TODAY' : 'ALL',
                     ),
                   ),
                 ).then((_) async {
