@@ -1140,6 +1140,34 @@ class SchoolAdminController extends BaseController
         return $this->success($response, null, 'Schedule pasted successfully');
     }
 
+    public function getTimetableAccess(Request $request, Response $response): Response
+    {
+        $user = $this->authenticate($request);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'TEACHER', 'SUPER_ADMIN']);
+
+        $data = $this->service->getTimetableAccess($user);
+        return $this->success($response, $data);
+    }
+
+    public function getTimetablePermissions(Request $request, Response $response): Response
+    {
+        $user = $this->authenticate($request);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'SUPER_ADMIN']);
+
+        $data = $this->service->getTimetablePermissions($user);
+        return $this->success($response, $data);
+    }
+
+    public function setTimetablePermission(Request $request, Response $response): Response
+    {
+        $user = $this->authenticate($request);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'SUPER_ADMIN']);
+
+        $body = RequestParser::body($request);
+        $data = $this->service->setTimetablePermission($user, $body);
+        return $this->success($response, $data, 'Permission updated successfully');
+    }
+
     public function getSubjects(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
@@ -1444,9 +1472,27 @@ class SchoolAdminController extends BaseController
             }
         }
 
-        // Principal timetable & subjects route authorization
+        // Strict Principal/Admin authorization for timetable teacher access delegation
+        if (str_contains($uri, '/api/school/timetable/access')) {
+            if ($userRole === 'SCHOOL_ADMIN' || $userRole === 'SUPER_ADMIN' || $userRole === 'PRINCIPAL' || $userRole === 'TEACHER' || $this->service->isPrincipal($user)) {
+                return;
+            }
+            throw new \App\Shared\Exceptions\ForbiddenException('Access Denied.');
+        }
+
+        if (str_contains($uri, '/api/school/timetable/permissions')) {
+            if ($userRole === 'SCHOOL_ADMIN' || $userRole === 'SUPER_ADMIN' || $userRole === 'PRINCIPAL' || $this->service->isPrincipal($user)) {
+                if ($this->service->checkSubscriptionExpired($user)) {
+                    throw new \App\Shared\Exceptions\ForbiddenException('Subscription Expired. Access Denied.');
+                }
+                return;
+            }
+            throw new \App\Shared\Exceptions\ForbiddenException('Only the Principal can manage Timetable creator permissions.');
+        }
+
+        // Principal & delegated Teacher timetable & subjects route authorization
         if (str_contains($uri, '/api/school/timetable') || str_contains($uri, '/api/school/period-configurations') || str_contains($uri, '/api/school/subjects')) {
-            if ($userRole === 'SCHOOL_ADMIN' || $userRole === 'PRINCIPAL' || $this->service->isPrincipal($user)) {
+            if ($userRole === 'SCHOOL_ADMIN' || $userRole === 'SUPER_ADMIN' || $userRole === 'PRINCIPAL' || $this->service->isPrincipal($user) || ($userRole === 'TEACHER' && $this->service->canManageTimetable($user))) {
                 if ($this->service->checkSubscriptionExpired($user)) {
                     throw new \App\Shared\Exceptions\ForbiddenException('Subscription Expired. Access Denied.');
                 }

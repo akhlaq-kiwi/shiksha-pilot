@@ -514,18 +514,18 @@ class _PrincipalTimetableManageScreenState
     }
   }
 
-  // Publish Day
-  Future<void> _handlePublishDay(String dayName, String dateStr) async {
+  // Publish all draft days for the class at once (sends 1 notification)
+  Future<void> _handlePublishAllDraftDays(String dateStr) async {
+    if (_selectedClassId == null) return;
     setState(() => _isActionLoading = true);
     try {
-      await _service.publishTimetableDay(
+      await _service.publishTimetableAllDrafts(
         classId: _selectedClassId!,
-        dayOfWeek: dayName,
         date: dateStr,
       );
       await _loadWeekTimetable(silent: true);
       if (mounted) {
-        _showSuccessToast('$dayName timetable published successfully!');
+        _showSuccessToast('Draft timetable schedules published successfully!');
       }
     } catch (e) {
       if (mounted) {
@@ -538,6 +538,38 @@ class _PrincipalTimetableManageScreenState
       }
     } finally {
       if (mounted) setState(() => _isActionLoading = false);
+    }
+  }
+
+  void _onDaySwipe(DragEndDetails details) {
+    final velocity = details.primaryVelocity;
+    if (velocity == null || velocity.abs() < 120) return;
+    if (velocity < 0) {
+      // Swipe Left -> Next day
+      if (_selectedDayIndex < _days.length - 1) {
+        setState(() {
+          _selectedDayIndex++;
+        });
+      } else {
+        setState(() {
+          _currentDate = _mondayDate.add(const Duration(days: 7));
+          _selectedDayIndex = 0;
+        });
+        _loadWeekTimetable();
+      }
+    } else {
+      // Swipe Right -> Previous day
+      if (_selectedDayIndex > 0) {
+        setState(() {
+          _selectedDayIndex--;
+        });
+      } else {
+        setState(() {
+          _currentDate = _mondayDate.subtract(const Duration(days: 2));
+          _selectedDayIndex = 5;
+        });
+        _loadWeekTimetable();
+      }
     }
   }
 
@@ -2067,22 +2099,17 @@ class _PrincipalTimetableManageScreenState
                             ],
                           ),
                           const SizedBox(height: 16),
-                          // Save Configuration Button
+                          // Save Configuration Button (disabled until user modifies any configuration field)
                           SizedBox(
                             width: double.infinity,
                             height: 48,
                             child: ElevatedButton(
-                              onPressed: isSaving ? null : () {
-                                if (!isChanged) {
-                                  Navigator.pop(ctx);
-                                  _showSuccessToast('Configuration saved successfully.');
-                                  return;
-                                }
-                                handleSave();
-                              },
+                              onPressed: (isSaving || !isChanged) ? null : handleSave,
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFFC26600),
+                                disabledBackgroundColor: const Color(0xFFE2E8F0),
                                 foregroundColor: Colors.white,
+                                disabledForegroundColor: const Color(0xFF94A3B8),
                                 elevation: 0,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                               ),
@@ -2092,9 +2119,15 @@ class _PrincipalTimetableManageScreenState
                                       height: 20,
                                       child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                                     )
-                                  : const Text(
+                                  : Text(
                                       'Save Configuration',
-                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white),
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        color: (isSaving || !isChanged)
+                                            ? const Color(0xFF94A3B8)
+                                            : Colors.white,
+                                      ),
                                     ),
                             ),
                           ),
@@ -2702,41 +2735,45 @@ class _PrincipalTimetableManageScreenState
                   )
                 : _errorText.isNotEmpty
                     ? _buildErrorView()
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Manage weekly recurring schedules and track workloads.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF64748B),
+                    : GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragEnd: _onDaySwipe,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Manage weekly recurring schedules and track workloads.',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF64748B),
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 16),
+                              const SizedBox(height: 16),
 
-                            // Top Controls Card (Class selection & Week Navigation)
-                            _buildControlCard(activeRangeStr),
+                              // Top Controls Card (Class selection & Week Navigation)
+                              _buildControlCard(activeRangeStr),
 
-                            const SizedBox(height: 16),
+                              const SizedBox(height: 16),
 
-                            // Weekday Tabs Selector (Requirement 4 & 5: Equal dimensions, centered, no dots)
-                            _buildWeekdaySelector(),
+                              // Weekday Tabs Selector (Requirement 4 & 5: Equal dimensions, centered, no dots)
+                              _buildWeekdaySelector(),
 
-                            const SizedBox(height: 16),
+                              const SizedBox(height: 16),
 
-                            // Day Schedule Card (Matching Screenshot 2 & 3)
-                            _buildDayCard(
-                              dayName: currentDayName,
-                              dayDate: currentDayDate,
-                              dateStr: currentDayDateStr,
-                              periodsList: periodsList,
-                              isPublished: isPublished,
-                              isHoliday: isHoliday,
-                            ),
-                          ],
+                              // Day Schedule Card (Matching Screenshot 2 & 3)
+                              _buildDayCard(
+                                dayName: currentDayName,
+                                dayDate: currentDayDate,
+                                dateStr: currentDayDateStr,
+                                periodsList: periodsList,
+                                isPublished: isPublished,
+                                isHoliday: isHoliday,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
           ),
@@ -3003,6 +3040,13 @@ class _PrincipalTimetableManageScreenState
     // Requirement 9: Check if day is back date
     final isPastDay = dateStr.compareTo(todayStr) < 0;
 
+    final bool hasAnyDraftDays = _days.any((d) {
+      final dd = _timetableData[d] as Map<String, dynamic>? ?? {};
+      final ps = (dd['periods'] as List<dynamic>?) ?? [];
+      return ps.isNotEmpty &&
+          ps.any((p) => p['is_published'] != 1 && p['is_published'] != true);
+    });
+
     final scheduledPeriodNums =
         periodsList.map((p) => p['period_number'] as int?).whereType<int>().toSet();
 
@@ -3149,7 +3193,9 @@ class _PrincipalTimetableManageScreenState
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     constraints: const BoxConstraints(minWidth: 175),
                     onSelected: (val) {
-                      if (val == 'download') {
+                      if (val == 'publish') {
+                        _handlePublishAllDraftDays(dateStr);
+                      } else if (val == 'download') {
                         _downloadTimetableSchedule();
                       } else if (val == 'copy') {
                         _handleCopySchedule(dayName);
@@ -3160,6 +3206,30 @@ class _PrincipalTimetableManageScreenState
                       }
                     },
                     itemBuilder: (ctx) => [
+                      PopupMenuItem<String>(
+                        value: 'publish',
+                        height: 40,
+                        enabled: hasAnyDraftDays,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.publish_rounded,
+                              size: 18,
+                              color: hasAnyDraftDays ? const Color(0xFFC26600) : const Color(0xFF94A3B8),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Publish',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: hasAnyDraftDays ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuDivider(height: 1),
                       if (isPublished) ...[
                         const PopupMenuItem<String>(
                           value: 'download',
@@ -3549,33 +3619,7 @@ class _PrincipalTimetableManageScreenState
                   ),
                 ),
               ),
-              const SizedBox(height: 10),
             ],
-
-            // Publish Button
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFC26600),
-                  disabledBackgroundColor: const Color(0xFFE2B77B),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  elevation: 0,
-                ),
-                onPressed: (isPublished || periodsList.isEmpty)
-                    ? null
-                    : () => _handlePublishDay(dayName, dateStr),
-                child: Text(
-                  isPublished ? 'Published' : 'Publish',
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
           ],
         ],
       ),

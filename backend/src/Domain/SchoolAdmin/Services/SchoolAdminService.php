@@ -40,6 +40,23 @@ class SchoolAdminService extends BaseService
     private readonly StorageService $storage;
     private bool $announcementsSchemaEnsured = false;
     private bool $featureBadgeSeenSchemaEnsured = false;
+    private bool $timetablePermissionsSchemaEnsured = false;
+    private bool $staffRoleFlagsSchemaEnsured = false;
+
+    private function ensureStaffRoleFlagsColumns(PDO $pdo): void
+    {
+        if ($this->staffRoleFlagsSchemaEnsured) {
+            return;
+        }
+        $cols = $pdo->query("SHOW COLUMNS FROM staff")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+        if (!in_array('is_principal', $cols, true)) {
+            $pdo->exec("ALTER TABLE staff ADD COLUMN is_principal TINYINT(1) NOT NULL DEFAULT 0");
+        }
+        if (!in_array('is_fee_collector', $cols, true)) {
+            $pdo->exec("ALTER TABLE staff ADD COLUMN is_fee_collector TINYINT(1) NOT NULL DEFAULT 0");
+        }
+        $this->staffRoleFlagsSchemaEnsured = true;
+    }
 
     private function isDateHoliday(int $schoolId, string $date): bool
     {
@@ -2716,6 +2733,7 @@ class SchoolAdminService extends BaseService
     {
         $schoolId = $this->getSchoolId($user);
         $pdo = $this->staffRepo->getPdo();
+        $this->ensureStaffRoleFlagsColumns($pdo);
         
         $date = $params['date'] ?? date('Y-m-d');
         try {
@@ -2855,6 +2873,7 @@ class SchoolAdminService extends BaseService
     {
         $schoolId = $this->getSchoolId($user);
         $pdo = $this->staffRepo->getPdo();
+        $this->ensureStaffRoleFlagsColumns($pdo);
 
         $stmt = $pdo->prepare("SELECT * FROM staff WHERE id = :id AND school_id = :sid LIMIT 1");
         $stmt->execute([':id' => $id, ':sid' => $schoolId]);
@@ -7533,36 +7552,19 @@ class SchoolAdminService extends BaseService
         }
 
         $dayOfWeek = $data['day_of_week'] ?? null;
-
-        if (!empty($data['date'])) {
-            if ($dayOfWeek) {
-                if ($this->isDateHoliday($schoolId, $data['date'])) {
-                    throw new ValidationException(['date' => 'Cannot create or publish timetable on a school holiday.']);
-                }
-            } else {
-                $baseDate = new \DateTime($data['date']);
-                $dayOfWeekNum = (int)$baseDate->format('N'); // 1 = Monday, 7 = Sunday
-                if ($dayOfWeekNum !== 1) {
-                    $baseDate->modify('last monday');
-                }
-                
-                for ($i = 0; $i < 6; $i++) {
-                    $currentDay = clone $baseDate;
-                    $currentDay->modify("+$i days");
-                    $currentDayStr = $currentDay->format('Y-m-d');
-                    
-                    if ($this->isDateHoliday($schoolId, $currentDayStr)) {
-                        throw new ValidationException(['date' => 'Cannot create or publish timetable on a school holiday.']);
-                    }
-                }
-            }
-        }
         $classId = (int)$data['class_id'];
 
-        // Check if already published & get previous teacher IDs before update
-        $isAlreadyPublished = false;
-        $prevTeacherIds = [];
+        $stmtClass = $pdo->prepare("SELECT name, section FROM classes WHERE id = :cid LIMIT 1");
+        $stmtClass->execute([':cid' => $classId]);
+        $classRow = $stmtClass->fetch(PDO::FETCH_ASSOC);
+        $className = $classRow ? trim(($classRow['name'] ?? '') . ' ' . ($classRow['section'] ?? '')) : 'Class';
+
         if ($dayOfWeek) {
+            if (!empty($data['date']) && $this->isDateHoliday($schoolId, $data['date'])) {
+                throw new ValidationException(['date' => 'Cannot create or publish timetable on a school holiday.']);
+            }
+
+            // Check if already published & get previous teacher IDs before update
             $stmtCheckAlready = $pdo->prepare("
                 SELECT COUNT(*) FROM timetable 
                 WHERE school_id = :sid AND class_id = :cid AND day_of_week = :day AND is_published = 1
@@ -7576,9 +7578,7 @@ class SchoolAdminService extends BaseService
             ");
             $stmtPrevTeachers->execute([':sid' => $schoolId, ':cid' => $classId, ':day' => $dayOfWeek]);
             $prevTeacherIds = array_map('intval', $stmtPrevTeachers->fetchAll(PDO::FETCH_COLUMN) ?: []);
-        }
 
-        if ($dayOfWeek) {
             $stmtPublish = $pdo->prepare("
                 UPDATE timetable 
                 SET is_published = 1
@@ -7589,20 +7589,7 @@ class SchoolAdminService extends BaseService
                 ':cid' => $classId,
                 ':day' => $dayOfWeek
             ]);
-        } else {
-            $stmtPublish = $pdo->prepare("
-                UPDATE timetable 
-                SET is_published = 1
-                WHERE school_id = :sid AND class_id = :cid
-            ");
-            $stmtPublish->execute([
-                ':sid' => $schoolId,
-                ':cid' => $classId
-            ]);
-        }
 
-        // Send Notifications for students and teachers
-        if ($dayOfWeek) {
             $stmtNewTeachers = $pdo->prepare("
                 SELECT DISTINCT teacher_id FROM timetable 
                 WHERE school_id = :sid AND class_id = :cid AND day_of_week = :day AND teacher_id IS NOT NULL AND is_published = 1
@@ -7610,13 +7597,7 @@ class SchoolAdminService extends BaseService
             $stmtNewTeachers->execute([':sid' => $schoolId, ':cid' => $classId, ':day' => $dayOfWeek]);
             $newTeacherIds = array_map('intval', $stmtNewTeachers->fetchAll(PDO::FETCH_COLUMN) ?: []);
 
-            $stmtClass = $pdo->prepare("SELECT name, section FROM classes WHERE id = :cid LIMIT 1");
-            $stmtClass->execute([':cid' => $classId]);
-            $classRow = $stmtClass->fetch(PDO::FETCH_ASSOC);
-            $className = $classRow ? trim(($classRow['name'] ?? '') . ' ' . ($classRow['section'] ?? '')) : "Class";
-
             if (!$isAlreadyPublished) {
-                // First Time Publish
                 $studentMsg = "Timetable for {$className} ({$dayOfWeek}) has been published.";
                 $this->notifyClassStudents($pdo, $schoolId, $classId, "Timetable Published", $studentMsg);
 
@@ -7625,7 +7606,6 @@ class SchoolAdminService extends BaseService
                     $this->notifyTeacherUser($pdo, $schoolId, $tId, "Timetable Assigned", $teacherMsg);
                 }
             } else {
-                // Update / Re-publish
                 $studentMsg = "Timetable for {$className} ({$dayOfWeek}) has been updated.";
                 $this->notifyClassStudents($pdo, $schoolId, $classId, "Timetable Updated", $studentMsg);
 
@@ -7634,12 +7614,126 @@ class SchoolAdminService extends BaseService
                     $this->notifyTeacherUser($pdo, $schoolId, $tId, "Timetable Schedule Updated", $teacherMsg);
                 }
 
-                // Removed Teachers
                 $removedTeacherIds = array_diff($prevTeacherIds, $newTeacherIds);
                 foreach ($removedTeacherIds as $rId) {
                     $removedMsg = "You have been replaced/removed from {$className} timetable for {$dayOfWeek}.";
                     $this->notifyTeacherUser($pdo, $schoolId, $rId, "Timetable Schedule Changed", $removedMsg);
                 }
+            }
+            return;
+        }
+
+        // Publish ALL draft days for this class in a single batch and send ONLY 1 notification
+        $stmtDrafts = $pdo->prepare("
+            SELECT id, day_of_week, teacher_id, start_date, end_date
+            FROM timetable
+            WHERE school_id = :sid AND class_id = :cid AND COALESCE(is_published, 0) = 0
+        ");
+        $stmtDrafts->execute([':sid' => $schoolId, ':cid' => $classId]);
+        $draftRows = $stmtDrafts->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        if (empty($draftRows)) {
+            return;
+        }
+
+        // Validate holiday only for active draft days in the target week (if date provided)
+        if (!empty($data['date'])) {
+            $baseDate = new \DateTime($data['date']);
+            $dayOfWeekNum = (int)$baseDate->format('N');
+            if ($dayOfWeekNum !== 1) {
+                $baseDate->modify('-' . ($dayOfWeekNum - 1) . ' days');
+            }
+            $dayNamesOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+            $weekDateMap = [];
+            foreach ($dayNamesOrder as $idx => $dn) {
+                $weekDateMap[$dn] = (clone $baseDate)->modify("+{$idx} days")->format('Y-m-d');
+            }
+
+            foreach ($draftRows as $dr) {
+                $dn = $dr['day_of_week'] ?? '';
+                $dDate = $weekDateMap[$dn] ?? null;
+                if ($dDate !== null) {
+                    $sDate = (string)($dr['start_date'] ?? '');
+                    $eDate = $dr['end_date'] ?? null;
+                    $isActiveInWeek = ($sDate === '' || $dDate >= $sDate) && ($eDate === null || $dDate <= $eDate);
+                    if ($isActiveInWeek && $this->isDateHoliday($schoolId, $dDate)) {
+                        throw new ValidationException(['date' => 'Cannot create or publish timetable on a school holiday.']);
+                    }
+                }
+            }
+        }
+
+        // Determine if class already had published entries previously
+        $stmtHasPublished = $pdo->prepare("
+            SELECT COUNT(*) FROM timetable
+            WHERE school_id = :sid AND class_id = :cid AND is_published = 1
+        ");
+        $stmtHasPublished->execute([':sid' => $schoolId, ':cid' => $classId]);
+        $hadPublishedBefore = (int)$stmtHasPublished->fetchColumn() > 0;
+
+        $stmtPublishAll = $pdo->prepare("
+            UPDATE timetable
+            SET is_published = 1
+            WHERE school_id = :sid AND class_id = :cid AND COALESCE(is_published, 0) = 0
+        ");
+        $stmtPublishAll->execute([
+            ':sid' => $schoolId,
+            ':cid' => $classId,
+        ]);
+
+        // Aggregate unique days & unique teachers across all newly published draft entries
+        $dayOrder = ['Monday' => 1, 'Tuesday' => 2, 'Wednesday' => 3, 'Thursday' => 4, 'Friday' => 5, 'Saturday' => 6, 'Sunday' => 7];
+        $draftDaysSet = [];
+        $teacherDaysMap = [];
+        foreach ($draftRows as $dr) {
+            $dn = (string)($dr['day_of_week'] ?? '');
+            if ($dn !== '') {
+                $draftDaysSet[$dn] = true;
+            }
+            $tId = !empty($dr['teacher_id']) ? (int)$dr['teacher_id'] : 0;
+            if ($tId > 0) {
+                if (!isset($teacherDaysMap[$tId])) {
+                    $teacherDaysMap[$tId] = [];
+                }
+                if ($dn !== '') {
+                    $teacherDaysMap[$tId][$dn] = true;
+                }
+            }
+        }
+
+        $draftDays = array_keys($draftDaysSet);
+        usort($draftDays, fn($a, $b) => ($dayOrder[$a] ?? 99) <=> ($dayOrder[$b] ?? 99));
+        $daysSummary = implode(', ', $draftDays);
+
+        // Send ONLY ONE notification to students/parents
+        if (!$hadPublishedBefore) {
+            $studentMsg = $daysSummary !== ''
+                ? "Timetable for {$className} ({$daysSummary}) has been published."
+                : "Timetable for {$className} has been published.";
+            $this->notifyClassStudents($pdo, $schoolId, $classId, "Timetable Published", $studentMsg);
+        } else {
+            $studentMsg = $daysSummary !== ''
+                ? "Timetable for {$className} ({$daysSummary}) has been updated."
+                : "Timetable for {$className} has been updated.";
+            $this->notifyClassStudents($pdo, $schoolId, $classId, "Timetable Updated", $studentMsg);
+        }
+
+        // Send ONLY ONE notification per affected teacher
+        foreach ($teacherDaysMap as $tId => $tDaysAssoc) {
+            $tDays = array_keys($tDaysAssoc);
+            usort($tDays, fn($a, $b) => ($dayOrder[$a] ?? 99) <=> ($dayOrder[$b] ?? 99));
+            $tDaysStr = implode(', ', $tDays);
+
+            if (!$hadPublishedBefore) {
+                $teacherMsg = $tDaysStr !== ''
+                    ? "You have been assigned period(s) in {$className} for {$tDaysStr}."
+                    : "You have been assigned period(s) in {$className}.";
+                $this->notifyTeacherUser($pdo, $schoolId, (int)$tId, "Timetable Assigned", $teacherMsg);
+            } else {
+                $teacherMsg = $tDaysStr !== ''
+                    ? "Your timetable schedule for {$className} ({$tDaysStr}) has been updated."
+                    : "Your timetable schedule for {$className} has been updated.";
+                $this->notifyTeacherUser($pdo, $schoolId, (int)$tId, "Timetable Schedule Updated", $teacherMsg);
             }
         }
     }
@@ -18824,7 +18918,8 @@ Only approve the settlement after reviewing all financial records.
                         if ($isGradePaper) {
                             $obtained = (!is_null($rawObtained) && $rawObtained !== '') ? (string)$rawObtained : '—';
                             $subjectGrade = $obtained !== '—' ? $obtained : 'A';
-                            $passed = true;
+                            $normalizedGrade = strtoupper(trim((string)$subjectGrade));
+                            $passed = in_array($normalizedGrade, ['A+', 'A', 'B+', 'B', 'C+', 'C'], true);
                         } else {
                             $obtained = (float)$rawObtained;
                             $totalObtained += $obtained;
@@ -19269,7 +19364,10 @@ Only approve the settlement after reviewing all financial records.
 
                 if ($isGradeOnly) {
                     $subGrade = $lastAssignedGrade !== null ? $lastAssignedGrade : '—';
-                    $subPassed = true;
+                    $normalizedSubGrade = strtoupper(trim((string)$subGrade));
+                    $subPassed = ($lastAssignedGrade === null)
+                        ? true
+                        : in_array($normalizedSubGrade, ['A+', 'A', 'B+', 'B', 'C+', 'C'], true);
                 } else {
                     $subGrade = $resolveGrade($subPct);
                     $subPassed = $subGrandMax > 0 ? ($subGrandObt >= ($subGrandMax * 0.33)) : true;
@@ -23566,6 +23664,302 @@ Only approve the settlement after reviewing all financial records.
             }
             return false;
         }
+    }
+
+    private function ensureTimetablePermissionsTable(PDO $pdo): void
+    {
+        if ($this->timetablePermissionsSchemaEnsured) {
+            return;
+        }
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS timetable_permissions (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                school_id INT NOT NULL,
+                teacher_staff_id INT NOT NULL,
+                user_id INT NULL DEFAULT NULL,
+                can_manage TINYINT(1) NOT NULL DEFAULT 1,
+                granted_by_user_id INT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_ttp_school_staff (school_id, teacher_staff_id),
+                KEY idx_ttp_school_manage (school_id, can_manage)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+        $this->timetablePermissionsSchemaEnsured = true;
+    }
+
+    private function resolveUserPhoneForTimetable(PDO $pdo, array $user): string
+    {
+        $phone = trim((string)($user['phone'] ?? ''));
+        if ($phone !== '') {
+            return $phone;
+        }
+        $uid = (int)($user['id'] ?? 0);
+        if ($uid <= 0) {
+            return '';
+        }
+        $stmt = $pdo->prepare("SELECT phone FROM users WHERE id = :id LIMIT 1");
+        $stmt->execute([':id' => $uid]);
+        return trim((string)($stmt->fetchColumn() ?: ''));
+    }
+
+    private function resolveStaffForTimetableUser(PDO $pdo, array $user): ?array
+    {
+        $schoolId = $this->getSchoolId($user);
+        if ($schoolId <= 0) {
+            return null;
+        }
+        $phone = $this->resolveUserPhoneForTimetable($pdo, $user);
+        if ($phone === '') {
+            return null;
+        }
+        $phoneDigits = preg_replace('/[^0-9]/', '', $phone) ?? '';
+        $phone10 = strlen($phoneDigits) >= 10 ? substr($phoneDigits, -10) : '';
+
+        $sql = "
+            SELECT id, name, phone, role, department, is_principal, photo_path, status
+            FROM staff
+            WHERE school_id = :sid
+              AND (status IS NULL OR status = '' OR UPPER(status) = 'ACTIVE')
+              AND exit_date IS NULL
+              AND (phone = :phone" . ($phone10 !== '' ? " OR RIGHT(phone, 10) = :phone10" : "") . ")
+            ORDER BY id DESC
+            LIMIT 1
+        ";
+        $params = [':sid' => $schoolId, ':phone' => $phone];
+        if ($phone10 !== '') {
+            $params[':phone10'] = $phone10;
+        }
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    public function canManageTimetable(array $user): bool
+    {
+        $role = strtoupper((string)($user['role'] ?? ''));
+        if ($role === 'SCHOOL_ADMIN' || $role === 'SUPER_ADMIN' || $role === 'ADMIN' || $this->isPrincipal($user)) {
+            return true;
+        }
+
+        $pdo = $this->classRepo->getPdo();
+        $this->ensureTimetablePermissionsTable($pdo);
+
+        $schoolId = $this->getSchoolId($user);
+        $userId = (int)($user['id'] ?? 0);
+        if ($schoolId <= 0 || $userId <= 0) {
+            return false;
+        }
+
+        $staff = $this->resolveStaffForTimetableUser($pdo, $user);
+        if ($staff) {
+            $stmt = $pdo->prepare("
+                SELECT can_manage
+                FROM timetable_permissions
+                WHERE school_id = :sid AND teacher_staff_id = :stid
+                LIMIT 1
+            ");
+            $stmt->execute([':sid' => $schoolId, ':stid' => (int)$staff['id']]);
+            $val = $stmt->fetchColumn();
+            if ($val !== false && (int)$val === 1) {
+                return true;
+            }
+        }
+
+        $stmtUid = $pdo->prepare("
+            SELECT can_manage
+            FROM timetable_permissions
+            WHERE school_id = :sid AND user_id = :uid AND can_manage = 1
+            LIMIT 1
+        ");
+        $stmtUid->execute([':sid' => $schoolId, ':uid' => $userId]);
+        return (int)$stmtUid->fetchColumn() === 1;
+    }
+
+    public function getTimetableAccess(array $user): array
+    {
+        $isPrincipal = $this->isPrincipal($user);
+        $canManage = $this->canManageTimetable($user);
+        return [
+            'is_principal' => $isPrincipal,
+            'can_manage' => $canManage,
+        ];
+    }
+
+    public function getTimetablePermissions(array $user): array
+    {
+        $role = strtoupper((string)($user['role'] ?? ''));
+        if (!$this->isPrincipal($user) && $role !== 'SCHOOL_ADMIN' && $role !== 'SUPER_ADMIN') {
+            throw new ForbiddenException('Only the Principal can manage Timetable creator permissions.');
+        }
+
+        $pdo = $this->classRepo->getPdo();
+        $this->ensureTimetablePermissionsTable($pdo);
+        $schoolId = $this->getSchoolId($user);
+
+        $stmtAy = $pdo->prepare("
+            SELECT id FROM academic_years
+            WHERE school_id = :sid AND (is_current = 1 OR UPPER(status) = 'ACTIVE')
+            ORDER BY is_current DESC, id DESC LIMIT 1
+        ");
+        $stmtAy->execute([':sid' => $schoolId]);
+        $activeAyVal = $stmtAy->fetchColumn();
+        $activeAyId = $activeAyVal !== false ? (int)$activeAyVal : null;
+
+        $sql = "
+            SELECT s.id AS staff_id, s.academic_year_id, s.name, s.phone, s.department, s.role, s.is_principal, s.photo_path,
+                   COALESCE(ttp.can_manage, 0) AS can_manage
+            FROM staff s
+            LEFT JOIN timetable_permissions ttp
+                   ON ttp.school_id = s.school_id AND ttp.teacher_staff_id = s.id
+            WHERE s.school_id = :sid
+              AND (s.status IS NULL OR s.status = '' OR UPPER(s.status) = 'ACTIVE')
+              AND s.exit_date IS NULL
+            ORDER BY " . ($activeAyId !== null ? "CASE WHEN s.academic_year_id = :ayid THEN 0 ELSE 1 END ASC, " : "") . "s.name ASC, s.id DESC
+        ";
+        $params = [':sid' => $schoolId];
+        if ($activeAyId !== null) {
+            $params[':ayid'] = $activeAyId;
+        }
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $teachersByKey = [];
+        foreach ($rows as $r) {
+            $isRowPrincipal = ((int)($r['is_principal'] ?? 0) === 1) || strtoupper((string)($r['role'] ?? '')) === 'PRINCIPAL';
+            if ($isRowPrincipal) {
+                continue;
+            }
+
+            $phone = trim((string)($r['phone'] ?? ''));
+            $phone10 = substr(preg_replace('/[^0-9]/', '', $phone) ?? '', -10);
+            $key = (strlen($phone10) === 10) ? 'p_' . $phone10 : 'n_' . strtolower(trim((string)($r['name'] ?? '')));
+
+            $canManage = ((int)($r['can_manage'] ?? 0) === 1);
+
+            if (isset($teachersByKey[$key])) {
+                if ($canManage) {
+                    $teachersByKey[$key]['can_manage'] = true;
+                }
+                continue;
+            }
+
+            $teachersByKey[$key] = [
+                'staff_id' => (int)$r['staff_id'],
+                'name' => (string)($r['name'] ?? 'Teacher'),
+                'phone' => $phone,
+                'designation' => (string)($r['department'] ?? ''),
+                'photo_path' => $r['photo_path'] ?? null,
+                'is_principal' => false,
+                'can_manage' => $canManage,
+            ];
+        }
+
+        $teachers = array_values($teachersByKey);
+        usort($teachers, fn($a, $b) => strcasecmp($a['name'], $b['name']));
+
+        return [
+            'teachers' => $teachers,
+        ];
+    }
+
+    public function setTimetablePermission(array $user, array $body): array
+    {
+        $role = strtoupper((string)($user['role'] ?? ''));
+        if (!$this->isPrincipal($user) && $role !== 'SCHOOL_ADMIN' && $role !== 'SUPER_ADMIN') {
+            throw new ForbiddenException('Only the Principal can grant or revoke Timetable management access.');
+        }
+
+        $pdo = $this->classRepo->getPdo();
+        $this->ensureTimetablePermissionsTable($pdo);
+
+        $schoolId = $this->getSchoolId($user);
+        $granterUserId = (int)($user['id'] ?? 0);
+        $staffId = isset($body['staff_id']) ? (int)$body['staff_id'] : 0;
+        $rawPerm = $body['can_manage'] ?? ($body['can_create'] ?? false);
+        $canManage = !empty($rawPerm) && $rawPerm !== '0' && $rawPerm !== 'false';
+
+        if ($staffId <= 0) {
+            throw new ValidationException(['staff_id' => 'Valid teacher staff_id is required.'], 'Valid teacher staff_id is required.');
+        }
+
+        $stmtStaff = $pdo->prepare("
+            SELECT id, name, phone, is_principal, role
+            FROM staff
+            WHERE id = :stid AND school_id = :sid
+              AND (status IS NULL OR status = '' OR UPPER(status) = 'ACTIVE')
+              AND exit_date IS NULL
+            LIMIT 1
+        ");
+        $stmtStaff->execute([':stid' => $staffId, ':sid' => $schoolId]);
+        $staff = $stmtStaff->fetch(PDO::FETCH_ASSOC);
+        if (!$staff) {
+            throw new NotFoundException('Active teacher record not found.');
+        }
+
+        if (((int)($staff['is_principal'] ?? 0) === 1 || strtoupper((string)($staff['role'] ?? '')) === 'PRINCIPAL') && !$canManage) {
+            throw new ValidationException(['can_manage' => 'Principal always retains Timetable access.'], 'Principal always retains Timetable access.');
+        }
+
+        $phone = trim((string)($staff['phone'] ?? ''));
+        $targetUserId = null;
+        $allStaffIds = [$staffId];
+
+        if ($phone !== '') {
+            $phone10 = substr(preg_replace('/[^0-9]/', '', $phone) ?? '', -10);
+            $stmtUser = $pdo->prepare("
+                SELECT id FROM users
+                WHERE school_id = :sid AND (phone = :p" . (strlen($phone10) === 10 ? " OR RIGHT(phone, 10) = :p10" : "") . ")
+                ORDER BY id DESC LIMIT 1
+            ");
+            $uParams = [':sid' => $schoolId, ':p' => $phone];
+            if (strlen($phone10) === 10) {
+                $uParams[':p10'] = $phone10;
+            }
+            $stmtUser->execute($uParams);
+            $uidVal = $stmtUser->fetchColumn();
+            if ($uidVal !== false) {
+                $targetUserId = (int)$uidVal;
+            }
+
+            $stmtAllStaff = $pdo->prepare("
+                SELECT id FROM staff
+                WHERE school_id = :sid AND (phone = :p" . (strlen($phone10) === 10 ? " OR RIGHT(phone, 10) = :p10" : "") . ")
+            ");
+            $stmtAllStaff->execute($uParams);
+            $allFetched = $stmtAllStaff->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            if (!empty($allFetched)) {
+                $allStaffIds = array_unique(array_map('intval', $allFetched));
+            }
+        }
+
+        $stmtUpsert = $pdo->prepare("
+            INSERT INTO timetable_permissions (school_id, teacher_staff_id, user_id, can_manage, granted_by_user_id)
+            VALUES (:sid, :stid, :uid, :can_manage, :granter)
+            ON DUPLICATE KEY UPDATE
+                can_manage = VALUES(can_manage),
+                user_id = COALESCE(VALUES(user_id), user_id),
+                granted_by_user_id = VALUES(granted_by_user_id)
+        ");
+
+        foreach ($allStaffIds as $stId) {
+            $stmtUpsert->execute([
+                ':sid' => $schoolId,
+                ':stid' => $stId,
+                ':uid' => $targetUserId,
+                ':can_manage' => $canManage ? 1 : 0,
+                ':granter' => $granterUserId,
+            ]);
+        }
+
+        return [
+            'staff_id' => $staffId,
+            'name' => (string)$staff['name'],
+            'can_manage' => $canManage,
+        ];
     }
 
     public function requestFeeCollectorOtp(array $user, int $teacherId, string $action = 'assign'): array

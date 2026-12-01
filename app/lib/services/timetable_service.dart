@@ -359,6 +359,89 @@ class TimetableService {
     }
   }
 
+  /// Publish all draft days for a class in a single call (sends 1 notification)
+  Future<void> publishTimetableAllDrafts({
+    required int classId,
+    required String date,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/school/timetable/publish');
+    final response = await http.post(
+      uri,
+      headers: getHeaders(null),
+      body: json.encode({
+        'class_id': classId,
+        'date': date,
+      }),
+    );
+    if (response.statusCode != 200 && response.statusCode != 204) {
+      final decoded = json.decode(response.body);
+      throw Exception(decoded['message'] ?? 'Failed to publish timetable.');
+    }
+  }
+
+  String resolveMediaUrl(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return '';
+    final val = rawUrl.trim();
+    if (val.startsWith('http://') || val.startsWith('https://')) {
+      return val;
+    }
+    final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final cleanPath = val.startsWith('/') ? val : '/$val';
+    return '$cleanBase$cleanPath';
+  }
+
+  /// Check whether the signed-in teacher/principal can manage timetables
+  Future<Map<String, dynamic>> getTimetableAccess() async {
+    final uri = Uri.parse('$baseUrl/api/school/timetable/access');
+    final response = await http
+        .get(uri, headers: getHeaders(null))
+        .timeout(const Duration(seconds: 8));
+    if (response.statusCode == 200) {
+      final decoded = json.decode(response.body);
+      final data = decoded['data'] ?? decoded;
+      return data is Map<String, dynamic>
+          ? Map<String, dynamic>.from(data)
+          : {};
+    }
+    throw Exception('Failed to check timetable access.');
+  }
+
+  /// Fetch active teachers and their timetable management permissions (Principal only)
+  Future<List<Map<String, dynamic>>> getTimetablePermissions() async {
+    final uri = Uri.parse('$baseUrl/api/school/timetable/permissions');
+    final response = await http
+        .get(uri, headers: getHeaders(null))
+        .timeout(const Duration(seconds: 10));
+    final decoded = json.decode(response.body);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = decoded['data'] ?? decoded;
+      final list = (data is Map ? data['teachers'] : null) as List? ?? [];
+      return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    throw Exception(decoded['message'] ?? 'Failed to load teacher permissions.');
+  }
+
+  /// Grant or revoke timetable management access for a teacher (Principal only)
+  Future<Map<String, dynamic>> setTimetablePermission({
+    required int staffId,
+    required bool canManage,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/school/timetable/permissions');
+    final response = await http.post(
+      uri,
+      headers: getHeaders(null),
+      body: json.encode({'staff_id': staffId, 'can_manage': canManage}),
+    );
+    final decoded = json.decode(response.body);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = decoded['data'] ?? decoded;
+      return data is Map<String, dynamic>
+          ? Map<String, dynamic>.from(data)
+          : {};
+    }
+    throw Exception(decoded['message'] ?? 'Failed to update teacher permission.');
+  }
+
   /// Paste timetable schedule from source day to destination day
   Future<void> pasteTimetableSchedule({
     required int classId,

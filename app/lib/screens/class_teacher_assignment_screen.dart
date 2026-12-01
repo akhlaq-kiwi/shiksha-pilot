@@ -505,23 +505,30 @@ class _ClassTeacherAssignmentScreenState extends State<ClassTeacherAssignmentScr
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                         children: [
                           // 1. Unassign Option
-                          InkWell(
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              _onClassTeacherChange(classId, null);
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: currentTeacherId == null ? const Color(0xFFFEF2F2) : Colors.transparent,
-                                borderRadius: BorderRadius.circular(12),
-                                border: currentTeacherId == null
-                                    ? Border.all(color: const Color(0xFFFECACA))
-                                    : null,
-                              ),
-                              child: Row(
-                                children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: InkWell(
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _onClassTeacherChange(classId, null);
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                                decoration: BoxDecoration(
+                                  color: currentTeacherId == null
+                                      ? const Color(0xFFFEF2F2)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: currentTeacherId == null
+                                        ? const Color(0xFFFECACA)
+                                        : const Color(0xFFE2E8F0),
+                                    width: currentTeacherId == null ? 1.5 : 1.0,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
                                     CircleAvatar(
                                       radius: 16,
                                       backgroundColor: const Color(0xFFFEE2E2),
@@ -537,7 +544,7 @@ class _ClassTeacherAssignmentScreenState extends State<ClassTeacherAssignmentScr
                                         '-- Unassigned --',
                                         style: TextStyle(
                                           fontSize: 14,
-                                          fontWeight: currentTeacherId == null ? FontWeight.bold : FontWeight.w500,
+                                          fontWeight: currentTeacherId == null ? FontWeight.bold : FontWeight.w600,
                                           color: currentTeacherId == null
                                               ? Colors.red.shade700
                                               : const Color(0xFF64748B),
@@ -545,14 +552,23 @@ class _ClassTeacherAssignmentScreenState extends State<ClassTeacherAssignmentScr
                                         ),
                                       ),
                                     ),
-                                    if (currentTeacherId == null)
-                                      Icon(Icons.check_circle_rounded, color: Colors.red.shade600, size: 20),
+                                    const SizedBox(width: 8),
+                                    Icon(
+                                      currentTeacherId == null
+                                          ? Icons.check_circle_rounded
+                                          : Icons.radio_button_unchecked_rounded,
+                                      color: currentTeacherId == null
+                                          ? Colors.red.shade600
+                                          : const Color(0xFFCBD5E1),
+                                      size: 22,
+                                    ),
                                   ],
                                 ),
                               ),
                             ),
+                          ),
 
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 2),
 
                           // 2. Active Teachers list
                           ...filteredTeachers.map((teacher) {
@@ -561,86 +577,97 @@ class _ClassTeacherAssignmentScreenState extends State<ClassTeacherAssignmentScr
                             final name = teacher['name']?.toString() ?? '';
                             final assignedClassesCount = _localAssignments.values.where((id) => id == tid).length;
 
-                            return InkWell(
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                _onClassTeacherChange(classId, tid);
-                              },
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                                margin: const EdgeInsets.symmetric(vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: isSelected ? const Color(0xFFFFFBEB) : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: isSelected
-                                      ? Border.all(color: const Color(0xFFFCD34D), width: 1.5)
-                                      : null,
-                                ),
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 16,
-                                      backgroundColor: isSelected
-                                          ? const Color(0xFFFEF3C7)
-                                          : const Color(0xFFF1F5F9),
-                                      child: Text(
-                                        name.isNotEmpty ? name[0].toUpperCase() : 'T',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.bold,
-                                          color: isSelected
-                                              ? const Color(0xFFB45309)
-                                              : const Color(0xFF475569),
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: InkWell(
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  _onClassTeacherChange(classId, tid);
+                                },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? const Color(0xFFFFFBEB)
+                                        : const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? const Color(0xFFFCD34D)
+                                          : const Color(0xFFE2E8F0),
+                                      width: isSelected ? 1.5 : 1.0,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 16,
+                                        backgroundColor: isSelected
+                                            ? const Color(0xFFFEF3C7)
+                                            : const Color(0xFFE2E8F0).withValues(alpha: 0.7),
+                                        child: Text(
+                                          name.isNotEmpty ? name[0].toUpperCase() : 'T',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                            color: isSelected
+                                                ? const Color(0xFFB45309)
+                                                : const Color(0xFF475569),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text.rich(
-                                            TextSpan(
-                                              text: name,
-                                              style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                                color: isSelected
-                                                    ? const Color(0xFF92400E)
-                                                    : const Color(0xFF0F172A),
-                                              ),
-                                              children: [
-                                                TextSpan(
-                                                  text: ' (Assigned Classes: $assignedClassesCount)',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: isSelected
-                                                        ? const Color(0xFFB45309)
-                                                        : const Color(0xFF64748B),
-                                                  ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text.rich(
+                                              TextSpan(
+                                                text: name,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                                                  color: isSelected
+                                                      ? const Color(0xFF92400E)
+                                                      : const Color(0xFF0F172A),
                                                 ),
-                                              ],
+                                                children: [
+                                                  TextSpan(
+                                                    text: ' (Assigned Classes: $assignedClassesCount)',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: isSelected
+                                                          ? const Color(0xFFB45309)
+                                                          : const Color(0xFF64748B),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          if (teacher['department'] != null && teacher['department'].toString().isNotEmpty)
-                                            Text(
-                                              teacher['department'].toString(),
-                                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                                            ),
-                                        ],
+                                            if (teacher['department'] != null && teacher['department'].toString().isNotEmpty)
+                                              Text(
+                                                teacher['department'].toString(),
+                                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                              ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    if (isSelected)
-                                      const Icon(
-                                        Icons.check_circle_rounded,
-                                        color: Color(0xFFD97706),
-                                        size: 20,
+                                      const SizedBox(width: 8),
+                                      Icon(
+                                        isSelected
+                                            ? Icons.check_circle_rounded
+                                            : Icons.radio_button_unchecked_rounded,
+                                        color: isSelected
+                                            ? const Color(0xFFD97706)
+                                            : const Color(0xFFCBD5E1),
+                                        size: 22,
                                       ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             );

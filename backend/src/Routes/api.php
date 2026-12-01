@@ -280,6 +280,9 @@ return function (App $app) {
     $app->get('/api/school/credentials/{role}/{id}', [SchoolAdminController::class, 'getCredentials']);
     $app->post('/api/school/credentials/generate', [SchoolAdminController::class, 'generateCredentials']);
 
+    $app->get('/api/school/timetable/access', [SchoolAdminController::class, 'getTimetableAccess']);
+    $app->get('/api/school/timetable/permissions', [SchoolAdminController::class, 'getTimetablePermissions']);
+    $app->post('/api/school/timetable/permissions', [SchoolAdminController::class, 'setTimetablePermission']);
     $app->get('/api/school/timetable', [SchoolAdminController::class, 'getTimetable']);
     $app->post('/api/school/timetable', [SchoolAdminController::class, 'addTimetablePeriod']);
     $app->delete('/api/school/timetable/{id}', [SchoolAdminController::class, 'deleteTimetablePeriod']);

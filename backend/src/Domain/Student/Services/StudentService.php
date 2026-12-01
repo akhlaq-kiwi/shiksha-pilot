@@ -697,7 +697,8 @@ class StudentService extends BaseService
                         if ($isGradePaper) {
                             $obtained = (!is_null($rawObtained) && $rawObtained !== '') ? (string)$rawObtained : '—';
                             $subjectGrade = $obtained !== '—' ? $obtained : 'A';
-                            $passed = true;
+                            $normalizedGrade = strtoupper(trim((string)$subjectGrade));
+                            $passed = in_array($normalizedGrade, ['A+', 'A', 'B+', 'B', 'C+', 'C'], true);
                         } else {
                             $obtained = (float)$rawObtained;
                             $totalObtained += $obtained;

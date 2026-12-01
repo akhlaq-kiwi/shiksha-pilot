@@ -2948,7 +2948,14 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                           ? (sub['marks_obtained']?.toString() ?? sub['grade']?.toString() ?? 'A')
                           : (sub['is_absent'] == 1 ? 'ABS' : _formatMarksNumber(sub['marks_obtained']));
                       String gradeStr = (sub['grade'] ?? (isGrade ? obtMStr : '-')).toString();
-                      String resultStr = isGrade ? 'PASS' : (sub['result'] ?? (sub['is_absent'] == 1 ? 'FAIL' : 'PASS')).toString().toUpperCase();
+                      final String normalizedGradeStr = gradeStr.trim().toUpperCase();
+                      String resultStr = isGrade
+                          ? (const ['A+', 'A', 'B+', 'B', 'C+', 'C'].contains(normalizedGradeStr)
+                              ? 'PASS'
+                              : (normalizedGradeStr.isNotEmpty && normalizedGradeStr != '-' && normalizedGradeStr != '—'
+                                  ? 'FAIL'
+                                  : (sub['result'] ?? 'PASS').toString().toUpperCase()))
+                          : (sub['result'] ?? (sub['is_absent'] == 1 ? 'FAIL' : 'PASS')).toString().toUpperCase();
 
                       return pw.TableRow(
                         children: [
@@ -7069,7 +7076,10 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                       ? ((sub['marks_obtained'] ?? '').toString().isNotEmpty ? sub['marks_obtained'].toString() : (sub['grade'] ?? 'A').toString())
                       : _formatMarksNumber(sub['marks_obtained']);
                   final String subGrade = (sub['grade'] ?? '—').toString();
-                  final String subRes = (sub['result'] ?? 'PASS').toString().toUpperCase();
+                  final String normSubGrade = subGrade.trim().toUpperCase();
+                  final String subRes = isGrade && normSubGrade.isNotEmpty && normSubGrade != '-' && normSubGrade != '—'
+                      ? (const ['A+', 'A', 'B+', 'B', 'C+', 'C'].contains(normSubGrade) ? 'PASS' : 'FAIL')
+                      : (sub['result'] ?? 'PASS').toString().toUpperCase();
                   final bool isFail = subRes == 'FAIL';
 
                   return Container(

@@ -2268,7 +2268,10 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                                    final String maxM = isGradeOnly ? 'GRADE' : (sub['max_marks'] ?? '—').toString();
                                                    final String passM = isGradeOnly ? 'C' : (sub['passing_marks'] ?? '—').toString();
                                                    final String grade = isGradeOnly ? assignedGrade : (sub['grade'] ?? '—').toString();
-                                                   final String res = (sub['result'] ?? 'PASS').toString().toUpperCase();
+                                                   final String normGrade = grade.trim().toUpperCase();
+                                                   final String res = isGradeOnly && normGrade.isNotEmpty && normGrade != '-' && normGrade != '—'
+                                                       ? (const ['A+', 'A', 'B+', 'B', 'C+', 'C'].contains(normGrade) ? 'PASS' : 'FAIL')
+                                                       : (sub['result'] ?? 'PASS').toString().toUpperCase();
                                                    final bool isFail = res == 'FAIL';
 
                                                    return Container(
@@ -3152,7 +3155,11 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                           final String passM = (sub['passing_marks'] ?? '-').toString();
                           final String obt = (sub['marks_obtained'] ?? '-').toString();
                           final String sGrade = (sub['grade'] ?? '-').toString();
-                          final String sRes = (sub['result'] ?? (sub['is_absent'] == 1 ? 'FAIL' : 'PASS')).toString().toUpperCase();
+                          final bool isGradeSub = _isGradeSubject(sub);
+                          final String normPdfGrade = sGrade.trim().toUpperCase();
+                          final String sRes = isGradeSub && normPdfGrade.isNotEmpty && normPdfGrade != '-' && normPdfGrade != '—'
+                              ? (const ['A+', 'A', 'B+', 'B', 'C+', 'C'].contains(normPdfGrade) ? 'PASS' : 'FAIL')
+                              : (sub['result'] ?? (sub['is_absent'] == 1 ? 'FAIL' : 'PASS')).toString().toUpperCase();
                           final bool isFail = sRes == 'FAIL';
 
                           return pw.TableRow(

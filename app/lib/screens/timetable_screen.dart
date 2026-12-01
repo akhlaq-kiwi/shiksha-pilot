@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:school_hub/services/http_service.dart' as http;
+import '../constants/app_colors.dart';
 import '../services/timetable_service.dart';
+import '../widgets/profile_avatar_view.dart';
+import '../widgets/test_series_shared.dart';
 import 'principal_timetable_manage_screen.dart';
 
 class TimetableScreen extends StatefulWidget {
@@ -39,6 +42,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
   String _errorText = '';
 
   late bool _isPrincipal;
+  bool _canManageTimetable = false;
 
   @override
   void initState() {
@@ -46,8 +50,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
     _markTimetableNotificationsRead();
     _isPrincipal = widget.isPrincipal ??
         (widget.userRole.toUpperCase() == 'PRINCIPAL');
-    _checkPrincipal();
     _service = TimetableService(baseUrl: widget.baseUrl, token: widget.token);
+    _checkTimetableAccess();
     final initialDate = widget.targetDate ?? DateTime.now();
     _selectedDate = DateTime(initialDate.year, initialDate.month, initialDate.day);
     // If target day is Sunday, default to Monday
@@ -90,16 +94,52 @@ class _TimetableScreenState extends State<TimetableScreen> {
     } catch (_) {}
   }
 
-  Future<void> _checkPrincipal() async {
+  Future<void> _checkTimetableAccess() async {
     final prefs = await SharedPreferences.getInstance();
-    final isPrinc = (prefs.getBool('is_principal') ?? false) ||
-        (widget.userRole.toUpperCase() == 'PRINCIPAL') ||
+    final roleUpper = widget.userRole.toUpperCase();
+    final isPrincLocal = (prefs.getBool('is_principal') ?? false) ||
+        (roleUpper == 'PRINCIPAL') ||
         (widget.isPrincipal ?? false);
-    if (mounted && _isPrincipal != isPrinc) {
+    if (mounted && _isPrincipal != isPrincLocal) {
       setState(() {
-        _isPrincipal = isPrinc;
+        _isPrincipal = isPrincLocal;
       });
     }
+
+    if (roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL' || roleUpper == 'SCHOOL_ADMIN') {
+      try {
+        final access = await _service.getTimetableAccess();
+        if (!mounted) return;
+        setState(() {
+          _isPrincipal = access['is_principal'] == true || isPrincLocal;
+          _canManageTimetable = access['can_manage'] == true;
+        });
+      } catch (_) {}
+    }
+  }
+
+  void _openTimetablePermissionsSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => TimetablePermissionsSheet(service: _service),
+    );
+  }
+
+  void _openManageTimetableScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PrincipalTimetableManageScreen(
+          baseUrl: widget.baseUrl,
+          token: widget.token,
+        ),
+      ),
+    ).then((_) {
+      _checkTimetableAccess();
+      _loadSchedule();
+    });
   }
 
   @override
@@ -413,27 +453,40 @@ class _TimetableScreenState extends State<TimetableScreen> {
         elevation: 0,
         iconTheme: const IconThemeData(color: Color(0xFF1E293B)),
         actions: [
-          if (_isPrincipal)
+          if (_isPrincipal) ...[
+            TextButton.icon(
+              onPressed: _openTimetablePermissionsSheet,
+              icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
+              label: const Text(
+                'Access',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: TsColors.accent,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+            ),
             IconButton(
               icon: const Icon(Icons.settings_outlined, color: Color(0xFF1E293B)),
               tooltip: 'Manage Timetable',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => PrincipalTimetableManageScreen(
-                      baseUrl: widget.baseUrl,
-                      token: widget.token,
-                    ),
-                  ),
-                ).then((_) => _loadSchedule());
-              },
-            )
-          else
+              onPressed: _openManageTimetableScreen,
+            ),
+          ] else if (isTeacher && _canManageTimetable) ...[
             IconButton(
               icon: const Icon(Icons.calendar_today_rounded, color: Color(0xFF1E293B)),
               onPressed: _pickDate,
             ),
+            IconButton(
+              icon: const Icon(Icons.settings_outlined, color: Color(0xFF1E293B)),
+              tooltip: 'Manage Timetable',
+              onPressed: _openManageTimetableScreen,
+            ),
+          ] else ...[
+            IconButton(
+              icon: const Icon(Icons.calendar_today_rounded, color: Color(0xFF1E293B)),
+              onPressed: _pickDate,
+            ),
+          ],
         ],
       ),
       body: Column(
@@ -1087,6 +1140,332 @@ class _TimetableScreenState extends State<TimetableScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class TimetablePermissionsSheet extends StatefulWidget {
+  final TimetableService service;
+
+  const TimetablePermissionsSheet({super.key, required this.service});
+
+  @override
+  State<TimetablePermissionsSheet> createState() =>
+      _TimetablePermissionsSheetState();
+}
+
+class _TimetablePermissionsSheetState
+    extends State<TimetablePermissionsSheet> {
+  bool _loading = true;
+  String _error = '';
+  String _search = '';
+  List<Map<String, dynamic>> _teachers = [];
+  final Set<int> _savingIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final list = await widget.service.getTimetablePermissions();
+      if (!mounted) return;
+      setState(() {
+        final Map<String, Map<String, dynamic>> deduped = {};
+        for (final raw in list) {
+          final t = Map<String, dynamic>.from(raw);
+          final isPrin = t['is_principal'] == true ||
+              (t['designation'] ?? '').toString().toLowerCase().contains('principal') ||
+              (t['role'] ?? '').toString().toLowerCase().contains('principal');
+          if (isPrin) continue;
+
+          final phone = (t['phone'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+          final key = phone.length >= 10
+              ? phone.substring(phone.length - 10)
+              : (t['name'] ?? '').toString().trim().toLowerCase();
+
+          if (deduped.containsKey(key)) {
+            if (t['can_manage'] == true) {
+              deduped[key]!['can_manage'] = true;
+            }
+          } else {
+            deduped[key] = t;
+          }
+        }
+        _teachers = deduped.values.toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = http.isNetworkError(e)
+            ? http.kNetworkErrorMessage
+            : http.formatErrorMessage(e);
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _toggleTeacher(Map<String, dynamic> teacher, bool newVal) async {
+    final staffId = (teacher['staff_id'] as num).toInt();
+    final oldVal = teacher['can_manage'] == true;
+    setState(() {
+      teacher['can_manage'] = newVal;
+      _savingIds.add(staffId);
+    });
+
+    try {
+      await widget.service.setTimetablePermission(
+        staffId: staffId,
+        canManage: newVal,
+      );
+      if (!mounted) return;
+      setState(() {
+        _savingIds.remove(staffId);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        teacher['can_manage'] = oldVal;
+        _savingIds.remove(staffId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(http.isNetworkError(e)
+              ? http.kNetworkErrorMessage
+              : http.formatErrorMessage(e)),
+          backgroundColor: AppColors.danger600,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final filtered = _teachers.where((t) {
+      final isPrin = t['is_principal'] == true ||
+          (t['designation'] ?? '').toString().toLowerCase().contains('principal') ||
+          (t['role'] ?? '').toString().toLowerCase().contains('principal');
+      if (isPrin) return false;
+      if (_search.isEmpty) return true;
+      final q = _search.toLowerCase();
+      final name = (t['name'] ?? '').toString().toLowerCase();
+      final subj = (t['designation'] ?? '').toString().toLowerCase();
+      final phone = (t['phone'] ?? '').toString().toLowerCase();
+      return name.contains(q) || subj.contains(q) || phone.contains(q);
+    }).toList();
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.78,
+      minChildSize: 0.5,
+      maxChildSize: 0.94,
+      builder: (_, scrollCtrl) {
+        return Container(
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurfaceRaised : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? TsColors.darkBorder : AppColors.borderStrong,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
+                child: Row(
+                  children: [
+                    const Icon(Icons.admin_panel_settings_rounded,
+                        color: TsColors.accent),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Teacher Creator Access',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: isDark
+                                  ? AppColors.darkTextPrimary
+                                  : AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Grant teachers permission to create & update Timetable',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark
+                                  ? AppColors.darkTextSecondary
+                                  : AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextField(
+                  onChanged: (v) => setState(() => _search = v.trim()),
+                  decoration: InputDecoration(
+                    hintText: 'Search teacher by name or subject...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    isDense: true,
+                    filled: true,
+                    fillColor: isDark
+                        ? TsColors.darkSurfaceElevated
+                        : AppColors.surfaceSunken,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error.isNotEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Text(_error, textAlign: TextAlign.center),
+                            ),
+                          )
+                        : filtered.isEmpty
+                            ? const Center(child: Text('No teachers found.'))
+                            : ListView.separated(
+                                controller: scrollCtrl,
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                                itemCount: filtered.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 8),
+                                itemBuilder: (_, i) {
+                                  final t = filtered[i];
+                                  final staffId = (t['staff_id'] as num).toInt();
+                                  final isPrincipalStaff =
+                                      t['is_principal'] == true;
+                                  final canManage = t['can_manage'] == true;
+                                  final saving = _savingIds.contains(staffId);
+                                  final name = (t['name'] ?? 'Teacher').toString();
+                                  final subj =
+                                      (t['designation'] ?? '')
+                                          .toString()
+                                          .trim();
+
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? TsColors.darkSurfaceElevated
+                                          : AppColors.surfaceSunken,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: isDark
+                                            ? TsColors.darkBorder
+                                            : AppColors.borderSubtle,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        ProfileAvatarView(
+                                          photoUrl: widget.service
+                                              .resolveMediaUrl(
+                                                  t['photo_path']?.toString()),
+                                          baseUrl: widget.service.baseUrl,
+                                          name: name,
+                                          size: 42,
+                                          entityType: 'teacher',
+                                          heroTag:
+                                              'tt_perm_teacher_${staffId}_$name',
+                                          fallbackColor: TsColors.accent,
+                                          fallbackBgColor: TsColors.accentSoft,
+                                          borderColor: TsColors.accentBorder,
+                                          enableZoom: true,
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                name,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: isDark
+                                                      ? AppColors.darkTextPrimary
+                                                      : AppColors.textPrimary,
+                                                ),
+                                              ),
+                                              Text(
+                                                isPrincipalStaff
+                                                    ? 'Principal (Always Allowed)'
+                                                    : (subj.isNotEmpty
+                                                        ? subj
+                                                        : 'Teacher'),
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: isDark
+                                                      ? AppColors
+                                                          .darkTextSecondary
+                                                      : AppColors.textMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (saving)
+                                          const SizedBox(
+                                            width: 24,
+                                            height: 24,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: TsColors.accent,
+                                            ),
+                                          )
+                                        else
+                                          Switch.adaptive(
+                                            value: canManage,
+                                            activeTrackColor: TsColors.accent,
+                                            onChanged: isPrincipalStaff
+                                                ? null
+                                                : (v) => _toggleTeacher(t, v),
+                                          ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
