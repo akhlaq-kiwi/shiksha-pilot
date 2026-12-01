@@ -7,7 +7,6 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:school_hub/services/http_service.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import '../services/homework_service.dart';
 import '../widgets/create_edit_homework_modal.dart';
 import '../utils/class_formatter.dart';
@@ -32,6 +31,11 @@ class HomeworkListScreen extends StatefulWidget {
 class _HomeworkListScreenState extends State<HomeworkListScreen> {
   late HomeworkService _homeworkService;
   List<dynamic> _homeworkList = [];
+  List<dynamic> _teacherClasses = [];
+  int? _selectedClassFilterId;
+  bool _isLoadingClassesFilter = false;
+  final LayerLink _headerFilterLayerLink = LayerLink();
+  final GlobalKey _headerFilterKey = GlobalKey();
   bool _isLoading = true;
   String? _errorMessage;
 
@@ -143,7 +147,29 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
   Future<void> _initServiceAndFetch() async {
     _homeworkService = await HomeworkService.create();
     _markHomeworkNotificationsRead();
+    if (_isTeacher) {
+      _loadTeacherClassesForFilter();
+    }
     _fetchHomework();
+  }
+
+  Future<void> _loadTeacherClassesForFilter() async {
+    if (mounted) {
+      setState(() => _isLoadingClassesFilter = true);
+    }
+    try {
+      final list = await _homeworkService.fetchTeacherClasses();
+      if (mounted) {
+        setState(() {
+          _teacherClasses = sortClassesAscending(list);
+          _isLoadingClassesFilter = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingClassesFilter = false);
+      }
+    }
   }
 
   Future<void> _markHomeworkNotificationsRead() async {
@@ -179,6 +205,7 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
       final list = await _homeworkService.fetchHomeworkList(
         userRole: widget.userRole,
         selectedStudentId: widget.selectedStudentId,
+        classId: _isTeacher ? _selectedClassFilterId : null,
       );
       list.sort(_compareHomeworkChronologically);
       if (mounted) {
@@ -215,6 +242,7 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
     final res = await CreateEditHomeworkModal.show(
       context,
       homeworkService: _homeworkService,
+      initialClassId: _selectedClassFilterId,
     );
     if (res == true) {
       await _fetchHomework();
@@ -487,45 +515,10 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Voice Homework Preview & Class Selection Dialog
-  // ---------------------------------------------------------------------------
-  Future<List<dynamic>> _fetchClasses() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token') ?? '';
-      final effectiveBase = widget.baseUrl.isNotEmpty ? widget.baseUrl : _homeworkService.baseUrl;
-      final response = await http.get(
-        Uri.parse('$effectiveBase/api/teacher/classes'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-      if (response.statusCode == 200) {
-        final decoded = json.decode(response.body);
-        final list = decoded['data'] ?? decoded['classes'] ?? [];
-        if (list is List) {
-          final Set<int> seenIds = {};
-          final List unique = [];
-          for (var c in list) {
-            final int? id = c['id'] is int ? c['id'] : int.tryParse(c['id'].toString());
-            if (id != null && !seenIds.contains(id)) {
-              seenIds.add(id);
-              unique.add(c);
-            }
-          }
-          return unique;
-        }
-      }
-    } catch (_) {}
-    return [];
-  }
-
   void _showVoiceHomeworkPreviewDialog(String localAudioPath, int durationSeconds) {
-    int? selectedClassId;
-    List<dynamic> classesList = [];
-    bool isLoadingClasses = true;
+    int? selectedClassId = _selectedClassFilterId;
+    List<dynamic> classesList = _teacherClasses;
+    bool isLoadingClasses = _teacherClasses.isEmpty;
     bool isSubmitting = false;
     final previewPlayer = AudioPlayer();
     bool isPreviewPlaying = false;
@@ -559,18 +552,21 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
             });
 
             if (isLoadingClasses) {
-              _fetchClasses().then((list) {
+              _homeworkService.fetchTeacherClasses().then((list) {
                 if (modalCtx.mounted) {
                   setModalState(() {
                     classesList = list;
                     if (classesList.isNotEmpty && selectedClassId == null) {
-                      final first = classesList.first;
+                      final first = sortClassesAscending(classesList).first;
                       selectedClassId = first['id'] is int ? first['id'] : int.tryParse(first['id'].toString());
                     }
                     isLoadingClasses = false;
                   });
                 }
               });
+            } else if (selectedClassId == null && classesList.isNotEmpty) {
+              final first = sortClassesAscending(classesList).first;
+              selectedClassId = first['id'] is int ? first['id'] : int.tryParse(first['id'].toString());
             }
 
             final sortedClasses = sortClassesAscending(classesList);
@@ -1037,6 +1033,125 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
     );
   }
 
+  Future<void> _openHeaderClassFilterMenu() async {
+    if (_teacherClasses.isEmpty) {
+      await _loadTeacherClassesForFilter();
+      if (!mounted || _teacherClasses.isEmpty) return;
+    }
+
+    final renderBox = _headerFilterKey.currentContext?.findRenderObject() as RenderBox?;
+    final double menuWidth = renderBox != null ? (renderBox.size.width < 155 ? 165.0 : renderBox.size.width) : 165.0;
+
+    final options = <DownwardDropdownOption<int>>[
+      DownwardDropdownOption<int>(
+        value: -1,
+        label: 'All Classes',
+        isSelected: _selectedClassFilterId == null,
+      ),
+      ..._teacherClasses.map((c) {
+        final int id = c['id'] is int ? c['id'] : int.parse(c['id'].toString());
+        final String rawName = c['name']?.toString() ?? '';
+        final String sec = c['section']?.toString() ?? '';
+        return DownwardDropdownOption<int>(
+          value: id,
+          label: formatShortClassName(rawName, section: sec),
+          isSelected: id == _selectedClassFilterId,
+        );
+      }),
+    ];
+
+    final selected = await showDownwardDropdownMenu<int>(
+      context: context,
+      link: _headerFilterLayerLink,
+      width: menuWidth,
+      maxHeight: 280,
+      targetAnchor: Alignment.bottomRight,
+      followerAnchor: Alignment.topRight,
+      options: options,
+    );
+
+    if (selected == null) return;
+    final int? nextFilterId = selected == -1 ? null : selected;
+    if (nextFilterId != _selectedClassFilterId) {
+      setState(() {
+        _selectedClassFilterId = nextFilterId;
+      });
+      await _fetchHomework();
+    }
+  }
+
+  Widget _buildHeaderClassFilter() {
+    String filterLabel = 'All Classes';
+    if (_selectedClassFilterId != null) {
+      for (final c in _teacherClasses) {
+        final int id = c['id'] is int ? c['id'] : int.parse(c['id'].toString());
+        if (id == _selectedClassFilterId) {
+          final String rawName = c['name']?.toString() ?? '';
+          final String sec = c['section']?.toString() ?? '';
+          filterLabel = formatShortClassName(rawName, section: sec);
+          break;
+        }
+      }
+    }
+
+    final bool isFiltered = _selectedClassFilterId != null;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 14),
+      child: Center(
+        child: CompositedTransformTarget(
+          link: _headerFilterLayerLink,
+          child: InkWell(
+            key: _headerFilterKey,
+            onTap: _isLoadingClassesFilter ? null : _openHeaderClassFilterMenu,
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: isFiltered ? const Color(0xFFFEF3C7) : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: isFiltered ? const Color(0xFFF59E0B) : const Color(0xFFCBD5E1),
+                  width: 1.2,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.filter_list_rounded,
+                    size: 15,
+                    color: isFiltered ? const Color(0xFFB45309) : const Color(0xFF475569),
+                  ),
+                  const SizedBox(width: 5),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 110),
+                    child: Text(
+                      filterLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: isFiltered ? const Color(0xFFB45309) : const Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 17,
+                    color: isFiltered ? const Color(0xFFB45309) : const Color(0xFF475569),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1051,6 +1166,9 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
             color: Color(0xFF1E293B),
           ),
         ),
+        actions: [
+          if (_isTeacher) _buildHeaderClassFilter(),
+        ],
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF1E293B),
         elevation: 0,
@@ -1231,7 +1349,7 @@ class _HomeworkListScreenState extends State<HomeworkListScreen> {
                 const SizedBox(height: 6),
                 Text(
                   _isTeacher
-                      ? 'Tap "Assign Homework" or Mic to post your first assignment.'
+                      ? 'Tap "ASSIGN HOMEWORK" or Mic to post your first assignment.'
                       : 'Check back later for new homework from your teachers.',
                   style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
                 ),

@@ -1171,7 +1171,7 @@ class SchoolAdminController extends BaseController
     public function getSubjects(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'SUPER_ADMIN']);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'TEACHER', 'SUPER_ADMIN']);
 
         $params = $request->getQueryParams();
         $classId = isset($params['class_id']) && $params['class_id'] !== '' ? (int)$params['class_id'] : null;

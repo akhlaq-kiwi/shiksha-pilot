@@ -42,7 +42,12 @@ class HomeworkController extends BaseController
         $user = $this->authenticate($request);
         $this->requireRole($user, ['TEACHER', 'SCHOOL_ADMIN', 'PRINCIPAL']);
 
-        $data = $this->service->getTeacherHomework($user);
+        $params = $request->getQueryParams();
+        $classId = isset($params['class_id']) && $params['class_id'] !== '' && is_numeric($params['class_id'])
+            ? (int)$params['class_id']
+            : null;
+
+        $data = $this->service->getTeacherHomework($user, $classId);
         return $this->success($response, $data);
     }
 
