@@ -722,6 +722,32 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
+  bool get _canMarkAttendanceForSelectedDate =>
+      !_isLoadingTeacherData &&
+      !_isLoadingAttendanceForDate &&
+      _classes.isNotEmpty &&
+      _teacherSelectedDate != null &&
+      !_teacherSelectedDate!.isAfter(_teacherToday) &&
+      !_isSubmittedForSelectedDate &&
+      _students.isNotEmpty &&
+      _teacherSelectedDate!.weekday != DateTime.sunday &&
+      !_isHolidayDate(_teacherSelectedDate!);
+
+  void _markAllPresent() {
+    if (!_canMarkAttendanceForSelectedDate || _isTeacherSubmitting) return;
+    setState(() {
+      for (final student in _students) {
+        final sId = student['id'] is int
+            ? student['id'] as int
+            : int.tryParse(student['id']?.toString() ?? '');
+        if (sId != null && sId > 0) {
+          _tempAttendance[sId] = 'Present';
+        }
+      }
+      _highlightedStudentId = null;
+    });
+  }
+
   // -----------------------------------------------------------------------------
   // BUILD METHOD
   // -----------------------------------------------------------------------------
@@ -738,11 +764,52 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
       appBar: AppBar(
+        titleSpacing: 0,
         title: const Text(
-          'Mark Attendance',
-          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+          'MARK ATTENDANCE',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontWeight: FontWeight.w900,
+            fontSize: 16,
+            letterSpacing: 0.4,
+          ),
         ),
         centerTitle: false,
+        actions: [
+          if (_canMarkAttendanceForSelectedDate)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Center(
+                child: Material(
+                  color: const Color(0xFF15803D),
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    onTap: _isTeacherSubmitting ? null : _markAllPresent,
+                    borderRadius: BorderRadius.circular(10),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.done_all_rounded, color: Colors.white, size: 15),
+                          SizedBox(width: 4),
+                          Text(
+                            'Mark All Present',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
         backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
         foregroundColor: isDark ? Colors.white : Colors.black87,
         elevation: 0,
@@ -1677,13 +1744,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         ),
 
         // Submit Button (only for past/today if not already submitted, and not Sunday/holiday)
-        if (!_isLoadingAttendanceForDate &&
-            _teacherSelectedDate != null && 
-            !_teacherSelectedDate!.isAfter(_teacherToday) && 
-            !_isSubmittedForSelectedDate && 
-            _students.isNotEmpty &&
-            _teacherSelectedDate!.weekday != DateTime.sunday &&
-            !_isHolidayDate(_teacherSelectedDate!))
+        if (_canMarkAttendanceForSelectedDate)
           Padding(
             padding: const EdgeInsets.all(16),
             child: SizedBox(
