@@ -536,7 +536,7 @@ class StudentService extends BaseService
         if (!$tplCode && isset($school['template_code'])) {
             $tplCode = $school['template_code'];
         }
-        $tplCode = strtolower((string)($tplCode ?: 'cbse_ocean_teal'));
+        $tplCode = strtolower((string)($tplCode ?: 'cbse_classic'));
         $schoolRemarkSetting = trim((string)($school['report_card_remark'] ?? ''));
 
         $resolveTeacherRemark = function($pct) use ($gradeScales, $schoolRemarkSetting) {
@@ -2688,7 +2688,7 @@ class StudentService extends BaseService
             $stmtSchoolTpl->execute([':sid' => $schoolId]);
             $tplCode = $stmtSchoolTpl->fetchColumn();
         }
-        $tplCode = strtolower((string)($tplCode ?: 'modern'));
+        $tplCode = strtolower((string)($tplCode ?: 'cbse_classic'));
 
         if ($academicYearId > 0) {
             $refSA = new \ReflectionClass(\App\Domain\SchoolAdmin\Services\SchoolAdminService::class);

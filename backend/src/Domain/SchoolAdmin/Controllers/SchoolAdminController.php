@@ -3098,7 +3098,7 @@ class SchoolAdminController extends BaseController
         $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL']);
 
         $schoolProfile = $this->service->getSchoolProfile($user);
-        $currentThemeKey = $schoolProfile['report_card_color_theme'] ?? 'ocean_teal';
+        $currentThemeKey = $schoolProfile['report_card_color_theme'] ?? 'classic';
 
         $templates = [
             [
@@ -3107,11 +3107,11 @@ class SchoolAdminController extends BaseController
                 'displayName' => 'Classic CBSE Slate',
                 'templateCode' => 'cbse_classic',
                 'templateId' => 2,
-                'hexCode' => '#18181b',
-                'subtitle' => 'Original formal CBSE format with classic monochrome slate styling and dual accent summary cards.',
+                'hexCode' => '#CB6804',
+                'subtitle' => 'Warm amber & cream CBSE format with honey amber accents, cream sheet, and crisp tabular highlights.',
                 'tag' => 'Formal Monochrome',
-                'badgeClass' => 'bg-zinc-100 text-zinc-800 border-zinc-300',
-                'swatches' => ['#18181b', '#3f3f46', '#059669', '#f4f4f5'],
+                'badgeClass' => 'bg-amber-50 text-[#CB6804] border-[#FDE68A]',
+                'swatches' => ['#CB6804', '#FAF8F5', '#F5EFE6', '#FAF8F5'],
                 'isActive' => ($currentThemeKey === 'classic'),
             ],
             [
@@ -3146,11 +3146,11 @@ class SchoolAdminController extends BaseController
                 'displayName' => 'Soft Peach Amber',
                 'templateCode' => 'cbse_warm_amber',
                 'templateId' => 7,
-                'hexCode' => '#fb923c',
-                'subtitle' => 'Light peach and apricot double border with warm biscuit tinting and honey accents.',
+                'hexCode' => '#0F3D32',
+                'subtitle' => 'Deep forest green and rose copper accents with crisp pure white sheet and soft sage gridlines.',
                 'tag' => 'Peach & Honey Pastel',
-                'badgeClass' => 'bg-amber-50 text-amber-800 border-amber-200',
-                'swatches' => ['#fb923c', '#fdba74', '#fed7aa', '#fff7ed'],
+                'badgeClass' => 'bg-[#F3F8F5] text-[#0F3D32] border-[#C4D7CE]',
+                'swatches' => ['#0F3D32', '#D97746', '#DCE8E2', '#FFFFFF'],
                 'isActive' => ($currentThemeKey === 'warm_amber'),
             ],
             [

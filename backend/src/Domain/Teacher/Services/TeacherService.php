@@ -1838,7 +1838,7 @@ class TeacherService extends BaseService
             $stmtSchoolTpl->execute([':sid' => $schoolId]);
             $tplCode = $stmtSchoolTpl->fetchColumn();
         }
-        $tplCode = strtolower((string)($tplCode ?: 'modern'));
+        $tplCode = strtolower((string)($tplCode ?: 'cbse_classic'));
 
         // 3. Auto-seed default session exams if needed
         if ($academicYearId > 0) {

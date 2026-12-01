@@ -308,7 +308,7 @@ class SchoolAdminService extends BaseService
         }
 
         if (!$templateId) {
-            $templateId = 9;
+            $templateId = 2;
         }
 
         // Fetch template object

@@ -728,10 +728,10 @@ export default function ExamsPage() {
   const currentThemeKey = schoolProfile?.report_card_color_theme
     || schoolProfile?.report_card_template?.layout_config?.color_theme
     || (typeof window !== 'undefined' && schoolProfile?.id ? localStorage.getItem(`report_card_theme_${schoolProfile.id}`) : null)
-    || 'ocean_teal';
+    || 'classic';
 
   const handleSelectTemplate = async (themeKey) => {
-    const themeObj = REPORT_CARD_THEMES[themeKey] || REPORT_CARD_THEMES.ocean_teal;
+    const themeObj = REPORT_CARD_THEMES[themeKey] || REPORT_CARD_THEMES.classic;
     setIsSavingTheme(true);
     try {
       if (typeof window !== 'undefined' && schoolProfile?.id) {
@@ -1232,8 +1232,7 @@ export default function ExamsPage() {
     Boolean(schoolProfile?.report_card_color_theme) ||
     Boolean(schoolProfile?.report_card_template_id)
   );
-  const isModernReport = (tplCode === 'modern');
-  const isStandardTemplate = isCBSEClassic || isModernReport;
+  const isStandardTemplate = isCBSEClassic;
 
   // Quick Action counts
   const countableExams = isCBSEClassic ? exams.flatMap(e => e.sub_tests || []) : exams;

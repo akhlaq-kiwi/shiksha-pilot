@@ -81,6 +81,7 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
   }
 
   const validTerminals = (data.terminals || []).filter(t => Array.isArray(t.sub_tests) && t.sub_tests.length > 0);
+  const isTopGrade = (gradeVal) => /^(A\+|A1|O)$/i.test(String(gradeVal || '').trim());
 
   return (
     <div
@@ -178,9 +179,9 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
                 ))}
               </tr>
             </thead>
-            <tbody className={`divide-y ${theme.styles.marksCellBorder}`}>
+            <tbody>
               {subjectsList.map((s, idx) => (
-                <tr key={idx} className={`border-b ${theme.styles.marksCellBorder}`}>
+                <tr key={idx} className={`border-b ${theme.styles.marksCellBorder} ${idx % 2 === 0 ? (theme.styles.marksRowEvenBg || '') : (theme.styles.marksRowOddBg || '')}`}>
                   <td style={{ padding: cellPadding }} className={`border-r font-bold ${theme.styles.marksCellBorder} ${theme.styles.marksCellText}`}>{s.subject_name}</td>
                   {validTerminals.map((t) => {
                     const tScore = s.terminals?.[t.name];
@@ -197,7 +198,7 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
                       </React.Fragment>
                     );
                   })}
-                  <td style={{ padding: cellPadding }} className="text-center font-bold text-xs">{s.grade || '—'}</td>
+                  <td style={{ padding: cellPadding }} className={`text-center font-bold text-xs ${isTopGrade(s.grade) && theme.styles.marksGradeAccentText ? theme.styles.marksGradeAccentText : ''}`}>{s.grade || '—'}</td>
                 </tr>
               ))}
               {/* Grand Total Row */}
@@ -227,7 +228,7 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
                     </React.Fragment>
                   );
                 })}
-                <td style={{ padding: cellPadding }} className="text-center font-bold text-sm">{summary.grade || '—'}</td>
+                <td style={{ padding: cellPadding }} className={`text-center font-bold text-sm ${theme.styles.marksGradeAccentText || ''}`}>{summary.grade || '—'}</td>
               </tr>
             </tbody>
           </table>
@@ -243,14 +244,14 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
                 <th style={{ padding: headerPadding }} className="text-center w-24">Result</th>
               </tr>
             </thead>
-            <tbody className={`divide-y ${theme.styles.marksCellBorder}`}>
+            <tbody>
               {subjectsList.map((s, idx) => (
-                <tr key={idx} className={`border-b ${theme.styles.marksCellBorder}`}>
+                <tr key={idx} className={`border-b ${theme.styles.marksCellBorder} ${idx % 2 === 0 ? (theme.styles.marksRowEvenBg || '') : (theme.styles.marksRowOddBg || '')}`}>
                   <td style={{ padding: cellPadding }} className={`border-r font-bold ${theme.styles.marksCellBorder} ${theme.styles.marksCellText}`}>{s.subject_name}</td>
                   <td style={{ padding: cellPadding }} className={`text-center border-r font-mono ${theme.styles.marksCellBorder}`}>{s.max_marks}</td>
                   <td style={{ padding: cellPadding }} className={`text-center border-r font-mono text-zinc-600 ${theme.styles.marksCellBorder}`}>{s.passing_marks}</td>
                   <td style={{ padding: cellPadding }} className={`text-center border-r font-mono font-bold ${theme.styles.marksCellBorder} ${theme.styles.marksCellText}`}>{s.marks_obtained}</td>
-                  <td style={{ padding: cellPadding }} className={`text-center border-r font-bold ${theme.styles.marksCellBorder}`}>{s.grade}</td>
+                  <td style={{ padding: cellPadding }} className={`text-center border-r font-bold ${theme.styles.marksCellBorder} ${isTopGrade(s.grade) && theme.styles.marksGradeAccentText ? theme.styles.marksGradeAccentText : ''}`}>{s.grade}</td>
                   <td style={{ padding: cellPadding }} className="text-center font-bold text-[11px] uppercase">{s.result}</td>
                 </tr>
               ))}
@@ -260,7 +261,7 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
                 <td style={{ padding: cellPadding }} className={`text-center border-r font-mono ${theme.styles.marksCellBorder}`}>{summary.total_max}</td>
                 <td style={{ padding: cellPadding }} className={`text-center border-r ${theme.styles.marksCellBorder}`}>—</td>
                 <td style={{ padding: cellPadding }} className={`text-center border-r font-mono font-bold text-sm ${theme.styles.marksCellBorder}`}>{summary.total_obtained}</td>
-                <td style={{ padding: cellPadding }} className={`text-center border-r font-bold text-sm ${theme.styles.marksCellBorder}`}>{summary.grade}</td>
+                <td style={{ padding: cellPadding }} className={`text-center border-r font-bold text-sm ${theme.styles.marksCellBorder} ${theme.styles.marksGradeAccentText || ''}`}>{summary.grade}</td>
                 <td style={{ padding: cellPadding }} className="text-center font-bold text-xs">{summary.result}</td>
               </tr>
             </tbody>
@@ -272,22 +273,22 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
       <div className="grid grid-cols-5 gap-2 font-sans" style={{ marginTop: '5px' }}>
         <div className={`${theme.styles.statCardTotal} p-2 rounded text-center flex flex-col justify-center`}>
           <span className="text-[11px] font-bold uppercase tracking-wider block opacity-90">Total Marks</span>
-          <span className="text-xs font-bold font-mono mt-0.5">{summary.total_obtained} / {summary.total_max}</span>
+          <span className={`text-xs font-bold font-mono mt-0.5 ${theme.styles.statCardValueText || ''}`}>{summary.total_obtained} / {summary.total_max}</span>
         </div>
 
         <div className={`${theme.styles.statCardPercentage} p-2 rounded text-center flex flex-col justify-center`}>
           <span className="text-[11px] font-bold uppercase tracking-wider block opacity-90">Percentage</span>
-          <span className="text-xs font-bold font-mono mt-0.5">{summary.percentage}%</span>
+          <span className={`text-xs font-bold font-mono mt-0.5 ${theme.styles.statCardValueText || ''}`}>{summary.percentage}%</span>
         </div>
 
         <div className={`${theme.styles.statCardGrade} p-2 rounded text-center flex flex-col justify-center`}>
           <span className="text-[11px] font-bold uppercase tracking-wider block opacity-90">Overall Grade</span>
-          <span className="text-xs font-bold font-mono mt-0.5">Grade {summary.grade}</span>
+          <span className={`text-xs font-bold font-mono mt-0.5 ${theme.styles.statCardGradeValueText || theme.styles.statCardValueText || ''}`}>Grade {summary.grade}</span>
         </div>
 
         <div className={`${theme.styles.statCardAttendance} p-2 rounded text-center flex flex-col justify-center`}>
           <span className="text-[11px] font-bold uppercase tracking-wider block opacity-90">Attendance</span>
-          <span className="text-xs font-bold font-mono mt-0.5">
+          <span className={`text-xs font-bold font-mono mt-0.5 ${theme.styles.statCardValueText || ''}`}>
             {(() => {
               const rate = summary?.attendance?.attendance_rate ?? data?.attendance?.attendance_rate ?? summary?.attendance_rate ?? data?.attendance_rate;
               return (rate !== null && rate !== undefined && !isNaN(rate)) ? `${Math.round(rate)}%` : '—';
@@ -297,7 +298,7 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
 
         <div className={`${theme.styles.statCardRank} p-2 rounded text-center flex flex-col justify-center`}>
           <span className="text-[11px] font-bold uppercase tracking-wider block opacity-90">Class Rank</span>
-          <span className="text-xs font-bold font-mono mt-0.5">
+          <span className={`text-xs font-bold font-mono mt-0.5 ${theme.styles.statCardValueText || ''}`}>
             {(() => {
               const rawRank = (summary?.class_rank || data?.class_rank || '1').toString().trim();
               const match = rawRank.match(/^(\d+)/);
@@ -313,7 +314,7 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
         if (!remarkText || remarkText.toString().trim() === '') return null;
         const cleanRemark = remarkText.toString().replace(/^["']|["']$/g, '').trim();
         return (
-          <div className="mt-2.5 px-1 font-sans text-xs leading-normal">
+          <div className={`${theme.styles.remarksBox || 'mt-2.5 px-1'} font-sans text-xs leading-normal`}>
             <strong className={`font-bold ${theme.styles.remarksLabel}`}>Teacher Remarks:</strong>{' '}
             <span className={`font-bold italic ${theme.styles.remarksText}`}>{cleanRemark}</span>
           </div>

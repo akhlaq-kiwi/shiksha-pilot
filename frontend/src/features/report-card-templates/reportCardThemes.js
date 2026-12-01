@@ -11,45 +11,56 @@ export const REPORT_CARD_THEMES = {
     templateId: 2,
     name: 'Classic Slate (Default)',
     displayName: 'Classic CBSE Slate',
-    subtitle: 'Original formal CBSE format with classic monochrome slate styling and dual accent summary cards.',
+    subtitle: 'Warm amber & cream CBSE format with honey amber accents, cream sheet, and crisp tabular highlights.',
     tag: 'Formal Monochrome',
-    badgeClass: 'bg-zinc-100 text-zinc-800 border-zinc-300',
+    badgeClass: 'bg-amber-50 text-[#CB6804] border-[#FDE68A]',
     swatches: {
-      primary: '#18181b', // Zinc 900
-      secondary: '#3f3f46', // Zinc 700
-      accent: '#059669', // Emerald
-      lightBg: '#f4f4f5', // Zinc 100
-      border: '#d4d4d8', // Zinc 300
+      primary: '#CB6804', // Honey Amber CTA / Banner
+      secondary: '#FAF8F5', // Warm Linen / Cream sheet
+      accent: '#F5EFE6', // Subtle warm beige header
+      lightBg: '#FAF8F5', // Warm Linen / Cream
+      border: '#D97706', // Outer certificate amber border
+      borderLeft: '#CB6804', // Left accent bar
+      labelColor: '#CB6804',
+      textColor: '#FFFFFF',
+      canvasColor: '#FAF8F5',
     },
     styles: {
-      outerBorder: '6px double #18181b',
-      headerBorder: 'border-b-2 border-zinc-900',
-      schoolLogoBorder: 'border-2 border-zinc-900 text-zinc-900',
-      schoolNameText: 'text-zinc-900',
-      schoolAddressText: 'text-zinc-600',
-      examBanner: 'border-y border-zinc-800 text-zinc-900',
-      studentTableBorder: 'border border-zinc-400',
-      studentCellBorder: 'border-zinc-300',
-      studentLabelBg: 'bg-zinc-100',
-      studentValueText: 'text-zinc-900',
-      marksTableBorder: 'border border-zinc-800',
-      marksHeaderBg1: 'bg-zinc-800 text-white',
-      marksHeaderBg2: 'bg-zinc-700 text-white',
-      marksHeaderDivider: 'border-r border-zinc-700',
-      marksSubHeaderDivider: 'border-r border-zinc-600',
-      marksCellBorder: 'border-zinc-300',
-      marksCellText: 'text-zinc-900',
-      marksTotalRowBg: 'bg-zinc-100',
-      marksTotalRowBorder: 'border-t-2 border-zinc-800',
-      statCardTotal: 'bg-emerald-50 border border-emerald-200 text-emerald-800 text-emerald-950',
-      statCardPercentage: 'bg-amber-50 border border-amber-200 text-amber-800 text-amber-950',
-      statCardGrade: 'bg-emerald-50 border border-emerald-200 text-emerald-800 text-emerald-950',
-      statCardAttendance: 'bg-amber-50 border border-amber-200 text-amber-800 text-amber-950',
-      statCardRank: 'bg-emerald-50 border border-emerald-200 text-emerald-800 text-emerald-950',
-      remarksLabel: 'text-zinc-900',
-      remarksText: 'text-emerald-700',
-      signatureBorder: 'border-zinc-800',
-      signatureText: 'text-zinc-800'
+      cardBg: '#FAF8F5',
+      outerBorder: '6px double #D97706',
+      headerBorder: 'border-b-2 border-[#D97706]',
+      schoolLogoBorder: 'border-2 border-[#D97706] bg-[#0F172A] text-white',
+      schoolNameText: 'text-[#0F172A]',
+      schoolAddressText: 'text-[#475569]',
+      examBanner: 'bg-[#CB6804] text-white border border-[#B45309] rounded-md',
+      studentTableBorder: 'border border-[#CBD5E1] bg-white',
+      studentCellBorder: 'border-[#CBD5E1]',
+      studentLabelBg: 'bg-[#F5EFE6] text-[#475569]',
+      studentValueText: 'text-[#0F172A]',
+      marksTableBorder: 'border border-[#CBD5E1] bg-white',
+      marksHeaderBg1: 'bg-[#F5EFE6] text-[#475569] border-b border-[#CBD5E1]',
+      marksHeaderBg2: 'bg-[#FAF8F5] text-[#475569] border-b border-[#CBD5E1]',
+      marksHeaderDivider: 'border-r border-[#CBD5E1]',
+      marksSubHeaderDivider: 'border-r border-[#CBD5E1]',
+      marksCellBorder: 'border-[#CBD5E1]',
+      marksCellText: 'text-[#0F172A]',
+      marksRowEvenBg: 'bg-white',
+      marksRowOddBg: 'bg-[#FAF8F5]',
+      marksGradeAccentText: 'text-[#CB6804]',
+      marksTotalRowBg: 'bg-[#FFFBEB] text-[#0F172A]',
+      marksTotalRowBorder: 'border-t-2 border-[#D97706]',
+      statCardTotal: 'bg-white border border-[#CBD5E1] text-[#475569]',
+      statCardPercentage: 'bg-white border border-[#CBD5E1] text-[#475569]',
+      statCardGrade: 'bg-white border border-[#CBD5E1] text-[#475569]',
+      statCardAttendance: 'bg-white border border-[#CBD5E1] text-[#475569]',
+      statCardRank: 'bg-white border border-[#CBD5E1] text-[#475569]',
+      statCardValueText: 'text-[#0F172A]',
+      statCardGradeValueText: 'text-[#CB6804]',
+      remarksBox: 'mt-2.5 bg-white border border-[#E2E8F0] border-l-4 border-l-[#CB6804] px-3.5 py-2 rounded-lg',
+      remarksLabel: 'text-[#0F172A]',
+      remarksText: 'text-[#475569]',
+      signatureBorder: 'border-[#0F172A]',
+      signatureText: 'text-[#475569]'
     }
   },
 
@@ -155,45 +166,56 @@ export const REPORT_CARD_THEMES = {
     templateId: 7,
     name: 'Soft Peach Amber',
     displayName: 'Soft Peach Amber',
-    subtitle: 'Light peach and apricot double border with warm biscuit tinting and honey accents.',
+    subtitle: 'Deep forest green and rose copper accents with crisp pure white sheet and soft sage gridlines.',
     tag: 'Peach & Honey Pastel',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    badgeClass: 'bg-[#F3F8F5] text-[#0F3D32] border-[#C4D7CE]',
     swatches: {
-      primary: '#fb923c', // Orange 400 (very soft light peach amber)
-      secondary: '#fdba74', // Orange 300
-      accent: '#fed7aa', // Orange 200
-      lightBg: '#fff7ed', // Orange 50
-      border: '#fed7aa', // Orange 200
+      primary: '#0F3D32', // Deep Forest Green
+      secondary: '#D97746', // Rose Copper / Terracotta
+      accent: '#DCE8E2', // Soft muted sage green header
+      lightBg: '#FFFFFF', // Pure clean white sheet
+      border: '#C4D7CE', // Sage grid/card border
+      borderLeft: '#D97746', // Copper left accent stripe
+      labelColor: '#0F3D32',
+      textColor: '#FFFFFF',
+      canvasColor: '#E6ECE9',
     },
     styles: {
-      outerBorder: '6px double #fb923c',
-      headerBorder: 'border-b-2 border-amber-300',
-      schoolLogoBorder: 'border-2 border-amber-400 text-amber-800',
-      schoolNameText: 'text-amber-950',
-      schoolAddressText: 'text-slate-500',
-      examBanner: 'border-y border-amber-200 text-amber-900 bg-amber-50/50',
-      studentTableBorder: 'border border-amber-200',
-      studentCellBorder: 'border-amber-100',
-      studentLabelBg: 'bg-amber-50/80',
-      studentValueText: 'text-slate-800',
-      marksTableBorder: 'border border-amber-300',
-      marksHeaderBg1: 'bg-amber-100 text-amber-950 font-bold',
-      marksHeaderBg2: 'bg-amber-50 text-amber-900 font-bold',
-      marksHeaderDivider: 'border-r border-amber-200',
-      marksSubHeaderDivider: 'border-r border-amber-200',
-      marksCellBorder: 'border-amber-100',
-      marksCellText: 'text-slate-800',
-      marksTotalRowBg: 'bg-amber-50/80',
-      marksTotalRowBorder: 'border-t-2 border-amber-300',
-      statCardTotal: 'bg-amber-50/90 border border-amber-200 text-amber-900 text-amber-950',
-      statCardPercentage: 'bg-orange-50/90 border border-orange-200 text-orange-900 text-orange-950',
-      statCardGrade: 'bg-amber-50/90 border border-amber-200 text-amber-900 text-amber-950',
-      statCardAttendance: 'bg-orange-50/90 border border-orange-200 text-orange-900 text-orange-950',
-      statCardRank: 'bg-amber-50/90 border border-amber-200 text-amber-900 text-amber-950',
-      remarksLabel: 'text-amber-950',
-      remarksText: 'text-amber-700',
-      signatureBorder: 'border-amber-300',
-      signatureText: 'text-amber-900'
+      cardBg: '#FFFFFF',
+      outerBorder: '6px double #0F3D32',
+      headerBorder: 'border-b-2 border-[#0F3D32]',
+      schoolLogoBorder: 'border-2 border-[#D97746] bg-[#0F3D32] text-white',
+      schoolNameText: 'text-[#0F3D32]',
+      schoolAddressText: 'text-[#475569]',
+      examBanner: 'bg-[#0F3D32] text-white border border-[#0F3D32] rounded-md',
+      studentTableBorder: 'border border-[#C4D7CE] bg-white',
+      studentCellBorder: 'border-[#C4D7CE]',
+      studentLabelBg: 'bg-[#F3F7F5] text-[#0F3D32]',
+      studentValueText: 'text-[#0F3D32]',
+      marksTableBorder: 'border border-[#C4D7CE] bg-white',
+      marksHeaderBg1: 'bg-[#DCE8E2] text-[#0F3D32] border-b border-[#C4D7CE]',
+      marksHeaderBg2: 'bg-[#F3F7F5] text-[#0F3D32] border-b border-[#C4D7CE]',
+      marksHeaderDivider: 'border-r border-[#C4D7CE]',
+      marksSubHeaderDivider: 'border-r border-[#C4D7CE]',
+      marksCellBorder: 'border-[#C4D7CE]',
+      marksCellText: 'text-[#0F3D32]',
+      marksRowEvenBg: 'bg-white',
+      marksRowOddBg: 'bg-white',
+      marksGradeAccentText: 'text-[#D97746]',
+      marksTotalRowBg: 'bg-[#F3F7F5] text-[#0F3D32]',
+      marksTotalRowBorder: 'border-t-2 border-[#0F3D32]',
+      statCardTotal: 'bg-white border border-[#C4D7CE] text-[#475569]',
+      statCardPercentage: 'bg-white border border-[#C4D7CE] text-[#475569]',
+      statCardGrade: 'bg-white border border-[#C4D7CE] text-[#475569]',
+      statCardAttendance: 'bg-white border border-[#C4D7CE] text-[#475569]',
+      statCardRank: 'bg-white border border-[#C4D7CE] text-[#475569]',
+      statCardValueText: 'text-[#0F3D32]',
+      statCardGradeValueText: 'text-[#D97746]',
+      remarksBox: 'mt-2.5 bg-[#F3F8F5] border border-[#C4D7CE] border-l-4 border-l-[#D97746] px-3.5 py-2 rounded-lg',
+      remarksLabel: 'text-[#0F3D32]',
+      remarksText: 'text-[#0F3D32]',
+      signatureBorder: 'border-[#0F3D32]',
+      signatureText: 'text-[#0F3D32]'
     }
   },
 
@@ -327,7 +349,7 @@ export function resolveReportCardTheme(colorTheme, templateCode, templateId) {
   if (templateId && TEMPLATE_ID_TO_THEME_KEY[templateId]) {
     return REPORT_CARD_THEMES[TEMPLATE_ID_TO_THEME_KEY[templateId]];
   }
-  return REPORT_CARD_THEMES.ocean_teal;
+  return REPORT_CARD_THEMES.classic;
 }
 
 /**
