@@ -22309,33 +22309,35 @@ Only approve the settlement after reviewing all financial records.
             ];
         }
 
-        if ($role === 'TEACHER' || $role === 'PRINCIPAL') {
-            // Find staff record
+        if ($role === 'TEACHER' || $role === 'PRINCIPAL' || $role === 'STAFF') {
+            // Find user phone
             $stmtUser = $pdo->prepare("SELECT phone FROM users WHERE id = :id LIMIT 1");
             $stmtUser->execute([':id' => $user['id']]);
-            $phone = $stmtUser->fetchColumn();
+            $phone = trim((string)($stmtUser->fetchColumn() ?: ($user['phone'] ?? '')));
 
-            if (!$phone) {
+            if ($phone === '') {
                 return ['role' => $role, 'permissions' => []];
             }
 
-            $stmtStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND phone = :phone ORDER BY id DESC LIMIT 1");
-            $stmtStaff->execute([':sid' => $schoolId, ':phone' => $phone]);
-            $staff = $stmtStaff->fetch();
-
-            if (!$staff) {
-                return ['role' => $role, 'permissions' => []];
+            $phone10 = substr(preg_replace('/[^0-9]/', '', $phone), -10);
+            $params = [':sid' => $schoolId, ':phone' => $phone];
+            $phoneCond = "s.phone = :phone";
+            if (strlen($phone10) === 10) {
+                $phoneCond .= " OR RIGHT(s.phone, 10) = :phone10";
+                $params[':phone10'] = $phone10;
             }
 
-            $staffId = (int)$staff['id'];
-
-            // Fetch permissions
+            // Fetch permissions across active staff records for this phone in the school
             $stmtPerms = $pdo->prepare("
-                SELECT menu_label 
-                FROM teacher_menu_permissions 
-                WHERE school_id = :sid AND teacher_id = :tid
+                SELECT DISTINCT tmp.menu_label 
+                FROM teacher_menu_permissions tmp
+                INNER JOIN staff s ON tmp.teacher_id = s.id
+                WHERE tmp.school_id = :sid
+                  AND s.school_id = tmp.school_id
+                  AND ($phoneCond)
+                  AND (s.status IS NULL OR s.status = '' OR UPPER(s.status) = 'ACTIVE')
             ");
-            $stmtPerms->execute([':sid' => $schoolId, ':tid' => $staffId]);
+            $stmtPerms->execute($params);
             $perms = $stmtPerms->fetchAll(\PDO::FETCH_COLUMN) ?: [];
 
             return [

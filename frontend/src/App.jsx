@@ -64,13 +64,13 @@ export default function App() {
         } />
 
         <Route path="/school-admin/*" element={
-          <ProtectedRoute allowedRoles={['SCHOOL_ADMIN', 'TEACHER']}>
+          <ProtectedRoute allowedRoles={['SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL', 'STAFF']}>
             <AppLayout><SchoolAdminPortal /></AppLayout>
           </ProtectedRoute>
         } />
 
         <Route path="/teacher/*" element={
-          <ProtectedRoute allowedRoles={['TEACHER']}>
+          <ProtectedRoute allowedRoles={['TEACHER', 'PRINCIPAL', 'STAFF']}>
             <Navigate to="/school-admin" replace />
           </ProtectedRoute>
         } />

@@ -1357,7 +1357,7 @@ class SchoolAdminController extends BaseController
     public function getMyPermissions(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER']);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL', 'STAFF']);
 
         $data = $this->service->getMyPermissions($user);
 
@@ -1530,7 +1530,7 @@ class SchoolAdminController extends BaseController
             }
         }
 
-        if ($userRole === 'TEACHER' || $userRole === 'PRINCIPAL') {
+        if ($userRole === 'TEACHER' || $userRole === 'PRINCIPAL' || $userRole === 'STAFF') {
             // 1. Shared/Bootstrap endpoints (always allowed for teachers)
             $isShared = false;
             $sharedPaths = [
@@ -2153,7 +2153,7 @@ class SchoolAdminController extends BaseController
     public function getSchoolExpenses(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER']);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL', 'STAFF']);
 
         $params = $request->getQueryParams();
         $data = $this->service->getSchoolExpenses($user, $params);
@@ -2164,7 +2164,7 @@ class SchoolAdminController extends BaseController
     public function updateSchoolExpense(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER']);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL', 'STAFF']);
 
         $id = (int)$args['id'];
         $body = RequestParser::body($request);
@@ -2176,7 +2176,7 @@ class SchoolAdminController extends BaseController
     public function deleteSchoolExpense(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER']);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL', 'STAFF']);
 
         $id = (int)$args['id'];
         $data = $this->service->deleteSchoolExpense($user, $id);
@@ -2187,7 +2187,7 @@ class SchoolAdminController extends BaseController
     public function createSchoolExpense(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER']);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL', 'STAFF']);
 
         $body = RequestParser::body($request);
         $data = $this->service->createSchoolExpense($user, $body);
@@ -2198,7 +2198,7 @@ class SchoolAdminController extends BaseController
     public function getExpenseSettings(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER']);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL', 'STAFF']);
 
         $data = $this->service->getExpenseSettings($user);
         return $this->success($response, $data);

@@ -17,6 +17,8 @@ const PORTAL_BY_ROLE = {
   SUPER_ADMIN: 'super-admin',
   SCHOOL_ADMIN: 'school-admin',
   TEACHER: 'teacher',
+  PRINCIPAL: 'teacher',
+  STAFF: 'teacher',
   STUDENT: 'student',
   PARENT: 'parent',
 };
@@ -25,6 +27,8 @@ const ROLE_LABELS = {
   SUPER_ADMIN: 'Super Admin',
   SCHOOL_ADMIN: 'School Admin',
   TEACHER: 'Teacher',
+  PRINCIPAL: 'Principal',
+  STAFF: 'Staff',
   STUDENT: 'Student',
   PARENT: 'Parent',
 };
@@ -362,7 +366,7 @@ const AppLayout = ({ children }) => {
                   {/* Dropdown overlay */}
                   {isDropdownOpen && (
                     <div className="absolute right-0 top-13 w-48 bg-surface border border-border shadow-lg rounded-xl py-1.5 z-50 text-left text-xs animate-in fade-in slide-in-from-top-1 duration-100">
-                      {role === 'TEACHER' ? (
+                      {(role === 'TEACHER' || role === 'PRINCIPAL' || role === 'STAFF') ? (
                         <button 
                           onClick={() => { setIsDropdownOpen(false); handleLogout(); }}
                           className="w-full px-4 py-2 hover:bg-secondary/80 flex items-center gap-2 font-bold text-red-600 text-left"

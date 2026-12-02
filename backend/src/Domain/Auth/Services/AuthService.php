@@ -91,8 +91,8 @@ class AuthService extends BaseService
 
         $isInactive = (($user['status'] ?? '') !== 'ACTIVE');
 
-        // For Teacher/Staff role: check if staff profile in school is inactive or exit_date set
-        if (!$isInactive && ($role === 'TEACHER' || $role === 'STAFF') && $schoolId > 0) {
+        // For Teacher/Staff/Principal role: check if staff profile in school is inactive or exit_date set
+        if (!$isInactive && in_array($role, ['TEACHER', 'STAFF', 'PRINCIPAL'], true) && $schoolId > 0) {
             $stmtStaff = $pdo->prepare("
                 SELECT status, exit_date FROM staff 
                 WHERE school_id = :sid AND phone = :phone 
@@ -149,22 +149,37 @@ class AuthService extends BaseService
                 throw new \App\Shared\Exceptions\ValidationException(['phone' => 'Invalid Credentials']);
             }
             */
-            if ($role === 'TEACHER') {
+            if (in_array($role, ['TEACHER', 'PRINCIPAL', 'STAFF'], true)) {
                 $pdo = $this->repo->getPdo();
+                $phoneClean = trim((string)($user['phone'] ?? ''));
+                $phone10 = substr(preg_replace('/[^0-9]/', '', $phoneClean), -10);
+                $params = [
+                    ':phone' => $phoneClean,
+                    ':school_id' => (int)($user['school_id'] ?? 0),
+                ];
+                $phoneCond = "s.phone = :phone";
+                if (strlen($phone10) === 10) {
+                    $phoneCond .= " OR RIGHT(s.phone, 10) = :phone10";
+                    $params[':phone10'] = $phone10;
+                }
+
                 $stmtAllowedCheck = $pdo->prepare("
                     SELECT 1 
                     FROM staff s 
-                    WHERE s.phone = :phone AND s.school_id = :school_id
-                      AND EXISTS (SELECT 1 FROM teacher_menu_permissions tmp WHERE tmp.teacher_id = s.id)
+                    WHERE ($phoneCond)
+                      AND s.school_id = :school_id
+                      AND (s.status IS NULL OR s.status = '' OR UPPER(s.status) = 'ACTIVE')
+                      AND EXISTS (
+                        SELECT 1 FROM teacher_menu_permissions tmp
+                        WHERE tmp.teacher_id = s.id AND tmp.school_id = s.school_id
+                      )
                     LIMIT 1
                 ");
-                $stmtAllowedCheck->execute([
-                    ':phone' => $user['phone'],
-                    ':school_id' => $user['school_id']
-                ]);
+                $stmtAllowedCheck->execute($params);
                 $isAllowed = (bool)$stmtAllowedCheck->fetchColumn();
                 if (!$isAllowed) {
-                    $this->logAuditDirect($user, 'Security', 'Failed Login Attempt', 'Web login blocked: Teacher has no portal menu permissions');
+                    $roleLabel = ucfirst(strtolower($role));
+                    $this->logAuditDirect($user, 'Security', 'Failed Login Attempt', "Web login blocked: {$roleLabel} has no portal menu permissions");
                     throw new \App\Shared\Exceptions\ValidationException(['phone' => 'Invalid Credentials'], 'Invalid Credentials');
                 }
             }
