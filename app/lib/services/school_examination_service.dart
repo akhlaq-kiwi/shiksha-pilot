@@ -22,11 +22,10 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load examinations');
       return (decoded['data'] as List<dynamic>?) ?? [];
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load examinations');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load examinations'));
     }
   }
 
@@ -36,11 +35,10 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load classes');
       return (decoded['data'] as List<dynamic>?) ?? [];
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load classes');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load classes'));
     }
   }
 
@@ -50,11 +48,10 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load subjects');
       return (decoded['data'] as List<dynamic>?) ?? [];
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load subjects');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load subjects'));
     }
   }
 
@@ -67,11 +64,10 @@ class SchoolExaminationService {
       body: jsonEncode({'name': name}),
     );
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to create subject');
       return (decoded['data'] as Map<String, dynamic>?) ?? {};
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to create subject');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to create subject'));
     }
   }
 
@@ -80,8 +76,7 @@ class SchoolExaminationService {
     final uri = Uri.parse('$baseUrl/api/school/subjects/$id');
     final response = await http.delete(uri, headers: _headers);
     if (response.statusCode != 200 && response.statusCode != 204) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to delete subject');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to delete subject'));
     }
   }
 
@@ -91,7 +86,7 @@ class SchoolExaminationService {
       final uri = Uri.parse('$baseUrl/api/school/holidays');
       final response = await http.get(uri, headers: _headers);
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final decoded = json.decode(response.body);
+        final decoded = http.decodeJson(response);
         return (decoded['data'] as List<dynamic>?) ?? [];
       }
     } catch (_) {}
@@ -104,7 +99,7 @@ class SchoolExaminationService {
       final uri = Uri.parse('$baseUrl/api/school/profile');
       final response = await http.get(uri, headers: _headers);
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final decoded = json.decode(response.body);
+        final decoded = http.decodeJson(response);
         return Map<String, dynamic>.from(decoded['data'] ?? decoded);
       }
     } catch (e) {
@@ -119,11 +114,10 @@ class SchoolExaminationService {
     final response = await http.post(uri, headers: _headers, body: json.encode(data));
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to update school profile');
       return Map<String, dynamic>.from(decoded['data'] ?? decoded);
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to update school profile');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to update school profile'));
     }
   }
 
@@ -133,11 +127,10 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load grade configurations');
       return (decoded['data'] as List<dynamic>?) ?? [];
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load grade configurations');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load grade configurations'));
     }
   }
 
@@ -151,8 +144,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to save grade configurations');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to save grade configurations'));
     }
   }
 
@@ -162,11 +154,10 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load class statuses');
       return (decoded['data'] as List<dynamic>?) ?? [];
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load class statuses');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load class statuses'));
     }
   }
 
@@ -176,12 +167,11 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load exam timetable');
       final data = decoded['data'] ?? decoded;
       return Map<String, dynamic>.from(data is Map ? data : {'papers': data});
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load exam timetable');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load exam timetable'));
     }
   }
 
@@ -195,8 +185,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to save timetable');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to save timetable'));
     }
   }
 
@@ -210,8 +199,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to publish exam scheme');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to publish exam scheme'));
     }
   }
 
@@ -225,8 +213,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to unpublish exam scheme');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to unpublish exam scheme'));
     }
   }
 
@@ -236,12 +223,11 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load exam schemes');
       final data = decoded['data'] ?? decoded;
       return Map<String, dynamic>.from(data);
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load exam schemes');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load exam schemes'));
     }
   }
 
@@ -251,11 +237,10 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load marks sheet');
       return Map<String, dynamic>.from(decoded['data'] ?? decoded);
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load marks sheet');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load marks sheet'));
     }
   }
 
@@ -269,11 +254,10 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to save student mark');
       return decoded['data'] ?? decoded;
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to save student mark');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to save student mark'));
     }
   }
 
@@ -287,8 +271,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to update result publish status');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to update result publish status'));
     }
   }
 
@@ -299,14 +282,13 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load report cards');
       final data = decoded['data'];
       if (data is List) return data;
       if (data is Map) return [data];
       return [];
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to load report cards');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load report cards'));
     }
   }
 
@@ -332,7 +314,7 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load students');
       final data = decoded['data'];
       if (data is List) return data;
       if (data is Map && data['students'] is List) return data['students'];
@@ -347,7 +329,7 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load students');
       final data = decoded['data'];
       if (data is List) return data;
       if (data is Map && data['students'] is List) return data['students'];
@@ -366,8 +348,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to update examination');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to update examination'));
     }
   }
 
@@ -381,7 +362,7 @@ class SchoolExaminationService {
     final response = await http.get(uri, headers: _headers);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load seating plan');
       final data = decoded['data'];
       if (data is Map) return Map<String, dynamic>.from(data);
       return null;
@@ -399,11 +380,10 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to preview seating plan');
       return Map<String, dynamic>.from(decoded['data'] ?? decoded);
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to preview seating plan');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to preview seating plan'));
     }
   }
 
@@ -417,11 +397,10 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      final decoded = json.decode(response.body);
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to generate seating plan');
       return Map<String, dynamic>.from(decoded['data'] ?? decoded);
     } else {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to generate seating plan');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to generate seating plan'));
     }
   }
 
@@ -431,8 +410,7 @@ class SchoolExaminationService {
     final response = await http.delete(uri, headers: _headers);
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to delete seating plan');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to delete seating plan'));
     }
   }
 
@@ -446,8 +424,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to publish admit cards');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to publish admit cards'));
     }
   }
 
@@ -461,8 +438,7 @@ class SchoolExaminationService {
     );
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final err = json.decode(response.body);
-      throw Exception(err['message'] ?? 'Failed to revert admit cards to draft');
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to revert admit cards to draft'));
     }
   }
 }

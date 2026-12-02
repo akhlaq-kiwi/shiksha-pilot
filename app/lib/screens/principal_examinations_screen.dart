@@ -248,7 +248,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = e.toString().replaceAll('Exception: ', '');
+          _errorMessage = http.formatErrorMessage(e);
           _isLoading = false;
         });
       }
@@ -445,7 +445,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
     } catch (e) {
       setState(() {
         _isLoading = false;
-        _errorMessage = e.toString().replaceAll('Exception: ', '');
+        _errorMessage = http.formatErrorMessage(e);
       });
     }
   }
@@ -1070,7 +1070,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                                   });
                                   setModalState(() {});
                                 } catch (e) {
-                                  final errText = e.toString().replaceAll('Exception: ', '');
+                                  final errText = http.formatErrorMessage(e);
                                   setModalState(() {
                                     subjectErrorMessage = errText;
                                   });
@@ -1252,7 +1252,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                                                       });
                                                       setModalState(() {});
                                                     } catch (e) {
-                                                      final rawMsg = e.toString().replaceAll('Exception: ', '').trim();
+                                                      final rawMsg = http.formatErrorMessage(e).trim();
                                                       final validationMsg = rawMsg.isNotEmpty
                                                           ? rawMsg
                                                           : '${sub['name']} cannot be deleted';
@@ -1518,7 +1518,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
       }
     } catch (e) {
       if (mounted) {
-        _showAppSnackBar(e.toString().replaceAll('Exception: ', ''), isError: true);
+        _showAppSnackBar(http.formatErrorMessage(e), isError: true);
       }
     } finally {
       if (mounted) setState(() => _togglingSchemePublish = false);
@@ -1910,7 +1910,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
       }
     } catch (e) {
       if (mounted) {
-        _showAppSnackBar(e.toString().replaceAll('Exception: ', ''), isError: true);
+        _showAppSnackBar(http.formatErrorMessage(e), isError: true);
       }
     } finally {
       if (mounted) setState(() => _submittingTimetable = false);
@@ -2064,7 +2064,7 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
       } catch (e) {
         setState(() => _loadingTimetable = false);
         if (mounted) {
-          _showAppSnackBar(e.toString().replaceAll('Exception: ', ''), isError: true);
+          _showAppSnackBar(http.formatErrorMessage(e), isError: true);
         }
       }
     }
@@ -3441,24 +3441,27 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
       await widget.examService.publishExamResults(examId, classId, status: targetStatus);
       // Reload class statuses
       final statuses = await widget.examService.getExamClassStatuses(examId);
+      final bool allClassesPublished = statuses.isNotEmpty &&
+          statuses.every((c) => (c['status'] ?? '').toString().toLowerCase() == 'published');
+      final String overallExamStatus = allClassesPublished ? 'Published' : 'Draft';
       setState(() {
         _examClassStatuses = statuses;
-        // Optimistically update status in _exams list for immediate reflection
+        // Optimistically update status in _exams list only when ALL classes are published
         for (var term in _exams) {
           if (term['sub_tests'] != null && term['sub_tests'] is List) {
             for (var st in term['sub_tests']) {
               if (st['id'] == examId) {
-                st['status'] = targetStatus;
+                st['status'] = overallExamStatus;
               }
             }
           } else if (term['id'] == examId) {
-            term['status'] = targetStatus;
+            term['status'] = overallExamStatus;
           }
         }
       });
       _showAppSnackBar('Results status updated to $targetStatus successfully!');
     } catch (e) {
-      _showAppSnackBar(e.toString().replaceAll('Exception: ', ''), isError: true);
+      _showAppSnackBar(http.formatErrorMessage(e), isError: true);
     } finally {
       if (mounted) setState(() => _togglingResultPublish = false);
     }
@@ -7654,7 +7657,7 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
     } catch (e) {
       setState(() {
         _saving = false;
-        _errorMessage = e.toString().replaceAll('Exception: ', '');
+        _errorMessage = http.formatErrorMessage(e);
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

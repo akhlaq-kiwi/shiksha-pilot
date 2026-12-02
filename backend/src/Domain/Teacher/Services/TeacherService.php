@@ -628,7 +628,7 @@ class TeacherService extends BaseService
                 }
                 $pdo->commit();
 
-                $this->dispatchAbsentNotifications($pdo, $schoolId, $absentStudentIds);
+                $this->dispatchAbsentNotifications($pdo, $schoolId, $absentStudentIds, $date);
 
                 return ['success' => true, 'date' => $date, 'count' => count($records)];
             } catch (\Throwable $e) {
@@ -690,15 +690,19 @@ class TeacherService extends BaseService
         ]);
 
         if (strtolower((string)$status) === 'absent') {
-            $this->dispatchAbsentNotifications($pdo, $schoolId, [$studentId]);
+            $this->dispatchAbsentNotifications($pdo, $schoolId, [$studentId], $date);
         }
 
         return ['success' => true, 'date' => $date, 'status' => $status];
     }
 
-    private function dispatchAbsentNotifications(PDO $pdo, int $schoolId, array $absentStudentIds): void
+    private function dispatchAbsentNotifications(PDO $pdo, int $schoolId, array $absentStudentIds, ?string $attendanceDate = null): void
     {
         if (empty($absentStudentIds)) return;
+        $normalizedDate = $attendanceDate !== null ? substr(trim($attendanceDate), 0, 10) : date('Y-m-d');
+        if ($normalizedDate !== date('Y-m-d')) {
+            return;
+        }
         try {
             $dispatcher = new \App\Shared\Notifications\PushDispatcher(
                 $pdo,

@@ -1926,8 +1926,10 @@ class _NoticeScreenState extends State<NoticeScreen> with SingleTickerProviderSt
     final Widget bodyContent = GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () => FocusScope.of(context).unfocus(),
-      child: Column(
-        children: [
+      child: Container(
+        color: Colors.white,
+        child: Column(
+          children: [
         // Modern Clean Search Bar matching TAR style (No Indigo/Blue)
         Container(
           color: Colors.white,
@@ -2081,17 +2083,19 @@ class _NoticeScreenState extends State<NoticeScreen> with SingleTickerProviderSt
         // Principal Bottom Action Bar (Only for Principal)
         if (_isPrincipal && !widget.isEmbedded) _buildPrincipalBottomBar(),
       ],
-    ),
-  );
+        ),
+      ),
+    );
 
     if (widget.isEmbedded) {
       return bodyContent;
     }
 
     return Scaffold(
-      backgroundColor: _kCanvasBg,
+      backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
         elevation: 0,
         centerTitle: false,
         titleSpacing: 0,

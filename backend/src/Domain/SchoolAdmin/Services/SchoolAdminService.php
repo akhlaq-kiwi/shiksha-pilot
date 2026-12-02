@@ -6659,7 +6659,7 @@ class SchoolAdminService extends BaseService
                 }
                 $pdo->commit();
 
-                $this->dispatchAbsentNotifications($pdo, $schoolId, $absentStudentIds);
+                $this->dispatchAbsentNotifications($pdo, $schoolId, $absentStudentIds, $date);
 
                 return ['success' => true, 'date' => $date, 'count' => count($records)];
             } catch (\Throwable $e) {
@@ -6712,15 +6712,19 @@ class SchoolAdminService extends BaseService
         ]);
 
         if (strtolower((string)$status) === 'absent') {
-            $this->dispatchAbsentNotifications($pdo, $schoolId, [(int)$data['student_id']]);
+            $this->dispatchAbsentNotifications($pdo, $schoolId, [(int)$data['student_id']], $date);
         }
 
         return ['success' => true, 'date' => $date, 'status' => $status];
     }
 
-    private function dispatchAbsentNotifications(PDO $pdo, int $schoolId, array $absentStudentIds): void
+    private function dispatchAbsentNotifications(PDO $pdo, int $schoolId, array $absentStudentIds, ?string $attendanceDate = null): void
     {
         if (empty($absentStudentIds)) return;
+        $normalizedDate = $attendanceDate !== null ? substr(trim($attendanceDate), 0, 10) : date('Y-m-d');
+        if ($normalizedDate !== date('Y-m-d')) {
+            return;
+        }
         try {
             $dispatcher = new \App\Shared\Notifications\PushDispatcher(
                 $pdo,
@@ -16693,7 +16697,20 @@ Only approve the settlement after reviewing all financial records.
                    ay.name as academic_year_name,
                    ay.start_date as academic_year_start,
                    ay.end_date as academic_year_end,
-                   (SELECT COUNT(*) FROM examination_papers ep WHERE ep.exam_id = e.id) as papers_count
+                   (SELECT COUNT(*) FROM examination_papers ep WHERE ep.exam_id = e.id) as papers_count,
+                   CASE
+                     WHEN (SELECT COUNT(*) FROM classes c WHERE c.school_id = e.school_id AND c.academic_year_id = e.academic_year_id) > 0
+                      AND (SELECT COUNT(DISTINCT ecs.class_id)
+                           FROM examination_class_status ecs
+                           INNER JOIN classes c ON ecs.class_id = c.id
+                           WHERE ecs.exam_id = e.id
+                             AND ecs.status = 'Published'
+                             AND c.school_id = e.school_id
+                             AND c.academic_year_id = e.academic_year_id)
+                       >= (SELECT COUNT(*) FROM classes c WHERE c.school_id = e.school_id AND c.academic_year_id = e.academic_year_id)
+                     THEN 'Published'
+                     ELSE 'Draft'
+                   END as computed_status
             FROM examinations e 
             LEFT JOIN academic_years ay ON e.academic_year_id = ay.id
             WHERE e.school_id = :sid 
@@ -16724,6 +16741,13 @@ Only approve the settlement after reviewing all financial records.
             ':is_modern' => $activeTplCode === 'modern' ? 1 : 0
         ]);
         $allExams = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+        foreach ($allExams as &$ex) {
+            if (isset($ex['computed_status'])) {
+                $ex['status'] = $ex['computed_status'];
+                unset($ex['computed_status']);
+            }
+        }
+        unset($ex);
 
         $parentsMap = [];
         $childrenMap = [];
@@ -17099,7 +17123,20 @@ Only approve the settlement after reviewing all financial records.
         $schoolId = $this->getSchoolId($user);
 
         $stmt = $pdo->prepare("
-            SELECT e.*
+            SELECT e.*,
+                   CASE
+                     WHEN (SELECT COUNT(*) FROM classes c WHERE c.school_id = e.school_id AND c.academic_year_id = e.academic_year_id) > 0
+                      AND (SELECT COUNT(DISTINCT ecs.class_id)
+                           FROM examination_class_status ecs
+                           INNER JOIN classes c ON ecs.class_id = c.id
+                           WHERE ecs.exam_id = e.id
+                             AND ecs.status = 'Published'
+                             AND c.school_id = e.school_id
+                             AND c.academic_year_id = e.academic_year_id)
+                       >= (SELECT COUNT(*) FROM classes c WHERE c.school_id = e.school_id AND c.academic_year_id = e.academic_year_id)
+                     THEN 'Published'
+                     ELSE 'Draft'
+                   END as computed_status
             FROM examinations e
             WHERE e.id = :id AND e.school_id = :sid
             LIMIT 1
@@ -17108,6 +17145,10 @@ Only approve the settlement after reviewing all financial records.
         $exam = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$exam) {
             throw new NotFoundException('Examination not found.');
+        }
+        if (isset($exam['computed_status'])) {
+            $exam['status'] = $exam['computed_status'];
+            unset($exam['computed_status']);
         }
         return $exam;
     }
@@ -18109,16 +18150,35 @@ Only approve the settlement after reviewing all financial records.
                 ':status2' => $status
             ]);
 
-            if ($status === 'Published') {
+            $stmtTotalClasses = $pdo->prepare("
+                SELECT COUNT(*) FROM classes
+                WHERE school_id = :sid AND academic_year_id = :ay_id
+            ");
+            $stmtTotalClasses->execute([':sid' => $schoolId, ':ay_id' => $exam['academic_year_id']]);
+            $totalClassesCount = (int)$stmtTotalClasses->fetchColumn();
+
+            $stmtCheckPublished = $pdo->prepare("
+                SELECT COUNT(DISTINCT ecs.class_id)
+                FROM examination_class_status ecs
+                INNER JOIN classes c ON ecs.class_id = c.id
+                WHERE ecs.exam_id = :exam_id
+                  AND ecs.status = 'Published'
+                  AND c.school_id = :sid
+                  AND c.academic_year_id = :ay_id
+            ");
+            $stmtCheckPublished->execute([
+                ':exam_id' => $examId,
+                ':sid' => $schoolId,
+                ':ay_id' => $exam['academic_year_id'],
+            ]);
+            $publishedClassesCount = (int)$stmtCheckPublished->fetchColumn();
+
+            if ($totalClassesCount > 0 && $publishedClassesCount >= $totalClassesCount) {
                 $stmtUpd = $pdo->prepare("UPDATE examinations SET status = 'Published', publish_date = IF(publish_date IS NULL, CURRENT_DATE(), publish_date) WHERE id = :id");
                 $stmtUpd->execute([':id' => $examId]);
             } else {
-                $stmtCheckPublished = $pdo->prepare("SELECT COUNT(*) FROM examination_class_status WHERE exam_id = :exam_id AND status = 'Published'");
-                $stmtCheckPublished->execute([':exam_id' => $examId]);
-                if ((int)$stmtCheckPublished->fetchColumn() === 0) {
-                    $stmtUpd = $pdo->prepare("UPDATE examinations SET status = 'Draft' WHERE id = :id");
-                    $stmtUpd->execute([':id' => $examId]);
-                }
+                $stmtUpd = $pdo->prepare("UPDATE examinations SET status = 'Draft' WHERE id = :id");
+                $stmtUpd->execute([':id' => $examId]);
             }
             
             // Audit Log & Notification for single class
