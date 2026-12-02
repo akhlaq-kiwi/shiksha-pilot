@@ -83,14 +83,6 @@ bool isNetworkError(Object? error) {
       lower.contains('connection failed on all available network interfaces');
 }
 
-bool _isServerConnectionDrop(Object error) {
-  if (error is TimeoutException) return true;
-  final lower = error.toString().toLowerCase();
-  return error is http.ClientException ||
-      lower.contains('connection closed before full header') ||
-      lower.contains('connection reset by peer');
-}
-
 bool _expectsHtmlResponse(Uri url, Map<String, String>? headers) {
   final accept = (headers?['Accept'] ?? headers?['accept'] ?? '').toLowerCase();
   return accept.contains('text/html') || url.path.contains('print-html');
@@ -279,11 +271,9 @@ Future<http.Response> _executeWithFallback(
           origin,
           if (savedBase != null &&
               savedBase.isNotEmpty &&
-              !savedBase.contains('10.144.32.71') &&
-              !savedBase.contains('10.57.197.71') &&
-              !savedBase.contains('10.184.196.71') &&
-              !savedBase.contains('10.155.82.71') &&
-              !savedBase.contains('10.22.6.71'))
+              !savedBase.contains('10.') &&
+              !savedBase.contains('192.168.') &&
+              !savedBase.contains('172.'))
             savedBase,
         ];
 
@@ -309,12 +299,12 @@ Future<http.Response> _executeWithFallback(
     final isKnownWorking = (base == _inMemoryWorkingBase);
 
     final timeoutDuration = isLoopback
-        ? const Duration(seconds: 25)
+        ? (isKnownWorking ? const Duration(seconds: 12) : const Duration(seconds: 3))
         : isKnownWorking
-            ? const Duration(seconds: 25)
+            ? const Duration(seconds: 15)
             : isLocalLan
-                ? const Duration(seconds: 20)
-                : const Duration(seconds: 25);
+                ? const Duration(seconds: 3)
+                : const Duration(seconds: 20);
 
     final bool allowRetryForBase = retryOnTransientFailure &&
         !isLoopback &&
@@ -381,14 +371,14 @@ Future<http.Response> _executeWithFallback(
 
   // If USB cable was just reconnected and adb reverse took a moment to settle,
   // give loopback one quick second-chance GET before surfacing a network error.
-  if (!isProductionOrQa && retryOnTransientFailure) {
+  if (!isProductionOrQa && retryOnTransientFailure && (_inMemoryWorkingBase == null || _inMemoryWorkingBase == _kUsbBaseUrl)) {
     try {
-      await Future.delayed(const Duration(milliseconds: 700));
+      await Future.delayed(const Duration(milliseconds: 250));
       final pathAndQuery = originalUrl.hasQuery
           ? '${originalUrl.path}?${originalUrl.query}'
           : originalUrl.path;
       final retryUri = Uri.parse('$_kUsbBaseUrl$pathAndQuery');
-      final response = await requestFn(retryUri).timeout(const Duration(seconds: 15));
+      final response = await requestFn(retryUri).timeout(const Duration(seconds: 3));
       _checkUnauthorized(response);
       _ensureValidApiResponse(response, retryUri, requestHeaders);
       _saveWorkingBaseUrl(_kUsbBaseUrl);
@@ -400,13 +390,6 @@ Future<http.Response> _executeWithFallback(
       lastError = e;
       _inMemoryWorkingBase = null;
     }
-  }
-
-  if (lastError != null && isProductionOrQa && _isServerConnectionDrop(lastError)) {
-    throw AppServerException(
-      kServerUnavailableMessage,
-      cause: lastError,
-    );
   }
 
   if (lastError != null && isNetworkError(lastError)) {
@@ -551,9 +534,6 @@ Future<http.Response> sendMultipart(
     return response;
   } catch (e) {
     if (e is AppServerException) rethrow;
-    if (_isServerConnectionDrop(e)) {
-      throw AppServerException(kServerUnavailableMessage, cause: e);
-    }
     if (isNetworkError(e)) {
       throw AppNetworkException(
         kNetworkErrorMessage,

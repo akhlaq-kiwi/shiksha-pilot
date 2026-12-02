@@ -583,9 +583,13 @@ class TeacherService extends BaseService
 
             if ($workingYear) {
                 $startDate = $workingYear['start_date'];
+                $endDate = $workingYear['end_date'] ?? null;
                 $today = date('Y-m-d');
                 if ($date < $startDate) {
                     throw new ValidationException(['date' => "Cannot mark attendance before the academic year started ($startDate)."]);
+                }
+                if ($endDate && $date > $endDate) {
+                    throw new ValidationException(['date' => "Cannot mark attendance after the academic year ended ($endDate)."]);
                 }
                 if ($date > $today) {
                     throw new ValidationException(['date' => "Cannot mark attendance for a future date."]);

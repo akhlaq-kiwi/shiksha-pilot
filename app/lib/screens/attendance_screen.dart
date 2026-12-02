@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:school_hub/services/http_service.dart' as http;
 import '../services/attendance_service.dart';
-import '../services/attendance_offline_manager.dart';
 import '../utils/class_formatter.dart';
 import '../widgets/profile_avatar_view.dart';
 
@@ -26,8 +24,9 @@ class AttendanceScreen extends StatefulWidget {
 
 class _AttendanceScreenState extends State<AttendanceScreen> {
   // Common States
-  bool _isOffline = false;
-  Timer? _offlineRetryTimer;
+  String? _teacherErrorText;
+  String? _studentErrorText;
+  bool _hasUserPickedDate = false;
 
   // Student States
   List<dynamic> _studentRecords = [];
@@ -42,7 +41,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   int? _selectedClassId;
   String _selectedClassName = '';
   List<dynamic> _students = [];
-  List<dynamic> _markedHistory = [];
   Map<int, String> _tempAttendance = {}; // studentId -> status ('Present' | 'Absent' | 'Leave')
   bool _isLoadingTeacherData = false;
   bool _isTeacherSubmitting = false;
@@ -50,6 +48,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   bool _isLoadingAttendanceForDate = false;
   late DateTime _teacherToday;
   late DateTime _teacherAcademicYearStart;
+  DateTime? _teacherAcademicYearEnd;
   late int _teacherTotalDays;
   late PageController _teacherPageController;
   int _teacherCurrentPageIndex = 0;
@@ -92,77 +91,58 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       _markAttendanceNotificationsRead();
       _loadStudentData();
     }
-
-    // Auto-retry connection and auto-sync offline attendance
-    _offlineRetryTimer = Timer.periodic(const Duration(seconds: 5), (timer) async {
-      // 1. Sync pending offline submissions whenever possible
-      try {
-        final pendingCount = await AttendanceOfflineManager.getPendingQueueCount();
-        if (pendingCount > 0) {
-          final synced = await AttendanceOfflineManager.syncPendingSubmissions(widget.attendanceService);
-          if (synced.isNotEmpty && mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Row(
-                  children: [
-                    const Icon(Icons.cloud_done_rounded, color: Colors.white, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Synced offline attendance for ${synced.join(", ")} to database successfully!',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                    ),
-                  ],
-                ),
-                behavior: SnackBarBehavior.floating,
-                backgroundColor: Colors.green.shade700,
-                duration: const Duration(seconds: 3),
-              ),
-            );
-            _fetchTeacherAttendanceForDate(forceReload: true);
-          }
-        }
-      } catch (_) {}
-
-      // 2. Lightweight connection check when offline - DO NOT touch _tempAttendance or call _fetchTeacherAttendanceForDate!
-      if (_isOffline) {
-        try {
-          final uri = Uri.parse('${widget.attendanceService.baseUrl}/api/school/holidays');
-          final res = await http.get(uri, headers: {
-            'Authorization': 'Bearer ${widget.attendanceService.token}',
-          }).timeout(const Duration(seconds: 3));
-
-          if (res.statusCode == 200 && mounted) {
-            setState(() {
-              _isOffline = false;
-            });
-            if (_classes.isEmpty) {
-              _loadTeacherData();
-            }
-          }
-        } catch (_) {
-          // Still offline. Silently wait. Absolutely DO NOT call _fetchTeacherAttendanceForDate()
-          // or touch _tempAttendance while the user is actively marking attendance!
-        }
-      }
-    });
   }
 
-  bool _isNetworkError(dynamic e) {
-    if (e is SocketException) return true;
-    final errStr = e.toString().toLowerCase();
-    return errStr.contains('socketexception') ||
-        errStr.contains('failed host lookup') ||
-        errStr.contains('connection reset') ||
-        errStr.contains('connection abort') ||
-        errStr.contains('connection refused') ||
-        errStr.contains('network is unreachable') ||
-        errStr.contains('no address associated with hostname') ||
-        errStr.contains('clientexception') ||
-        errStr.contains('timeoutexception') ||
-        errStr.contains('handshakeexception') ||
-        errStr.contains('os error');
+  DateTime? _parseYmdDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final clean = raw.trim().split(' ')[0].split('T')[0];
+    final parsed = DateTime.tryParse(clean);
+    if (parsed == null) return null;
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
+
+  DateTime get _teacherMaxSelectableDate {
+    final end = _teacherAcademicYearEnd;
+    if (end != null && end.isBefore(_teacherToday)) {
+      return end;
+    }
+    return _teacherToday;
+  }
+
+  void _applyAcademicYearBounds(String? startRaw, String? endRaw) {
+    final parsedStart = _parseYmdDate(startRaw);
+    final parsedEnd = _parseYmdDate(endRaw);
+    if (parsedStart == null) return;
+
+    final maxDate = (parsedEnd != null && parsedEnd.isBefore(_teacherToday))
+        ? parsedEnd
+        : _teacherToday;
+    final safeStart = parsedStart.isAfter(maxDate) ? maxDate : parsedStart;
+    final totalDays = maxDate.difference(safeStart).inDays + 1;
+    final safeTotalDays = totalDays > 0 ? totalDays : 1;
+
+    DateTime selected = (_hasUserPickedDate && _teacherSelectedDate != null)
+        ? _teacherSelectedDate!
+        : maxDate;
+    if (selected.isBefore(safeStart)) selected = safeStart;
+    if (selected.isAfter(maxDate)) selected = maxDate;
+    final targetIdx = selected.difference(safeStart).inDays.clamp(0, safeTotalDays - 1);
+
+    if (!mounted) return;
+    if (!_teacherPageController.hasClients) {
+      _teacherPageController.dispose();
+      _teacherPageController = PageController(initialPage: targetIdx);
+    }
+    setState(() {
+      _teacherAcademicYearStart = safeStart;
+      _teacherAcademicYearEnd = parsedEnd;
+      _teacherTotalDays = safeTotalDays;
+      _teacherSelectedDate = selected;
+      _teacherCurrentPageIndex = targetIdx;
+    });
+    if (_teacherPageController.hasClients) {
+      _teacherPageController.jumpToPage(targetIdx);
+    }
   }
 
   Future<void> _markAttendanceNotificationsRead() async {
@@ -192,7 +172,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   void dispose() {
-    _offlineRetryTimer?.cancel();
     final roleUpper = widget.userRole.toUpperCase();
     final isTeacherRole = roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL';
     if (isTeacherRole) {
@@ -232,6 +211,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   Future<void> _loadStudentData() async {
     setState(() {
       _isLoadingStudent = true;
+      _studentErrorText = null;
     });
 
     try {
@@ -243,27 +223,29 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         debugPrint('Error loading holidays in student view: $e');
       }
 
-      setState(() {
-        _studentRecords = data;
-        if (holidaysList.isNotEmpty) {
-          _holidays = holidaysList;
-        }
-        _isOffline = false;
-      });
-    } catch (e) {
-      if (e is SocketException || e.toString().contains('SocketException') || e.toString().contains('Failed host lookup')) {
+      if (mounted) {
         setState(() {
-          _isOffline = true;
+          _studentRecords = data;
+          if (holidaysList.isNotEmpty) {
+            _holidays = holidaysList;
+          }
+          _studentErrorText = null;
         });
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
-        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _studentErrorText = http.isNetworkError(e)
+              ? http.kNetworkErrorMessage
+              : http.formatErrorMessage(e);
+        });
       }
     } finally {
-      setState(() {
-        _isLoadingStudent = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoadingStudent = false;
+        });
+      }
     }
   }
 
@@ -274,6 +256,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     setState(() {
       _isLoadingTeacherData = true;
       _isLoadingAttendanceForDate = true;
+      _teacherErrorText = null;
     });
 
     List<dynamic> rawClasses = [];
@@ -281,30 +264,31 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
     try {
       rawClasses = await widget.attendanceService.getTeacherClasses();
+      final ay = await widget.attendanceService.getWorkingAcademicYear();
+      if (ay != null && ay['start_date'] != null) {
+        final sDate = ay['start_date'].toString();
+        final eDate = ay['end_date']?.toString();
+        _applyAcademicYearBounds(sDate, eDate);
+      }
       try {
         holidaysList = await widget.attendanceService.getHolidays();
       } catch (he) {
         debugPrint('Error loading holidays: $he');
       }
 
-      await AttendanceOfflineManager.cacheClasses(rawClasses);
-      await AttendanceOfflineManager.cacheHolidays(holidaysList);
-      _isOffline = false;
+      _applyClassesAndHolidays(rawClasses, holidaysList);
     } catch (e) {
-      if (_isNetworkError(e)) {
-        _isOffline = true;
-        rawClasses = await AttendanceOfflineManager.getCachedClasses();
-        holidaysList = await AttendanceOfflineManager.getCachedHolidays();
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
-          );
-        }
+      final msg = http.isNetworkError(e)
+          ? http.kNetworkErrorMessage
+          : http.formatErrorMessage(e);
+      if (mounted) {
+        setState(() {
+          _teacherErrorText = msg;
+          _isLoadingTeacherData = false;
+          _isLoadingAttendanceForDate = false;
+        });
       }
     }
-
-    _applyClassesAndHolidays(rawClasses, holidaysList);
   }
 
   void _applyClassesAndHolidays(List<dynamic> rawClasses, List<dynamic> holidaysList) async {
@@ -378,25 +362,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     setState(() {
       _isLoadingTeacherData = true;
       _isLoadingAttendanceForDate = true;
+      _teacherErrorText = null;
     });
 
     List<dynamic> studentsList = [];
     try {
       studentsList = await widget.attendanceService.getTeacherStudents(_selectedClassId!);
-      await AttendanceOfflineManager.cacheStudents(_selectedClassId!, studentsList);
-      _isOffline = false;
-    } catch (e) {
-      if (_isNetworkError(e)) {
-        _isOffline = true;
-        studentsList = await AttendanceOfflineManager.getCachedStudents(_selectedClassId!);
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
-          );
-        }
-      }
-    } finally {
       if (mounted) {
         setState(() {
           _students = studentsList;
@@ -404,9 +375,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           _isLoadingTeacherData = false;
         });
       }
+      await _fetchTeacherAttendanceForDate(forceReload: true);
+    } catch (e) {
+      final msg = http.isNetworkError(e)
+          ? http.kNetworkErrorMessage
+          : http.formatErrorMessage(e);
+      if (mounted) {
+        setState(() {
+          _teacherErrorText = msg;
+          _isLoadingTeacherData = false;
+          _isLoadingAttendanceForDate = false;
+        });
+      }
     }
-
-    await _fetchTeacherAttendanceForDate(forceReload: true);
   }
 
   Future<void> _fetchTeacherAttendanceForDate({bool forceReload = false}) async {
@@ -416,27 +397,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     List<dynamic> history = [];
     try {
       history = await widget.attendanceService.getTeacherAttendanceHistory(_selectedClassId!, dateStr);
-      await AttendanceOfflineManager.cacheHistory(_selectedClassId!, dateStr, history);
-      _isOffline = false;
     } catch (e) {
-      if (_isNetworkError(e)) {
-        _isOffline = true;
-        history = await AttendanceOfflineManager.getCachedHistory(_selectedClassId!, dateStr);
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.toString().replaceAll('Exception:', '').trim())),
-          );
-        }
+      final msg = http.isNetworkError(e)
+          ? http.kNetworkErrorMessage
+          : http.formatErrorMessage(e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), backgroundColor: Colors.red),
+        );
       }
     } finally {
-      if (history.isEmpty) {
-        history = await AttendanceOfflineManager.getCachedHistory(_selectedClassId!, dateStr);
-      }
 
       if (mounted) {
         setState(() {
-          _markedHistory = history;
           final totalStudentsCount = _students.length;
           final markedCount = history.length;
           _isSubmittedForSelectedDate = totalStudentsCount > 0 && markedCount >= totalStudentsCount;
@@ -517,20 +490,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }).toList();
 
     try {
-      // 1. Online Batch Submission
+      // Online Batch Submission
       await widget.attendanceService.markTeacherAttendanceBatch(
         classId: _selectedClassId!,
         dateYyyyMmDd: dateStr,
         records: records,
       );
-
-      // Cache online success locally
-      final historyRecords = records.map((r) => {
-        'student_id': r['student_id'],
-        'status': r['status'],
-        'date': dateStr,
-      }).toList();
-      await AttendanceOfflineManager.cacheHistory(_selectedClassId!, dateStr, historyRecords);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -545,75 +510,35 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
       await _fetchTeacherAttendanceForDate();
     } catch (e) {
-      if (_isNetworkError(e)) {
-        // 2. OFFLINE QUEUE: Save offline on device & auto-sync when online
-        await AttendanceOfflineManager.enqueueSubmission(
-          classId: _selectedClassId!,
-          className: _selectedClassName,
-          date: dateStr,
-          attendance: _tempAttendance,
-        );
-
+      final errStr = http.isNetworkError(e)
+          ? http.kNetworkErrorMessage
+          : http.formatErrorMessage(e);
+      final errLower = errStr.toLowerCase();
+      if (errLower.contains('holiday') || errLower.contains('sunday') || errLower.contains('leave')) {
         if (mounted) {
-          setState(() {
-            _isOffline = true;
-            _isSubmittedForSelectedDate = true;
-            _markedHistory = records.map((r) => {
-              'student_id': r['student_id'],
-              'status': r['status'],
-              'date': dateStr,
-              'is_offline_pending': true,
-            }).toList();
-          });
-
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Row(
-                children: const [
-                  Icon(Icons.cloud_off_rounded, color: Colors.white, size: 20),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'No internet. Attendance saved offline on device and will sync automatically once internet returns!',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                  ),
-                ],
-              ),
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: const Color(0xFFD97706),
-              duration: const Duration(seconds: 4),
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('No Attendance Required', style: TextStyle(fontWeight: FontWeight.bold)),
+              content: Text('Attendance is not required for the selected date because it is a scheduled holiday or weekend.\n\n($errStr)'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('OK'),
+                ),
+              ],
             ),
           );
         }
       } else {
-        final errStr = e.toString().replaceAll('Exception:', '').trim();
-        final errLower = errStr.toLowerCase();
-        if (errLower.contains('holiday') || errLower.contains('sunday') || errLower.contains('leave')) {
-          if (mounted) {
-            showDialog(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('No Attendance Required', style: TextStyle(fontWeight: FontWeight.bold)),
-                content: Text('Attendance is not required for the selected date because it is a scheduled holiday or weekend.\n\n($errStr)'),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Text('OK'),
-                  ),
-                ],
-              ),
-            );
-          }
-        } else {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(errStr),
-                backgroundColor: Colors.red,
-              ),
-            );
-          }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(errStr),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Colors.red,
+            ),
+          );
         }
       }
     } finally {
@@ -725,9 +650,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   bool get _canMarkAttendanceForSelectedDate =>
       !_isLoadingTeacherData &&
       !_isLoadingAttendanceForDate &&
+      _teacherErrorText == null &&
       _classes.isNotEmpty &&
       _teacherSelectedDate != null &&
-      !_teacherSelectedDate!.isAfter(_teacherToday) &&
+      !_teacherSelectedDate!.isBefore(_teacherAcademicYearStart) &&
+      !_teacherSelectedDate!.isAfter(_teacherMaxSelectableDate) &&
       !_isSubmittedForSelectedDate &&
       _students.isNotEmpty &&
       _teacherSelectedDate!.weekday != DateTime.sunday &&
@@ -814,46 +741,23 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         foregroundColor: isDark ? Colors.white : Colors.black87,
         elevation: 0,
       ),
-      body: Column(
-        children: [
-          // Offline Banner
-          if (_isOffline)
-            Container(
-              color: const Color(0xFFD97706),
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
-                  Icon(Icons.wifi_off_rounded, color: Colors.white, size: 16),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Offline Mode: You can mark attendance. It will sync automatically when internet restores.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          Expanded(child: _buildTeacherView()),
-        ],
-      ),
+      body: _buildTeacherView(),
     );
   }
 
   Future<void> _openCalendarPicker(BuildContext context, bool isTeacher) async {
     if (!isTeacher) return;
-    
-    final initialDate = _teacherSelectedDate ?? _teacherToday;
+
     final firstDate = _teacherAcademicYearStart;
-    final lastDate = _teacherToday;
+    final rawLast = _teacherMaxSelectableDate;
+    final lastDate = rawLast.isBefore(firstDate) ? firstDate : rawLast;
+    DateTime initialDate = _teacherSelectedDate ?? lastDate;
+    if (initialDate.isBefore(firstDate)) initialDate = firstDate;
+    if (initialDate.isAfter(lastDate)) initialDate = lastDate;
 
     final picked = await showDatePicker(
       context: context,
-      initialDate: initialDate.isAfter(lastDate) ? lastDate : (initialDate.isBefore(firstDate) ? firstDate : initialDate),
+      initialDate: initialDate,
       firstDate: firstDate,
       lastDate: lastDate,
       helpText: 'SELECT ATTENDANCE DATE',
@@ -872,24 +776,66 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     );
 
     if (picked != null) {
-      final targetDays = picked.difference(_teacherAcademicYearStart).inDays;
+      final pickedDay = DateTime(picked.year, picked.month, picked.day);
+      final targetDays = pickedDay.difference(_teacherAcademicYearStart).inDays;
       if (targetDays >= 0 && targetDays < _teacherTotalDays) {
+        final bool samePage = targetDays == _teacherCurrentPageIndex;
         setState(() {
+          _hasUserPickedDate = true;
           _teacherCurrentPageIndex = targetDays;
-          _teacherSelectedDate = picked;
+          _teacherSelectedDate = pickedDay;
           _isLoadingAttendanceForDate = true;
+          _isSubmittedForSelectedDate = false;
+          _tempAttendance.clear();
         });
-        if (_teacherPageController.hasClients) {
-          _teacherPageController.animateToPage(
-            targetDays,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOut,
-          );
+        if (_teacherPageController.hasClients && !samePage) {
+          _teacherPageController.jumpToPage(targetDays);
         } else {
-          _fetchTeacherAttendanceForDate();
+          _fetchTeacherAttendanceForDate(forceReload: true);
         }
       }
     }
+  }
+
+  Widget _buildTeacherDateHeader(DateTime date, bool isSelectedDateToday) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _formatDisplayDate(date) + (isSelectedDateToday ? ' (Today)' : ''),
+            style: const TextStyle(
+              fontWeight: FontWeight.w900,
+              fontSize: 14,
+              color: Colors.grey,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Material(
+            color: const Color(0xFFFEF3C7),
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              onTap: () => _openCalendarPicker(context, true),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: const Icon(
+                  Icons.calendar_month_rounded,
+                  size: 18,
+                  color: Color(0xFFD97706),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // -----------------------------------------------------------------------------
@@ -932,27 +878,38 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
       ),
-      body: Column(
-        children: [
-          if (_isOffline)
-            Container(
-              color: Colors.red.shade600,
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
-                  Icon(Icons.wifi_off_rounded, color: Colors.white, size: 16),
-                  SizedBox(width: 8),
-                  Text(
-                    'No internet connection. Retrying...',
-                    style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
-                ],
+      body: _studentErrorText != null && _studentErrorText!.isNotEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.wifi_off_rounded, size: 56, color: Colors.red.shade400),
+                    const SizedBox(height: 16),
+                    Text(
+                      _studentErrorText!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.red, fontWeight: FontWeight.w600, fontSize: 15),
+                    ),
+                    const SizedBox(height: 20),
+                    ElevatedButton(
+                      onPressed: _loadStudentData,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF2196F3),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                      ),
+                      child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
               ),
-            ),
-
-          // 1. Top Summary Stats Card (Total Present, Total Absent, Total Leaves, Total Working Days)
+            )
+          : Column(
+              children: [
+                // 1. Top Summary Stats Card (Total Present, Total Absent, Total Leaves, Total Working Days)
           _buildStudentSummaryStats(currentMonth),
 
           // 2. Month Navigation Control Bar (< Today Month Year 📅 >)
@@ -1306,6 +1263,41 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
+    if (_teacherErrorText != null && _teacherErrorText!.isNotEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.wifi_off_rounded, size: 56, color: Colors.red.shade400),
+              const SizedBox(height: 16),
+              Text(
+                _teacherErrorText!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.red,
+                ),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: _loadTeacherData,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFD97706),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                ),
+                child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (_classes.isEmpty) {
       return Center(
         child: Padding(
@@ -1537,9 +1529,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             itemCount: _teacherTotalDays,
             onPageChanged: (idx) {
               setState(() {
+                _hasUserPickedDate = true;
                 _teacherCurrentPageIndex = idx;
                 _teacherSelectedDate = _teacherAcademicYearStart.add(Duration(days: idx));
                 _isLoadingAttendanceForDate = true;
+                _isSubmittedForSelectedDate = false;
                 _tempAttendance.clear();
               });
               _fetchTeacherAttendanceForDate(forceReload: true);
@@ -1558,13 +1552,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               if (isSunday || isHoliday) {
                 return Column(
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        _formatDisplayDate(date) + (isSelectedDateToday ? ' (Today)' : ''),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Colors.grey),
-                      ),
-                    ),
+                    _buildTeacherDateHeader(date, isSelectedDateToday),
                     Expanded(
                       child: Center(
                         child: Padding(
@@ -1614,24 +1602,25 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               }
 
               if (_students.isEmpty) {
-                return const Center(
-                  child: Text(
-                    'No active students found in this class.',
-                    style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold),
-                  ),
+                return Column(
+                  children: [
+                    _buildTeacherDateHeader(date, isSelectedDateToday),
+                    const Expanded(
+                      child: Center(
+                        child: Text(
+                          'No active students found in this class.',
+                          style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
                 );
               }
 
               return Column(
                 children: [
-                  // Heading showing Swipe date
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      _formatDisplayDate(date) + (isSelectedDateToday ? ' (Today)' : ''),
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Colors.grey),
-                    ),
-                  ),
+                  // Heading showing Swipe date with calendar picker
+                  _buildTeacherDateHeader(date, isSelectedDateToday),
                   
                   Expanded(
                     child: ListView.builder(
@@ -1816,35 +1805,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Widget _buildTeacherStatusBadge() {
-    final hasPendingOffline = _markedHistory.any((r) => r['is_offline_pending'] == true);
-
     if (_isSubmittedForSelectedDate) {
-      if (hasPendingOffline) {
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFEF3C7),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFFCD34D)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: const [
-              Icon(Icons.cloud_upload_outlined, size: 16, color: Color(0xFFD97706)),
-              SizedBox(width: 6),
-              Text(
-                'Attendance Saved (Offline - Sync Pending)',
-                style: TextStyle(
-                  color: Color(0xFFB45309),
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-        );
-      }
-
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(

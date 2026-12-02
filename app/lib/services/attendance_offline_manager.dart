@@ -9,6 +9,39 @@ class AttendanceOfflineManager {
   static const String _kStudentsPrefix = 'offline_cached_students_';
   static const String _kHistoryPrefix = 'offline_cached_history_';
   static const String _kHolidaysKey = 'offline_cached_holidays';
+  static const String _kAyBoundsKey = 'offline_cached_ay_bounds';
+  static bool _isSyncRunning = false;
+
+  /// Save academic year start/end date bounds for offline date picker
+  static Future<void> cacheAcademicYearBounds(String startDate, String? endDate) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _kAyBoundsKey,
+        jsonEncode({'start_date': startDate, 'end_date': endDate}),
+      );
+    } catch (e) {
+      debugPrint('Error caching academic year bounds: $e');
+    }
+  }
+
+  /// Get cached academic year start/end date bounds
+  static Future<Map<String, String?>> getCachedAcademicYearBounds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final data = prefs.getString(_kAyBoundsKey);
+      if (data != null && data.isNotEmpty) {
+        final decoded = jsonDecode(data) as Map<String, dynamic>;
+        return {
+          'start_date': decoded['start_date']?.toString(),
+          'end_date': decoded['end_date']?.toString(),
+        };
+      }
+    } catch (e) {
+      debugPrint('Error loading cached academic year bounds: $e');
+    }
+    return {};
+  }
 
   /// Save teacher's classes for offline use
   static Future<void> cacheClasses(List<dynamic> classes) async {
@@ -190,6 +223,8 @@ class AttendanceOfflineManager {
 
   /// Process the offline queue and sync with server
   static Future<List<String>> syncPendingSubmissions(AttendanceService service) async {
+    if (_isSyncRunning) return [];
+    _isSyncRunning = true;
     final syncedNames = <String>[];
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -207,10 +242,13 @@ class AttendanceOfflineManager {
 
       final remainingQueue = <dynamic>[];
 
-      for (final item in queue) {
+      for (int i = 0; i < queue.length; i++) {
+        final item = queue[i];
+        int classId = 0;
+        String date = '';
         try {
-          final classId = int.tryParse(item['class_id']?.toString() ?? '') ?? 0;
-          final date = (item['date'] ?? '').toString();
+          classId = int.tryParse(item['class_id']?.toString() ?? '') ?? 0;
+          date = (item['date'] ?? '').toString();
           final rawRecords = (item['records'] as List<dynamic>?) ?? [];
           final records = rawRecords.map((r) => Map<String, dynamic>.from(r as Map)).toList();
           final className = (item['class_name'] ?? 'Class $classId').toString();
@@ -237,20 +275,28 @@ class AttendanceOfflineManager {
           syncedNames.add(className);
         } catch (e) {
           final errStr = e.toString().toLowerCase();
-          // If it's a domain validation error (e.g. Sunday or holiday), discard it so it doesn't get stuck forever
-          if (errStr.contains('sunday') || errStr.contains('holiday') || errStr.contains('academic year')) {
+          // If it's a domain validation error (e.g. Sunday, holiday, future date), discard so it doesn't get stuck forever
+          if (errStr.contains('sunday') ||
+              errStr.contains('holiday') ||
+              errStr.contains('academic year') ||
+              errStr.contains('future date')) {
             debugPrint('Discarding invalid offline attendance: $e');
+            if (classId > 0 && date.isNotEmpty) {
+              await cacheHistory(classId, date, []);
+            }
             continue;
           }
-          // If it's a network error, keep it in queue to retry later
-          remainingQueue.add(item);
-          break; // Stop processing further queue items if network is down
+          // Keep current and all remaining items in queue to retry later
+          remainingQueue.addAll(queue.sublist(i));
+          break;
         }
       }
 
       await prefs.setString(_kQueueKey, jsonEncode(remainingQueue));
     } catch (e) {
       debugPrint('Error syncing pending offline attendance: $e');
+    } finally {
+      _isSyncRunning = false;
     }
     return syncedNames;
   }
