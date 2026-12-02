@@ -169,6 +169,29 @@ class ExcelGenerator
         return $consolidated;
     }
 
+    private static function formatUserWithPhone(?string $name, ?string $phone, string $fallback = 'School Admin'): string
+    {
+        $cleanName = trim((string)($name ?? ''));
+        if (strcasecmp($cleanName, 'ADMIN') === 0) {
+            $cleanName = 'School Admin';
+        }
+        $cleanPhone = trim((string)($phone ?? ''));
+
+        if ($cleanName !== '' && $cleanPhone !== '') {
+            if ($cleanName === $cleanPhone || str_contains($cleanName, $cleanPhone)) {
+                return $cleanName;
+            }
+            return "{$cleanName} ({$cleanPhone})";
+        }
+        if ($cleanName !== '') {
+            return $cleanName;
+        }
+        if ($cleanPhone !== '') {
+            return $cleanPhone;
+        }
+        return $fallback;
+    }
+
     private static function buildFeeCollectionSheet(array $feeCollections): array
     {
         // Consolidate multi-month tuition and multi-additional fees sharing receipt_no into 1 transaction row
@@ -211,7 +234,11 @@ class ExcelGenerator
                 $className .= ' - ' . $row['class_section'];
             }
 
-            $depositBy = !empty($row['collector_phone']) ? (string)$row['collector_phone'] : (!empty($row['collected_by']) ? (string)$row['collected_by'] : '');
+            $depositBy = self::formatUserWithPhone(
+                $row['collected_by'] ?? null,
+                $row['collector_phone'] ?? null,
+                'School Admin'
+            );
 
             $rows[] = [
                 'isHeader' => false,
@@ -288,7 +315,11 @@ class ExcelGenerator
                 $expDate = date('j M Y', strtotime((string)$rawDate));
             }
 
-            $addedBy = !empty($row['added_by_phone']) ? (string)$row['added_by_phone'] : (!empty($row['added_by']) ? (string)$row['added_by'] : 'School Admin');
+            $addedBy = self::formatUserWithPhone(
+                $row['added_by'] ?? null,
+                $row['added_by_phone'] ?? null,
+                'School Admin'
+            );
 
             $rows[] = [
                 'isHeader' => false,
