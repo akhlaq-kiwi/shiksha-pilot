@@ -42,6 +42,19 @@ class SchoolAdminService extends BaseService
     private bool $featureBadgeSeenSchemaEnsured = false;
     private bool $timetablePermissionsSchemaEnsured = false;
     private bool $staffRoleFlagsSchemaEnsured = false;
+    private bool $staffPaymentsCreatedByEnsured = false;
+
+    private function ensureStaffPaymentsCreatedByColumn(PDO $pdo): void
+    {
+        if ($this->staffPaymentsCreatedByEnsured) {
+            return;
+        }
+        $cols = $pdo->query("SHOW COLUMNS FROM staff_payments")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+        if (!in_array('created_by', $cols, true)) {
+            $pdo->exec("ALTER TABLE staff_payments ADD COLUMN created_by INT NULL DEFAULT NULL AFTER payment_date");
+        }
+        $this->staffPaymentsCreatedByEnsured = true;
+    }
 
     private function ensureStaffRoleFlagsColumns(PDO $pdo): void
     {
@@ -10812,11 +10825,13 @@ class SchoolAdminService extends BaseService
             $workingYear
         );
         $paymentDate = date('Y-m-d');
+        $disbursedByUserId = isset($user['id']) && (int)$user['id'] > 0 ? (int)$user['id'] : null;
+        $this->ensureStaffPaymentsCreatedByColumn($pdo);
 
         // Insert staff payment
         $stmt = $pdo->prepare("
-            INSERT INTO staff_payments (school_id, staff_id, academic_year_id, amount_paid, payment_month, payment_date)
-            VALUES (:sid, :staff_id, :ayid, :amount_paid, :month, :payment_date)
+            INSERT INTO staff_payments (school_id, staff_id, academic_year_id, amount_paid, payment_month, payment_date, created_by)
+            VALUES (:sid, :staff_id, :ayid, :amount_paid, :month, :payment_date, :created_by)
         ");
         $stmt->execute([
             ':sid' => $schoolId,
@@ -10824,7 +10839,8 @@ class SchoolAdminService extends BaseService
             ':ayid' => $payYearId,
             ':amount_paid' => $salary,
             ':month' => $month,
-            ':payment_date' => $paymentDate
+            ':payment_date' => $paymentDate,
+            ':created_by' => $disbursedByUserId
         ]);
 
         // Create in-app notification for the teacher
@@ -11071,11 +11087,13 @@ class SchoolAdminService extends BaseService
             );
         }
         $paymentDate = date('Y-m-d');
+        $disbursedByUserId = isset($user['id']) && (int)$user['id'] > 0 ? (int)$user['id'] : null;
+        $this->ensureStaffPaymentsCreatedByColumn($pdo);
 
         // Insert staff payment
         $stmt = $pdo->prepare("
-            INSERT INTO staff_payments (school_id, staff_id, academic_year_id, amount_paid, payment_month, payment_date)
-            VALUES (:sid, :staff_id, :ayid, :amount_paid, :month, :payment_date)
+            INSERT INTO staff_payments (school_id, staff_id, academic_year_id, amount_paid, payment_month, payment_date, created_by)
+            VALUES (:sid, :staff_id, :ayid, :amount_paid, :month, :payment_date, :created_by)
         ");
         $stmt->execute([
             ':sid' => $schoolId,
@@ -11083,7 +11101,8 @@ class SchoolAdminService extends BaseService
             ':ayid' => $payYearId,
             ':amount_paid' => $totalPaid,
             ':month' => 'Previous Year - ' . $monthsString,
-            ':payment_date' => $paymentDate
+            ':payment_date' => $paymentDate,
+            ':created_by' => $disbursedByUserId
         ]);
 
         if (!empty($staff['phone'])) {
@@ -12221,11 +12240,22 @@ Only approve the settlement after reviewing all financial records.
             $salParams[':ayid'] = $repAyId;
         }
 
+        $this->ensureStaffPaymentsCreatedByColumn($pdo);
+
         $stmtSalaryList = $pdo->prepare("
-            SELECT sp.payment_month, sp.academic_year_id, st.name AS staff_name, COALESCE(sp.payment_date, DATE(sp.created_at)) AS expense_date, sp.created_at, sp.amount_paid AS amount, ay.name AS ay_name
+            SELECT sp.payment_month, sp.academic_year_id, st.name AS staff_name, COALESCE(sp.payment_date, DATE(sp.created_at)) AS expense_date, sp.created_at, sp.amount_paid AS amount, ay.name AS ay_name,
+                   CASE
+                     WHEN u.id IS NULL OR UPPER(COALESCE(u.role, '')) IN ('SCHOOL_ADMIN', 'ADMIN') THEN ''
+                     ELSE COALESCE(u.phone, '')
+                   END AS added_by_phone,
+                   CASE
+                     WHEN u.id IS NULL OR UPPER(COALESCE(u.role, '')) IN ('SCHOOL_ADMIN', 'ADMIN') THEN 'School Admin'
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'School Admin')
+                   END AS added_by
             FROM staff_payments sp
             JOIN staff st ON sp.staff_id = st.id
             LEFT JOIN academic_years ay ON sp.academic_year_id = ay.id
+            LEFT JOIN users u ON u.id = sp.created_by
             WHERE sp.school_id = :sid 
               {$ayClauseSal}
               {$createdClauseSal}
@@ -12248,7 +12278,8 @@ Only approve the settlement after reviewing all financial records.
                 'expense_date' => $spr['expense_date'],
                 'created_at' => $spr['created_at'] ?? $spr['expense_date'],
                 'amount' => $spr['amount'],
-                'added_by' => 'School Admin'
+                'added_by_phone' => $spr['added_by_phone'] ?? '',
+                'added_by' => !empty($spr['added_by']) ? $spr['added_by'] : 'School Admin'
             ];
         }
 
@@ -12541,11 +12572,22 @@ Only approve the settlement after reviewing all financial records.
             $salParams[':ayid'] = $repAyId;
         }
 
+        $this->ensureStaffPaymentsCreatedByColumn($pdo);
+
         $stmtSalaryList = $pdo->prepare("
-            SELECT sp.payment_month, sp.academic_year_id, st.name AS staff_name, COALESCE(sp.payment_date, DATE(sp.created_at)) AS expense_date, sp.created_at, sp.amount_paid AS amount, ay.name AS ay_name
+            SELECT sp.payment_month, sp.academic_year_id, st.name AS staff_name, COALESCE(sp.payment_date, DATE(sp.created_at)) AS expense_date, sp.created_at, sp.amount_paid AS amount, ay.name AS ay_name,
+                   CASE
+                     WHEN u.id IS NULL OR UPPER(COALESCE(u.role, '')) IN ('SCHOOL_ADMIN', 'ADMIN') THEN ''
+                     ELSE COALESCE(u.phone, '')
+                   END AS added_by_phone,
+                   CASE
+                     WHEN u.id IS NULL OR UPPER(COALESCE(u.role, '')) IN ('SCHOOL_ADMIN', 'ADMIN') THEN 'School Admin'
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'School Admin')
+                   END AS added_by
             FROM staff_payments sp
             JOIN staff st ON sp.staff_id = st.id
             LEFT JOIN academic_years ay ON sp.academic_year_id = ay.id
+            LEFT JOIN users u ON u.id = sp.created_by
             WHERE sp.school_id = :sid 
               {$ayClauseSal}
               {$cutoffClauseSal}
@@ -12572,7 +12614,8 @@ Only approve the settlement after reviewing all financial records.
                 'expense_date' => $spr['expense_date'],
                 'created_at' => $spr['created_at'] ?? $spr['expense_date'],
                 'amount' => $spr['amount'],
-                'added_by' => 'School Admin'
+                'added_by_phone' => $spr['added_by_phone'] ?? '',
+                'added_by' => !empty($spr['added_by']) ? $spr['added_by'] : 'School Admin'
             ];
         }
 

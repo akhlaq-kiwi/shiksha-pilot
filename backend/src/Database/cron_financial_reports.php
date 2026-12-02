@@ -326,10 +326,18 @@ try {
                     COALESCE(sp.payment_date, DATE(sp.created_at)) AS expense_date, 
                     sp.created_at,
                     sp.amount_paid AS amount,
-                    'School Admin' AS added_by
+                    CASE
+                        WHEN u.id IS NULL OR UPPER(COALESCE(u.role, '')) IN ('SCHOOL_ADMIN', 'ADMIN') THEN ''
+                        ELSE COALESCE(u.phone, '')
+                    END AS added_by_phone,
+                    CASE
+                        WHEN u.id IS NULL OR UPPER(COALESCE(u.role, '')) IN ('SCHOOL_ADMIN', 'ADMIN') THEN 'School Admin'
+                        ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'School Admin')
+                    END AS added_by
                 FROM staff_payments sp
                 JOIN staff st ON sp.staff_id = st.id
                 LEFT JOIN academic_years ay ON sp.academic_year_id = ay.id
+                LEFT JOIN users u ON u.id = sp.created_by
                 WHERE sp.school_id = :sid 
                   AND sp.created_at {$operator} :from_ts 
                   AND sp.created_at <= :to_ts
