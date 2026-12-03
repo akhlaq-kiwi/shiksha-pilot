@@ -1019,7 +1019,8 @@ export default function StaffPage() {
     try {
       await schoolService.disbursePreviousYearStaffSalary({
         staff_id: teacherDetails.id,
-        months: prevYearDisburseMonths
+        months: prevYearDisburseMonths,
+        academic_year_id: teacherDetails?.previous_year_pending?.academic_year_id
       });
       setIsPrevYearDisburseOpen(false);
       await loadTeacherDetails(teacherDetails.id);
@@ -1452,14 +1453,14 @@ export default function StaffPage() {
                         isProrated = payment.is_prorated || parseFloat(payment.amount_paid) < parseFloat(t.salary || 0.0) || !!payment.proration_details;
                       } else {
                         const isJoiningMonth = t.joining_month_proration && t.joining_month_proration.month === month;
-                        if (isJoiningMonth) {
-                          salaryAmount = t.joining_month_proration.payable_salary;
-                          isProrated = true;
-                        } else if (t.monthly_salaries && t.monthly_salaries[month] !== undefined) {
+                        if (t.monthly_salaries && t.monthly_salaries[month] !== undefined) {
                           salaryAmount = t.monthly_salaries[month];
-                          if (salaryAmount < (t.salary || 0.0)) {
+                          if (parseFloat(salaryAmount) < parseFloat(t.salary || 0.0) || isJoiningMonth) {
                             isProrated = true;
                           }
+                        } else if (isJoiningMonth) {
+                          salaryAmount = t.joining_month_proration.payable_salary;
+                          isProrated = true;
                         }
                       }
 
@@ -1550,7 +1551,7 @@ export default function StaffPage() {
                       );
                     })}
                   </div>
-                 {t.previous_year_pending && (
+                 {t.previous_year_pending && Array.isArray(t.previous_year_pending.pending_months) && t.previous_year_pending.pending_months.length > 0 && (
                   <Card className="bg-surface border border-border rounded-2xl shadow-xs overflow-hidden mt-4 animate-in fade-in duration-200">
                     <div className="py-4 px-6 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 flex flex-row items-center justify-between">
                       <div className="flex items-center gap-2">
@@ -1592,12 +1593,15 @@ export default function StaffPage() {
                         const isJoiningMonth = t.previous_year_pending?.joining_month_proration && t.previous_year_pending.joining_month_proration.month === month;
                         let salaryAmount = t.previous_year_pending.salary || 0.0;
                         let isProrated = false;
-                        if (isPaid && payment) {
+                        if (isPaid && t.previous_year_pending?.paid_amounts?.[month] !== undefined) {
+                          salaryAmount = t.previous_year_pending.paid_amounts[month];
+                          isProrated = parseFloat(salaryAmount) < parseFloat(t.previous_year_pending.salary || 0.0);
+                        } else if (isPaid && payment && !String(payment.payment_month || '').includes(',') && !/[–-]/.test(String(payment.payment_month || '').replace('Previous Year - ', ''))) {
                           salaryAmount = payment.amount_paid;
                           isProrated = payment.is_prorated || parseFloat(payment.amount_paid) < parseFloat(t.previous_year_pending.salary || 0.0) || !!payment.proration_details;
                         } else if (t.previous_year_pending?.monthly_salaries && t.previous_year_pending.monthly_salaries[month] !== undefined) {
                           salaryAmount = t.previous_year_pending.monthly_salaries[month];
-                          if (salaryAmount < (t.previous_year_pending.salary || 0.0)) {
+                          if (parseFloat(salaryAmount) < parseFloat(t.previous_year_pending.salary || 0.0) || isJoiningMonth) {
                             isProrated = true;
                           }
                         } else if (isJoiningMonth) {

@@ -566,8 +566,10 @@ class _TeacherProfileSalaryScreenState extends State<TeacherProfileSalaryScreen>
                             // 2. Active Year Salary Card Section (Top)
                             _buildSalaryCardSection(t),
 
-                            // 3. Previous Year Salary Card Section (if pending, below/niche)
-                            if (t['previous_year_pending'] != null) ...[
+                            // 3. Previous Year Salary Card Section (only when at least 1 month is pending)
+                            if (t['previous_year_pending'] != null &&
+                                t['previous_year_pending']['pending_months'] is List &&
+                                (t['previous_year_pending']['pending_months'] as List).isNotEmpty) ...[
                               const SizedBox(height: 16),
                               _buildPreviousYearSalaryCardSection(t),
                             ],
@@ -752,14 +754,14 @@ class _TeacherProfileSalaryScreenState extends State<TeacherProfileSalaryScreen>
                       } else {
                         final joiningMonthProration = t['joining_month_proration'];
                         final isJoiningMonth = joiningMonthProration != null && joiningMonthProration['month'] == month;
-                        if (isJoiningMonth) {
-                          salaryAmount = double.tryParse((joiningMonthProration['payable_salary'] ?? 0).toString()) ?? defaultSalary;
-                          isProrated = true;
-                        } else if (t['monthly_salaries'] != null && t['monthly_salaries'][month] != null) {
+                        if (t['monthly_salaries'] != null && t['monthly_salaries'][month] != null) {
                           salaryAmount = double.tryParse((t['monthly_salaries'][month] ?? 0).toString()) ?? defaultSalary;
-                          if (salaryAmount < defaultSalary) {
+                          if (salaryAmount < defaultSalary || isJoiningMonth) {
                             isProrated = true;
                           }
+                        } else if (isJoiningMonth) {
+                          salaryAmount = double.tryParse((joiningMonthProration['payable_salary'] ?? 0).toString()) ?? defaultSalary;
+                          isProrated = true;
                         }
                       }
 
@@ -903,7 +905,7 @@ class _TeacherProfileSalaryScreenState extends State<TeacherProfileSalaryScreen>
     final List<String> validMonths = validMonthsRaw.map((e) => e.toString()).toList();
     final List<dynamic> pendingMonthsRaw = prevPending['pending_months'] ?? [];
     final List<String> pendingMonths = pendingMonthsRaw.map((e) => e.toString()).toList();
-    if (validMonths.isEmpty && pendingMonths.isEmpty) return const SizedBox.shrink();
+    if (pendingMonths.isEmpty) return const SizedBox.shrink();
 
     final defaultSalary = double.tryParse((prevPending['salary'] ?? 0).toString()) ?? 0.0;
     final List<String> monthsToDisplay = validMonths.isNotEmpty ? validMonths : pendingMonths;
@@ -1002,9 +1004,14 @@ class _TeacherProfileSalaryScreenState extends State<TeacherProfileSalaryScreen>
                 ...monthsToDisplay.map((m) {
                   final isPending = pendingMonths.contains(m);
                   final isPaid = !isPending;
-                  final monthSalary = (prevPending['monthly_salaries'] != null && prevPending['monthly_salaries'][m] != null)
-                      ? (double.tryParse(prevPending['monthly_salaries'][m].toString()) ?? defaultSalary)
-                      : defaultSalary;
+                  final paidAmountRaw = (isPaid && prevPending['paid_amounts'] is Map)
+                      ? prevPending['paid_amounts'][m]
+                      : null;
+                  final monthSalary = paidAmountRaw != null
+                      ? (double.tryParse(paidAmountRaw.toString()) ?? defaultSalary)
+                      : ((prevPending['monthly_salaries'] != null && prevPending['monthly_salaries'][m] != null)
+                          ? (double.tryParse(prevPending['monthly_salaries'][m].toString()) ?? defaultSalary)
+                          : defaultSalary);
 
                   return Container(
                     margin: const EdgeInsets.only(bottom: 10),

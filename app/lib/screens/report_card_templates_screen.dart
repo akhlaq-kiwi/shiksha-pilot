@@ -630,19 +630,21 @@ class _ReportCardTemplatesScreenState extends State<ReportCardTemplatesScreen> w
   }
 
   Future<void> _openPreview(ReportCardThemeConfig theme) async {
+    final initialIdx = kReportCardThemes.indexWhere((t) => t.key == theme.key);
     await Navigator.push(
       context,
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (ctx) => _ReportCardTemplatePreviewPage(
-          theme: theme,
+          themes: kReportCardThemes,
+          initialIndex: initialIdx >= 0 ? initialIdx : 0,
+          currentThemeKey: _currentThemeKey,
           schoolProfile: _schoolProfile,
           baseUrl: widget.examService.baseUrl,
-          isActive: _currentThemeKey == theme.key,
           isSaving: _saving,
-          onApply: () async {
+          onApply: (selectedTheme) async {
             Navigator.pop(ctx);
-            await _selectTemplate(theme);
+            await _selectTemplate(selectedTheme);
           },
         ),
       ),
@@ -961,22 +963,36 @@ class _ReportCardTemplatesScreenState extends State<ReportCardTemplatesScreen> w
   }
 }
 
-class _ReportCardTemplatePreviewPage extends StatelessWidget {
-  final ReportCardThemeConfig theme;
+class _ReportCardTemplatePreviewPage extends StatefulWidget {
+  final List<ReportCardThemeConfig> themes;
+  final int initialIndex;
+  final String currentThemeKey;
   final Map<String, dynamic>? schoolProfile;
   final String baseUrl;
-  final bool isActive;
   final bool isSaving;
-  final VoidCallback onApply;
+  final Future<void> Function(ReportCardThemeConfig theme) onApply;
 
   const _ReportCardTemplatePreviewPage({
-    required this.theme,
+    required this.themes,
+    required this.initialIndex,
+    required this.currentThemeKey,
     required this.schoolProfile,
     required this.baseUrl,
-    required this.isActive,
     required this.isSaving,
     required this.onApply,
   });
+
+  @override
+  State<_ReportCardTemplatePreviewPage> createState() =>
+      _ReportCardTemplatePreviewPageState();
+}
+
+class _ReportCardTemplatePreviewPageState
+    extends State<_ReportCardTemplatePreviewPage> {
+  late PageController _pageController;
+  late int _currentIndex;
+  final TransformationController _transformController = TransformationController();
+  bool _isZoomed = false;
 
   static const List<List<dynamic>> _previewSubjects = [
     ['English Language', 26, 27, 35, 27, 28, 37, 'A'],
@@ -992,7 +1008,35 @@ class _ReportCardTemplatePreviewPage extends StatelessWidget {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex.clamp(0, widget.themes.length - 1);
+    _pageController = PageController(initialPage: _currentIndex);
+    _transformController.addListener(_handleTransformChanged);
+  }
+
+  void _handleTransformChanged() {
+    final scale = _transformController.value.getMaxScaleOnAxis();
+    final zoomed = scale > 1.03;
+    if (zoomed != _isZoomed && mounted) {
+      setState(() => _isZoomed = zoomed);
+    }
+  }
+
+  @override
+  void dispose() {
+    _transformController.removeListener(_handleTransformChanged);
+    _transformController.dispose();
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final theme = widget.themes[_currentIndex];
+    final isActive = widget.currentThemeKey == theme.key;
+    final schoolProfile = widget.schoolProfile;
+
     final String schoolName = (schoolProfile?['name']?.toString().trim().isNotEmpty == true)
         ? schoolProfile!['name'].toString().trim()
         : 'SPLENDID PUBLIC SCHOOL';
@@ -1033,7 +1077,80 @@ class _ReportCardTemplatePreviewPage extends StatelessWidget {
           ],
         ),
       ),
-      body: InteractiveViewer(
+      body: PageView.builder(
+        controller: _pageController,
+        physics: _isZoomed ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
+        itemCount: widget.themes.length,
+        onPageChanged: (idx) {
+          _transformController.value = Matrix4.identity();
+          setState(() {
+            _currentIndex = idx;
+            _isZoomed = false;
+          });
+        },
+        itemBuilder: (ctx, pageIndex) {
+          final pageTheme = widget.themes[pageIndex];
+          return _buildPreviewSheet(
+            context: ctx,
+            theme: pageTheme,
+            schoolName: schoolName,
+            schoolAddress: schoolAddress,
+            logoPath: logoPath,
+          );
+        },
+      ),
+      bottomNavigationBar: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          boxShadow: [
+            BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, -2)),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              onPressed: (isActive || widget.isSaving) ? null : () => widget.onApply(theme),
+              icon: Icon(
+                isActive ? Icons.check_circle_rounded : Icons.check_rounded,
+                size: 18,
+                color: isActive ? const Color(0xFF047857) : Colors.white,
+              ),
+              label: Text(
+                isActive ? 'Currently Applied' : 'Use This Template',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                  color: isActive ? const Color(0xFF047857) : Colors.white,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isActive ? const Color(0xFFECFDF5) : const Color(0xFFD97706),
+                disabledBackgroundColor: isActive ? const Color(0xFFECFDF5) : Colors.grey.shade300,
+                elevation: 0,
+                side: isActive ? const BorderSide(color: Color(0xFF6EE7B7)) : BorderSide.none,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPreviewSheet({
+    required BuildContext context,
+    required ReportCardThemeConfig theme,
+    required String schoolName,
+    required String schoolAddress,
+    required String? logoPath,
+  }) {
+    return InteractiveViewer(
+        transformationController: _transformController,
+        panEnabled: _isZoomed,
         minScale: 0.65,
         maxScale: 2.8,
         child: SingleChildScrollView(
@@ -1081,7 +1198,7 @@ class _ReportCardTemplatePreviewPage extends StatelessWidget {
                               ? CachedNetworkImage(
                                   imageUrl: logoPath.startsWith('http')
                                       ? logoPath
-                                      : '$baseUrl${logoPath.startsWith('/') ? '' : '/'}$logoPath',
+                                      : '${widget.baseUrl}${logoPath.startsWith('/') ? '' : '/'}$logoPath',
                                   fit: BoxFit.contain,
                                   errorWidget: (_, __, ___) => Text(
                                     schoolName[0].toUpperCase(),
@@ -1148,9 +1265,9 @@ class _ReportCardTemplatePreviewPage extends StatelessWidget {
                         ),
                         child: Column(
                           children: [
-                            _buildStudentRow('Student Name', 'AARAV SHARMA', 'Class & Sec', 'Class 5 (A)'),
-                            _buildStudentRow("Father's Name", 'Vikram Sharma', "Mother's Name", 'Meenakshi Sharma'),
-                            _buildStudentRow('Date of Birth', '12/04/2016', 'Roll / SR No', '01 | SR-2026-104', isLast: true),
+                            _buildStudentRow(theme, 'Student Name', 'AARAV SHARMA', 'Class & Sec', 'Class 5 (A)'),
+                            _buildStudentRow(theme, "Father's Name", 'Vikram Sharma', "Mother's Name", 'Meenakshi Sharma'),
+                            _buildStudentRow(theme, 'Date of Birth', '12/04/2016', 'Roll / SR No', '01 | SR-2026-104', isLast: true),
                           ],
                         ),
                       ),
@@ -1376,15 +1493,15 @@ class _ReportCardTemplatePreviewPage extends StatelessWidget {
                       // 4. 5 Performance Summary Cards
                       Row(
                         children: [
-                          _buildStatBox('TOTAL MARKS', '1822 / 2000', theme.statBg, theme.statBorder, theme.statValueText),
+                          _buildStatBox(theme, 'TOTAL MARKS', '1822 / 2000', theme.statBg, theme.statBorder, theme.statValueText),
                           const SizedBox(width: 4),
-                          _buildStatBox('PERCENTAGE', '91.1%', theme.statAltBg, theme.statAltBorder, theme.statValueText),
+                          _buildStatBox(theme, 'PERCENTAGE', '91.1%', theme.statAltBg, theme.statAltBorder, theme.statValueText),
                           const SizedBox(width: 4),
-                          _buildStatBox('GRADE', 'Grade A+', theme.statBg, theme.statBorder, theme.statGradeValueText),
+                          _buildStatBox(theme, 'GRADE', 'Grade A+', theme.statBg, theme.statBorder, theme.statGradeValueText),
                           const SizedBox(width: 4),
-                          _buildStatBox('ATTENDANCE', '96%', theme.statAltBg, theme.statAltBorder, theme.statValueText),
+                          _buildStatBox(theme, 'ATTENDANCE', '96%', theme.statAltBg, theme.statAltBorder, theme.statValueText),
                           const SizedBox(width: 4),
-                          _buildStatBox('RANK', '1', theme.statBg, theme.statBorder, theme.statValueText),
+                          _buildStatBox(theme, 'RANK', '1', theme.statBg, theme.statBorder, theme.statValueText),
                         ],
                       ),
                       const SizedBox(height: 8),
@@ -1458,50 +1575,10 @@ class _ReportCardTemplatePreviewPage extends StatelessWidget {
             ),
           ),
         ),
-      ),
-      bottomNavigationBar: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, -2)),
-          ],
-        ),
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: ElevatedButton.icon(
-              onPressed: (isActive || isSaving) ? null : onApply,
-              icon: Icon(
-                isActive ? Icons.check_circle_rounded : Icons.check_rounded,
-                size: 18,
-                color: isActive ? const Color(0xFF047857) : Colors.white,
-              ),
-              label: Text(
-                isActive ? 'Currently Applied' : 'Use This Template',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.bold,
-                  color: isActive ? const Color(0xFF047857) : Colors.white,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isActive ? const Color(0xFFECFDF5) : const Color(0xFFD97706),
-                disabledBackgroundColor: isActive ? const Color(0xFFECFDF5) : Colors.grey.shade300,
-                elevation: 0,
-                side: isActive ? const BorderSide(color: Color(0xFF6EE7B7)) : BorderSide.none,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+      );
   }
 
-  Widget _buildStudentRow(String l1, String v1, String l2, String v2, {bool isLast = false}) {
+  Widget _buildStudentRow(ReportCardThemeConfig theme, String l1, String v1, String l2, String v2, {bool isLast = false}) {
     return Container(
       decoration: BoxDecoration(
         border: isLast ? null : Border(bottom: BorderSide(color: theme.studentCellBorder, width: 0.8)),
@@ -1576,7 +1653,7 @@ class _ReportCardTemplatePreviewPage extends StatelessWidget {
     );
   }
 
-  Widget _buildStatBox(String label, String value, Color bg, Color border, Color valueColor) {
+  Widget _buildStatBox(ReportCardThemeConfig theme, String label, String value, Color bg, Color border, Color valueColor) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),

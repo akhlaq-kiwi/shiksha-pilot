@@ -14,6 +14,8 @@ import { useAcademicYear } from '../../../common/contexts/AcademicYearContext';
 import { useToast } from '../../../common/components/Toast';
 import CustomSelect from '../../../common/ui/CustomSelect';
 import { getClassIndex, getShortClassName } from '../../../common/constants/predefinedClasses';
+import { resolveFileUrl } from '../../../common/utils/fileUrl';
+import { inlineContainerImages } from '../../../common/utils/inlineImages';
 import html2pdf from 'html2pdf.js';
 
 const formatClassName = (rawClass) => {
@@ -66,6 +68,7 @@ export default function AchievementsPage() {
 
   // Modals State
   const [activeCertificate, setActiveCertificate] = useState(null);
+  const [certImgError, setCertImgError] = useState(false);
   const [activeReportCard, setActiveReportCard] = useState(null);
   const [loadingReportCard, setLoadingReportCard] = useState(false);
   const [reportCardError, setReportCardError] = useState('');
@@ -166,6 +169,7 @@ export default function AchievementsPage() {
 
   // Open Certificate Modal
   const handleOpenCertificate = (item) => {
+    setCertImgError(false);
     setActiveCertificate(item);
   };
 
@@ -188,17 +192,26 @@ export default function AchievementsPage() {
   };
 
   // Certificate Download PDF
-  const handleDownloadCertPDF = () => {
+  const handleDownloadCertPDF = async () => {
     if (!certPrintRef.current) return;
     toast.info("Generating Certificate PDF for download...", "Exporting");
-    const opt = {
-      margin: 5,
-      filename: `Certificate_${activeCertificate?.student_name.replace(/\s+/g, '_')}_${activeCertificate?.rank}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
-    };
-    html2pdf().from(certPrintRef.current).set(opt).save();
+    let restoreImages = null;
+    try {
+      restoreImages = await inlineContainerImages(certPrintRef.current);
+      const opt = {
+        margin: 5,
+        filename: `Certificate_${(activeCertificate?.student_name || 'Student').replace(/\s+/g, '_')}_${activeCertificate?.rank || 1}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+      };
+      await html2pdf().from(certPrintRef.current).set(opt).save();
+    } catch (err) {
+      console.error("Failed to generate certificate PDF:", err);
+      toast.error("Failed to generate certificate PDF.", "Export Failed");
+    } finally {
+      if (restoreImages) restoreImages();
+    }
   };
 
   // Certificate Print
@@ -667,10 +680,11 @@ export default function AchievementsPage() {
 
                     {/* Student Avatar (Photo or Initials) */}
                     <div className="my-1">
-                      {activeCertificate.student_photo ? (
+                      {activeCertificate.student_photo && resolveFileUrl(activeCertificate.student_photo) && !certImgError ? (
                         <img
-                          src={activeCertificate.student_photo.startsWith('http') ? activeCertificate.student_photo : `${activeCertificate.student_photo.startsWith('/') ? '' : '/'}${activeCertificate.student_photo}`}
+                          src={resolveFileUrl(activeCertificate.student_photo)}
                           alt={activeCertificate.student_name}
+                          onError={() => setCertImgError(true)}
                           className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-amber-400 shadow-sm"
                         />
                       ) : (
@@ -831,6 +845,8 @@ export default function AchievementsPage() {
 
 // ─── REUSABLE ACHIEVEMENT CARD COMPONENT ──────────────────────────────────────
 function AchievementCard({ item, onOpenCert, onOpenReport }) {
+  const [imgError, setImgError] = useState(false);
+  const photoUrl = item.student_photo ? resolveFileUrl(item.student_photo) : '';
   const isRank1 = item.rank === 1;
   const isRank2 = item.rank === 2;
   const isRank3 = item.rank === 3;
@@ -863,10 +879,11 @@ function AchievementCard({ item, onOpenCert, onOpenReport }) {
       {/* Student Info */}
       <div className="py-5 flex items-center gap-4">
         <div className="relative">
-          {item.student_photo ? (
+          {photoUrl && !imgError ? (
             <img
-              src={item.student_photo}
+              src={photoUrl}
               alt={item.student_name}
+              onError={() => setImgError(true)}
               className="w-14 h-14 rounded-2xl object-cover border-2 border-border shadow-xs"
             />
           ) : (

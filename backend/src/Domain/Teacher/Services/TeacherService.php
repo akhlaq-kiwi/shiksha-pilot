@@ -939,16 +939,41 @@ class TeacherService extends BaseService
         // Find previous academic year & previous staff record
         $stmtPrevYear = $pdo->prepare("
             SELECT * FROM academic_years 
-            WHERE school_id = :sid AND id < :ayid 
-            ORDER BY id DESC LIMIT 1
+            WHERE school_id = :sid AND start_date < :curr_start_date 
+            ORDER BY start_date DESC LIMIT 1
         ");
-        $stmtPrevYear->execute([':sid' => $schoolId, ':ayid' => $currYearId]);
+        $stmtPrevYear->execute([':sid' => $schoolId, ':curr_start_date' => $workingYear['start_date']]);
         $prevYear = $stmtPrevYear->fetch();
         $prevStaff = null;
         if ($prevYear) {
-            $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND phone = :phone LIMIT 1");
-            $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':phone' => $phone]);
-            $prevStaff = $stmtPrevStaff->fetch();
+            $rawCurrEmpId = trim((string)($currStaff['employee_id'] ?? ''));
+            if ($rawCurrEmpId !== '') {
+                $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND employee_id = :emp_id LIMIT 1");
+                $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':emp_id' => $rawCurrEmpId]);
+                $prevStaff = $stmtPrevStaff->fetch();
+            }
+            if (!$prevStaff && !empty($phone)) {
+                $digits = preg_replace('/[^0-9]/', '', $phone);
+                $last10 = strlen($digits) >= 10 ? substr($digits, -10) : '';
+                if ($last10 !== '') {
+                    $stmtPrevStaff = $pdo->prepare("
+                        SELECT * FROM staff
+                        WHERE school_id = :sid AND academic_year_id = :ayid
+                          AND (phone = :phone OR (phone IS NOT NULL AND RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) = :last10))
+                        LIMIT 1
+                    ");
+                    $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':phone' => $phone, ':last10' => $last10]);
+                } else {
+                    $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND phone = :phone LIMIT 1");
+                    $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':phone' => $phone]);
+                }
+                $prevStaff = $stmtPrevStaff->fetch();
+            }
+            if (!$prevStaff && !empty($currStaff['email'])) {
+                $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND LOWER(TRIM(email)) = LOWER(TRIM(:email)) LIMIT 1");
+                $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':email' => $currStaff['email']]);
+                $prevStaff = $stmtPrevStaff->fetch();
+            }
         }
         $prevStaffId = $prevStaff ? (int)$prevStaff['id'] : $currStaffId;
         $staffIds = array_filter(array_unique([$currStaffId, $prevStaffId]));
@@ -956,9 +981,15 @@ class TeacherService extends BaseService
             $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND employee_id = :emp_id");
             $stmtAllStaff->execute([':sid' => $schoolId, ':emp_id' => $currStaff['employee_id']]);
             $staffIds = array_filter(array_unique(array_merge($staffIds, $stmtAllStaff->fetchAll(PDO::FETCH_COLUMN))));
-        } else if (!empty($currStaff['name'])) {
-            $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND name = :name");
-            $stmtAllStaff->execute([':sid' => $schoolId, ':name' => $currStaff['name']]);
+        }
+        if (!empty($phone)) {
+            $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND phone = :phone");
+            $stmtAllStaff->execute([':sid' => $schoolId, ':phone' => $phone]);
+            $staffIds = array_filter(array_unique(array_merge($staffIds, $stmtAllStaff->fetchAll(PDO::FETCH_COLUMN))));
+        }
+        if (!empty($currStaff['email'])) {
+            $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND LOWER(TRIM(email)) = LOWER(TRIM(:email))");
+            $stmtAllStaff->execute([':sid' => $schoolId, ':email' => $currStaff['email']]);
             $staffIds = array_filter(array_unique(array_merge($staffIds, $stmtAllStaff->fetchAll(PDO::FETCH_COLUMN))));
         }
         $inStaffIds = implode(',', array_map('intval', $staffIds));
@@ -1045,12 +1076,15 @@ class TeacherService extends BaseService
             }
         }
 
-        // 5. Handle previous academic year
+        // 5. Handle previous academic year (only if the teacher actually existed in that previous year)
         $prevPayments = [];
         $hasUnpaidPrev = false;
         $prevYearName = '';
+        $prevAcademicMonths = [];
+        $oldPaidMonthsMap = [];
+        $prevSalary = $currSalary;
 
-        if ($prevYear) {
+        if ($prevYear && $prevStaff) {
             $prevYearId = (int)$prevYear['id'];
             $prevYearName = $prevYear['name'];
             $prevSalary = (float)($prevStaff['salary'] ?? $currSalary);
@@ -1153,27 +1187,7 @@ class TeacherService extends BaseService
                         'status' => 'Paid'
                     ];
                 } else {
-                    $monthSalary = $prevSalary;
-                    if (!empty($prevJoiningDateStr)) {
-                        try {
-                            $joiningDateObj = new \DateTime($prevJoiningDateStr);
-                            $joiningYM = $joiningDateObj->format('Y-m');
-                            $ayStartYear = (int)date('Y', strtotime($prevYear['start_date'] ?? date('Y-04-01')));
-                            $mNum = $monthMap[$month] ?? '01';
-                            $mIdx = array_search($month, ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March']);
-                            $mYear = ($mIdx !== false && $mIdx >= 9) ? ($ayStartYear + 1) : $ayStartYear;
-                            $targetYM = sprintf("%04d-%02d", $mYear, (int)$mNum);
-
-                            if ($targetYM === $joiningYM) {
-                                $daysInMonth = (int)$joiningDateObj->format('t');
-                                $dayNum = (int)$joiningDateObj->format('d');
-                                $workedDays = ($daysInMonth - $dayNum) + 1;
-                                if ($workedDays < $daysInMonth && $workedDays > 0) {
-                                    $monthSalary = round(($workedDays / $daysInMonth) * $prevSalary);
-                                }
-                            }
-                        } catch (\Exception $e) {}
-                    }
+                    $monthSalary = $this->calculateStaffMonthlySalary($pdo, $schoolId, (int)$prevStaff['id'], $prevSalary, $month, $prevYear);
 
                     $prevPayments[] = [
                         'id' => 0,
@@ -1186,8 +1200,6 @@ class TeacherService extends BaseService
                 }
             }
         }
-
-        $prevSalary = $prevStaff ? (float)($prevStaff['salary'] ?? 0.0) : $currSalary;
 
         return [
             'academic_year' => $workingYear ? $workingYear['name'] : '—',
@@ -1238,14 +1250,15 @@ class TeacherService extends BaseService
         $totalDaysInMonth = (int)date('t', strtotime($startDate));
         $endDate = sprintf("%04d-%02d-%02d", $mYear, (int)$mNum, $totalDaysInMonth);
 
+        $stmtStaff = $pdo->prepare("SELECT joining_date FROM staff WHERE id = :st_id LIMIT 1");
+        $stmtStaff->execute([':st_id' => $staffId]);
+        $joiningDateRaw = $stmtStaff->fetchColumn();
+        $joiningDateStr = !empty($joiningDateRaw) ? substr((string)$joiningDateRaw, 0, 10) : '';
+
         $currentDate = date('Y-m-d');
         if ($currentDate <= $endDate) {
             // Month is currently in progress or in the future -> Return base salary (or joining month prorated salary)
-            $stmtStaff = $pdo->prepare("SELECT joining_date FROM staff WHERE id = :st_id LIMIT 1");
-            $stmtStaff->execute([':st_id' => $staffId]);
-            $joiningDateStr = $stmtStaff->fetchColumn();
-
-            if (!empty($joiningDateStr)) {
+            if ($joiningDateStr !== '') {
                 try {
                     $joiningDateObj = new \DateTime((string)$joiningDateStr);
                     $joiningYM = $joiningDateObj->format('Y-m');
@@ -1288,16 +1301,19 @@ class TeacherService extends BaseService
         $stmtLeave->execute([':sid' => $schoolId, ':st_id' => $staffId, ':sdate' => $startDate, ':edate' => $endDate]);
         $leaveCount = (int)$stmtLeave->fetchColumn();
 
-        // 4. Count Sundays in month
+        // 4. Count Sundays in month (excluding pre-joining dates)
         $sundayCount = 0;
         for ($d = 1; $d <= $totalDaysInMonth; $d++) {
             $dtStr = sprintf("%04d-%02d-%02d", $mYear, (int)$mNum, $d);
+            if ($joiningDateStr !== '' && $dtStr < $joiningDateStr) {
+                continue;
+            }
             if (date('N', strtotime($dtStr)) == 7) {
                 $sundayCount++;
             }
         }
 
-        // 5. Count Holidays in month (excluding Sundays)
+        // 5. Count Holidays in month (excluding Sundays and pre-joining dates)
         $stmtHol = $pdo->prepare("
             SELECT date FROM holidays 
             WHERE school_id = :sid AND date >= :sdate AND date <= :edate
@@ -1306,6 +1322,9 @@ class TeacherService extends BaseService
         $holidays = $stmtHol->fetchAll(PDO::FETCH_COLUMN);
         $holidayCount = 0;
         foreach ($holidays as $hDate) {
+            if ($joiningDateStr !== '' && $hDate < $joiningDateStr) {
+                continue;
+            }
             if (date('N', strtotime($hDate)) != 7) {
                 $holidayCount++;
             }
