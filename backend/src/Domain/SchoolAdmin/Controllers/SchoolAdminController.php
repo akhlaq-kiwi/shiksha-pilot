@@ -1439,7 +1439,8 @@ class SchoolAdminController extends BaseController
         if (str_contains($uri, '/api/school/exams-new') || 
             str_contains($uri, '/api/school/exams') || 
             str_contains($uri, '/api/school/exam-marks') || 
-            str_contains($uri, '/api/school/grade-configurations')) {
+            str_contains($uri, '/api/school/grade-configurations') ||
+            str_contains($uri, '/api/school/report-card-templates')) {
             if ($userRole === 'SCHOOL_ADMIN' || $userRole === 'SUPER_ADMIN' || $userRole === 'PRINCIPAL' || $this->service->isPrincipal($user)) {
                 if ($this->service->checkSubscriptionExpired($user)) {
                     throw new \App\Shared\Exceptions\ForbiddenException('Subscription Expired. Access Denied.');
@@ -1637,6 +1638,7 @@ class SchoolAdminController extends BaseController
                 '/api/school/exams-new' => 'Examinations',
                 '/api/school/exam-marks' => 'Examinations',
                 '/api/school/grade-configurations' => 'Examinations',
+                '/api/school/report-card-templates' => 'Examinations',
                 '/api/school/fee-structures' => 'Fees Portal',
                 '/api/school/fee-payments' => 'Fees Portal',
                 '/api/school/collection-history' => 'Fees Portal',
