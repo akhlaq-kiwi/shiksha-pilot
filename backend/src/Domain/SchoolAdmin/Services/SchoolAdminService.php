@@ -284,7 +284,12 @@ class SchoolAdminService extends BaseService
         if ($isWorkingYearActive) {
             // For ACTIVE academic year: School's assigned template takes precedence
             if ($schoolTplId > 0) {
-                $templateId = $schoolTplId;
+                $stmtValidTpl = $pdo->prepare("SELECT id FROM report_card_templates WHERE id = ? LIMIT 1");
+                $stmtValidTpl->execute([$schoolTplId]);
+                $templateId = $stmtValidTpl->fetchColumn() ? $schoolTplId : 2;
+                if ($templateId !== $schoolTplId) {
+                    $pdo->prepare("UPDATE schools SET report_card_template_id = 2 WHERE id = ?")->execute([$schoolId]);
+                }
 
                 // Sync active academic year's report_card_template_id if NULL or mismatched
                 if ($academicYearId > 0 && (empty($workingYear['report_card_template_id']) || (int)$workingYear['report_card_template_id'] !== $templateId)) {
@@ -328,6 +333,10 @@ class SchoolAdminService extends BaseService
         $stmtTpl = $pdo->prepare("SELECT id, name, code, description, layout_config FROM report_card_templates WHERE id = :tid LIMIT 1");
         $stmtTpl->execute([':tid' => $templateId]);
         $tpl = $stmtTpl->fetch(PDO::FETCH_ASSOC);
+        if (!$tpl && (int)$templateId !== 2) {
+            $stmtTpl->execute([':tid' => 2]);
+            $tpl = $stmtTpl->fetch(PDO::FETCH_ASSOC);
+        }
         if ($tpl) {
             $tpl['layout_config'] = json_decode($tpl['layout_config'] ?? '{}', true) ?? [];
             return $tpl;
@@ -9287,6 +9296,17 @@ class SchoolAdminService extends BaseService
         $currentProfile = $this->getSchoolProfile($user);
 
         $colorTheme = $data['report_card_color_theme'] ?? $data['color_theme'] ?? ($currentProfile['report_card_color_theme'] ?? 'classic');
+        $hasColorThemeCol = array_key_exists('report_card_color_theme', $currentProfile);
+        if (!$hasColorThemeCol) {
+            try {
+                $pdo->exec("ALTER TABLE schools ADD COLUMN report_card_color_theme VARCHAR(50) NULL DEFAULT 'classic' AFTER report_card_remark");
+                $hasColorThemeCol = true;
+            } catch (\Throwable $e) {
+                $hasColorThemeCol = false;
+            }
+        }
+
+        $colorThemeSetSql = $hasColorThemeCol ? ",\n                report_card_color_theme = :report_card_color_theme" : "";
 
         $stmt = $pdo->prepare("
             UPDATE schools SET
@@ -9306,12 +9326,11 @@ class SchoolAdminService extends BaseService
                 term_start = :term_start,
                 term_end = :term_end,
                 classes_offered = :classes_offered,
-                report_card_remark = :report_card_remark,
-                report_card_color_theme = :report_card_color_theme
+                report_card_remark = :report_card_remark{$colorThemeSetSql}
             WHERE id = :id
         ");
 
-        $stmt->execute([
+        $params = [
             ':name'                    => $data['name'] ?? $currentProfile['name'],
             ':contact_phone'           => array_key_exists('contact_phone', $data) ? $data['contact_phone'] : $currentProfile['contact_phone'],
             ':contact_email'           => array_key_exists('contact_email', $data) ? $data['contact_email'] : $currentProfile['contact_email'],
@@ -9329,12 +9348,21 @@ class SchoolAdminService extends BaseService
             ':term_end'                => array_key_exists('term_end', $data) ? $data['term_end'] : $currentProfile['term_end'],
             ':classes_offered'         => array_key_exists('classes_offered', $data) ? $data['classes_offered'] : $currentProfile['classes_offered'],
             ':report_card_remark'      => array_key_exists('report_card_remark', $data) ? $data['report_card_remark'] : $currentProfile['report_card_remark'],
-            ':report_card_color_theme' => $colorTheme,
             ':id'                      => $schoolId,
-        ]);
+        ];
+        if ($hasColorThemeCol) {
+            $params[':report_card_color_theme'] = $colorTheme;
+        }
+
+        $stmt->execute($params);
 
         if (!empty($data['report_card_template_id'])) {
             $tid = (int)$data['report_card_template_id'];
+            $stmtValidTpl = $pdo->prepare("SELECT id FROM report_card_templates WHERE id = :tid LIMIT 1");
+            $stmtValidTpl->execute([':tid' => $tid]);
+            if (!$stmtValidTpl->fetchColumn()) {
+                $tid = 2;
+            }
             $pdo->prepare("UPDATE schools SET report_card_template_id = :tid WHERE id = :id")->execute([':tid' => $tid, ':id' => $schoolId]);
             $pdo->prepare("UPDATE academic_years SET report_card_template_id = :tid WHERE school_id = :sid AND (status = 'ACTIVE' OR is_current = 1)")->execute([':tid' => $tid, ':sid' => $schoolId]);
         }

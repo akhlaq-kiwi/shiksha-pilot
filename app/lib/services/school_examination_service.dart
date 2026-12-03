@@ -121,6 +121,51 @@ class SchoolExaminationService {
     }
   }
 
+  /// Fetch all available CBSE Report Card color theme templates & current active theme
+  Future<Map<String, dynamic>> getReportCardTemplates() async {
+    final uri = Uri.parse('$baseUrl/api/school/report-card-templates');
+    final response = await http.get(uri, headers: _headers);
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to load report card templates');
+      final data = decoded['data'];
+      if (data is Map) {
+        return Map<String, dynamic>.from(data);
+      }
+      return Map<String, dynamic>.from(decoded);
+    } else {
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load report card templates'));
+    }
+  }
+
+  /// Select / apply a Report Card template theme for the school
+  Future<Map<String, dynamic>> selectReportCardTemplate({
+    required String themeKey,
+    required int templateId,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/school/report-card-templates/select');
+    final response = await http.post(
+      uri,
+      headers: _headers,
+      body: json.encode({
+        'theme': themeKey,
+        'report_card_color_theme': themeKey,
+        'template_id': templateId,
+      }),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = http.decodeJson(response, fallbackError: 'Failed to select report card template');
+      final data = decoded['data'];
+      if (data is Map) {
+        return Map<String, dynamic>.from(data);
+      }
+      return Map<String, dynamic>.from(decoded);
+    } else {
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to select report card template'));
+    }
+  }
+
   /// Fetch Grade Configurations
   Future<List<dynamic>> getGradeConfigurations() async {
     final uri = Uri.parse('$baseUrl/api/school/grade-configurations');

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { 
-  Plus, ArrowLeft, Calendar, Clock, BookOpen, UserCheck, 
-  Settings, Award, Printer, Trash, FileText, CheckCircle, 
+import {
+  Plus, ArrowLeft, Calendar, Clock, BookOpen, UserCheck,
+  Settings, Award, Printer, Trash, FileText, CheckCircle,
   XCircle, Save, AlertCircle, Edit3, Trash2, LayoutDashboard, ChevronRight, ChevronDown, Download, X,
   Users, Check, RotateCcw, Phone, Loader2, MoreVertical, Eye, Palette, Sparkles
 } from 'lucide-react';
@@ -143,13 +143,12 @@ const OtpInput4Digit = ({ value, onChange, error, autoFocus }) => {
           onChange={(e) => handleChange(idx, e)}
           onKeyDown={(e) => handleKeyDown(idx, e)}
           onPaste={handlePaste}
-          className={`w-12 h-14 text-center text-xl font-bold font-mono rounded-xl border-2 transition-all outline-none ${
-            error
+          className={`w-12 h-14 text-center text-xl font-bold font-mono rounded-xl border-2 transition-all outline-none ${error
               ? 'border-rose-500 bg-rose-50 text-rose-700'
               : digits[idx]
-              ? 'border-rose-500 bg-rose-50/50 text-text-primary'
-              : 'border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-text-primary focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
-          }`}
+                ? 'border-rose-500 bg-rose-50/50 text-text-primary'
+                : 'border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-text-primary focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
+            }`}
         />
       ))}
     </div>
@@ -221,7 +220,7 @@ const suggestNextExamDate = (exam, papers, holidays) => {
   let baseDateStr = exam.start_date;
   const parts = baseDateStr.split('-');
   if (parts.length !== 3) return baseDateStr;
-  
+
   const y = parseInt(parts[0]);
   const m = parseInt(parts[1]) - 1;
   const d = parseInt(parts[2]);
@@ -260,9 +259,9 @@ const CalendarDatePicker = ({ value, onChange, min, max, required, className, on
   const [isOpen, setIsOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [inputValue, setInputValue] = useState('');
-  
+
   const todayStr = getTodayLocalDateString();
-  
+
   const parseLocalDate = (dateStr) => {
     if (!dateStr) return new Date();
     const parts = dateStr.split('-');
@@ -327,7 +326,7 @@ const CalendarDatePicker = ({ value, onChange, min, max, required, className, on
   const handleInputChange = (e) => {
     const val = e.target.value;
     setInputValue(val);
-    
+
     const parsed = parseTypedDate(val);
     if (parsed) {
       const dObj = parseLocalDate(parsed);
@@ -371,7 +370,7 @@ const CalendarDatePicker = ({ value, onChange, min, max, required, className, on
       onChange({ target: { value: '' } });
       return;
     }
-    
+
     const parsed = parseTypedDate(inputValue);
     if (!parsed) {
       setInputValue(value ? formatDateString(value) : '');
@@ -428,10 +427,10 @@ const CalendarDatePicker = ({ value, onChange, min, max, required, className, on
 
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth();
-  
+
   const firstDayIndex = new Date(year, month, 1).getDay();
   const totalDays = new Date(year, month + 1, 0).getDate();
-  
+
   const daysArray = [];
   for (let i = 0; i < firstDayIndex; i++) {
     daysArray.push(null);
@@ -484,7 +483,7 @@ const CalendarDatePicker = ({ value, onChange, min, max, required, className, on
               &gt;
             </button>
           </div>
-          
+
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-text-muted mb-1">
             <span className="text-red-500">Su</span>
             <span>Mo</span>
@@ -494,20 +493,20 @@ const CalendarDatePicker = ({ value, onChange, min, max, required, className, on
             <span>Fr</span>
             <span>Sa</span>
           </div>
-          
+
           <div className="grid grid-cols-7 gap-1 text-center text-xs">
             {daysArray.map((dayDate, idx) => {
               if (!dayDate) {
                 return <span key={`empty-${idx}`} />;
               }
-              
+
               const dayNum = dayDate.getDate();
               const yStr = dayDate.getFullYear();
               const mStr = String(dayDate.getMonth() + 1).padStart(2, '0');
               const dStr = String(dayDate.getDate()).padStart(2, '0');
               const dateStr = `${yStr}-${mStr}-${dStr}`;
               const dayOfWeek = dayDate.getDay();
-              
+
               const isPast = allowPast ? false : (dateStr < todayStr);
               const isSunday = dayOfWeek === 0;
               const isHoliday = (holidays || []).some(h => h.date === dateStr);
@@ -515,20 +514,19 @@ const CalendarDatePicker = ({ value, onChange, min, max, required, className, on
               const outOfMax = max && dateStr > max;
               const isDisabled = isPast || isSunday || isHoliday || outOfMin || outOfMax;
               const isSelected = value === dateStr;
-              
+
               return (
                 <button
                   key={dateStr}
                   type="button"
                   disabled={isDisabled}
                   onClick={() => selectDate(dateStr)}
-                  className={`h-7 w-7 rounded-md flex items-center justify-center font-semibold transition-all ${
-                    isDisabled 
+                  className={`h-7 w-7 rounded-md flex items-center justify-center font-semibold transition-all ${isDisabled
                       ? 'text-zinc-300 dark:text-zinc-700 cursor-not-allowed bg-transparent'
                       : isSelected
-                      ? 'bg-primary text-white font-bold'
-                      : 'hover:bg-primary/10 text-text-primary cursor-pointer'
-                  }`}
+                        ? 'bg-primary text-white font-bold'
+                        : 'hover:bg-primary/10 text-text-primary cursor-pointer'
+                    }`}
                 >
                   {dayNum}
                 </button>
@@ -575,7 +573,7 @@ export default function ExamsPage() {
   const { currentAcademicYear, isReadOnly } = useAcademicYear();
   const [activeView, setActiveView] = useState('dashboard'); // 'dashboard', 'classes', 'timetable', 'marks', 'reports', 'grade_scale'
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
-  
+
   // Data States
   const [exams, setExams] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -618,7 +616,7 @@ export default function ExamsPage() {
   const [isInstructionsOpen, setIsInstructionsOpen] = useState(false);
   const [newInstruction, setNewInstruction] = useState('');
   const [editingInstructionIndex, setEditingInstructionIndex] = useState(null);
-  
+
   // Dashboard Filtering & Editing States
   const [activeFilter, setActiveFilter] = useState('total');
   const [isDeleteExamConfirmOpen, setIsDeleteExamConfirmOpen] = useState(false);
@@ -739,7 +737,7 @@ export default function ExamsPage() {
       }
       const updated = await schoolService.updateSchoolProfile({
         report_card_color_theme: themeKey,
-        report_card_template_id: themeObj.templateId
+        report_card_template_id: 2
       });
       setSchoolProfile(prev => ({
         ...(prev || {}),
@@ -748,8 +746,8 @@ export default function ExamsPage() {
         report_card_template: {
           ...(prev?.report_card_template || {}),
           ...(updated?.report_card_template || {}),
-          id: themeObj.templateId,
-          code: themeObj.templateCode,
+          id: 2,
+          code: 'cbse_classic',
           name: themeObj.name,
           layout_config: {
             ...(prev?.report_card_template?.layout_config || {}),
@@ -815,7 +813,7 @@ export default function ExamsPage() {
       let restoreImages = null;
       try {
         restoreImages = await inlineContainerImages(canvasElement);
-      } catch (_) {}
+      } catch (_) { }
 
       // Capture high-resolution raster canvas
       const canvas = await html2canvas(canvasElement, {
@@ -867,7 +865,7 @@ export default function ExamsPage() {
       });
 
       if (restoreImages) {
-        try { restoreImages(); } catch (_) {}
+        try { restoreImages(); } catch (_) { }
       }
 
       const imgData = canvas.toDataURL('image/jpeg', 0.98);
@@ -938,7 +936,7 @@ export default function ExamsPage() {
 
   const handleSaveRemark = async () => {
     setRemarkError('');
-    
+
     const wordCount = getWordCount(tempRemark);
     if (wordCount > 12) {
       setRemarkError('Maximum 12 words are allowed.');
@@ -984,7 +982,7 @@ export default function ExamsPage() {
     setGradeLoading(true);
     setGradeError('');
     setGradeSuccess('');
-    
+
     // Quick validate client-side
     for (let i = 0; i < gradeScales.length; i++) {
       const s1 = gradeScales[i];
@@ -1211,7 +1209,7 @@ export default function ExamsPage() {
       }
       try {
         navigate(location.pathname, { replace: true, state: null });
-      } catch {}
+      } catch { }
     }
   }, [loading, location.state, exams, navigate, location.pathname]);
 
@@ -1364,9 +1362,9 @@ export default function ExamsPage() {
     });
 
     const targetIdx = targetExamId ? sorted.findIndex(e => Number(e.id) === Number(targetExamId)) : sorted.length;
-    
+
     const preceding = sorted.filter((e, idx) => (targetIdx === -1 || idx < targetIdx) && Number(e.id) !== Number(targetExamId) && (e.end_date || e.start_date));
-    
+
     let minDate = null;
     if (preceding.length > 0) {
       const latestEndDate = preceding.reduce((max, e) => {
@@ -1514,8 +1512,8 @@ export default function ExamsPage() {
     setLoading(true);
     try {
       await schoolService.updateExamination(exam.id, { status: targetStatus });
-      setSuccess(targetStatus === 'Published' 
-        ? `Examination '${exam.name}' published successfully! It is now visible in the Mobile Application for Teachers & Students.` 
+      setSuccess(targetStatus === 'Published'
+        ? `Examination '${exam.name}' published successfully! It is now visible in the Mobile Application for Teachers & Students.`
         : `Examination '${exam.name}' reverted to Draft. It is now hidden from the Mobile Application.`
       );
       loadDashboard();
@@ -1602,8 +1600,8 @@ export default function ExamsPage() {
       setIsEditExamOpen(false);
       setIsResetPapersConfirmOpen(false);
       setSuccess(
-        shouldResetPapers 
-          ? 'Examination dates updated successfully. Added papers and timetable scheme have been reset for new dates.' 
+        shouldResetPapers
+          ? 'Examination dates updated successfully. Added papers and timetable scheme have been reset for new dates.'
           : 'Examination updated successfully.'
       );
     } catch (err) {
@@ -1880,12 +1878,12 @@ export default function ExamsPage() {
     setSuccess('');
     try {
       await schoolService.saveExamTimetable(selectedExam.id, parseInt(selectedClassId), { papers: updatedPapers });
-      
+
       // Reload updated list
       const refreshedList = await schoolService.getExamTimetable(selectedExam.id, parseInt(selectedClassId));
       const papers = Array.isArray(refreshedList) ? refreshedList : (refreshedList?.papers || refreshedList?.data || []);
       setTimetablePapers(papers);
-      
+
       // Clear state
       setEditingPaper(null);
       const examMaxMarks = parseFloat(selectedExam?.max_marks) || 30;
@@ -2102,7 +2100,7 @@ export default function ExamsPage() {
     try {
       const updatedPapers = timetablePapers.filter(p => parseInt(p.subject_id) !== parseInt(deletePaperTarget.subject_id));
       await schoolService.saveExamTimetable(selectedExam.id, parseInt(selectedClassId), { papers: updatedPapers });
-      
+
       // Reload updated list
       const refreshedList = await schoolService.getExamTimetable(selectedExam.id, parseInt(selectedClassId));
       const papers = Array.isArray(refreshedList) ? refreshedList : (refreshedList?.papers || refreshedList?.data || []);
@@ -2149,7 +2147,7 @@ export default function ExamsPage() {
 
       const res = await schoolService.getExamTimetable(targetExam.id, targetClassId);
       const papers = Array.isArray(res) ? res : (res?.papers || res?.data || []);
-      
+
       if (!papers || papers.length === 0) {
         setPendingSubjects(['timetable_missing']);
         setPendingValidationSource('marks_entry_empty_timetable');
@@ -2313,8 +2311,8 @@ export default function ExamsPage() {
     setSavingMarkStudentId(studentId);
 
     // Calculate if the current subject marks are complete locally
-    const isCurrentSubjectComplete = updatedStudents.length > 0 && updatedStudents.every(s => 
-      (s.marks_obtained !== null && s.marks_obtained !== undefined && s.marks_obtained !== '') || 
+    const isCurrentSubjectComplete = updatedStudents.length > 0 && updatedStudents.every(s =>
+      (s.marks_obtained !== null && s.marks_obtained !== undefined && s.marks_obtained !== '') ||
       s.is_absent === 1
     );
 
@@ -2330,7 +2328,7 @@ export default function ExamsPage() {
 
     // Prepare payload
     const studentRow = updatedStudents.find(s => s.student_id === studentId);
-    
+
     // Auto-save call
     try {
       await schoolService.saveExamMark(selectedExam.id, {
@@ -2367,7 +2365,7 @@ export default function ExamsPage() {
 
       const resTimetable = await schoolService.getExamTimetable(targetExam.id, targetClassId);
       const papers = Array.isArray(resTimetable) ? resTimetable : (resTimetable?.papers || resTimetable?.data || []);
-      
+
       // Step 1: Check papers exists
       if (!papers || papers.length === 0) {
         setPendingSubjects(['timetable_missing']);
@@ -2402,16 +2400,16 @@ export default function ExamsPage() {
     setLoading(true);
     try {
       setSelectedClassId(classId.toString());
-      
+
       // Fetch all examinations for school
       const allExamsList = (exams && exams.length > 0) ? exams : await schoolService.getExaminations();
-      
+
       let sessionCards = [];
       if (isCBSEClassic) {
         const topExam = allExamsList.find(e => !e.parent_id && e.template_code === 'cbse_classic')
-                     || allExamsList.find(e => !e.parent_id && (e.name?.toLowerCase().includes('term') || e.name?.toLowerCase().includes('terminal')))
-                     || allExamsList.find(e => !e.parent_id) 
-                     || allExamsList[0];
+          || allExamsList.find(e => !e.parent_id && (e.name?.toLowerCase().includes('term') || e.name?.toLowerCase().includes('terminal')))
+          || allExamsList.find(e => !e.parent_id)
+          || allExamsList[0];
         if (topExam) {
           const rawCards = await schoolService.getReportCards(topExam.id, classId);
           const cardsArray = Array.isArray(rawCards) ? rawCards : (rawCards ? [rawCards] : []);
@@ -2428,7 +2426,7 @@ export default function ExamsPage() {
             if (Array.isArray(reports)) {
               reports.forEach(r => allStudentCards.push({ ...r, exam_name: ex.name }));
             }
-          } catch {}
+          } catch { }
         }
 
         if (allStudentCards.length === 0) {
@@ -2446,7 +2444,7 @@ export default function ExamsPage() {
         });
 
         // Compile Final Session Report Cards for each student
-        sessionCards = Object.values(studentMap).map(cardsArray => 
+        sessionCards = Object.values(studentMap).map(cardsArray =>
           compileFinalSessionReportCardData(cardsArray, weightagePolicy, schoolProfile, currentAcademicYear)
         ).filter(Boolean);
       }
@@ -2517,7 +2515,7 @@ export default function ExamsPage() {
       await schoolService.publishExamScheme(selectedExam.id, parseInt(selectedClassId));
       setSuccess('Examination Scheme Published Successfully.');
       setShowPublishSchemeModal(false);
-      
+
       // Reload class statuses
       const statuses = await schoolService.getExamClassStatuses(selectedExam.id);
       setExamClassStatuses(statuses || []);
@@ -2543,7 +2541,7 @@ export default function ExamsPage() {
       await schoolService.unpublishExamScheme(selectedExam.id, parseInt(selectedClassId));
       setSuccess('Examination Scheme Reverted to Draft Successfully.');
       setShowUnpublishSchemeModal(false);
-      
+
       // Reload class statuses
       const statuses = await schoolService.getExamClassStatuses(selectedExam.id);
       setExamClassStatuses(statuses || []);
@@ -2558,7 +2556,7 @@ export default function ExamsPage() {
   const handleOpenSingleReportCard = (card) => {
     try {
       window.history.pushState({ view: 'report_card' }, '');
-    } catch {}
+    } catch { }
     setSelectedReportCard(card);
     setIsReportCardOpen(true);
   };
@@ -2684,12 +2682,12 @@ export default function ExamsPage() {
     return [...cardsList].sort((a, b) => {
       const getRollNo = (c) => {
         if (!c) return Infinity;
-        const raw = c.student?.roll_no ?? 
-                    c.student?.roll_number ?? 
-                    c.roll_no ?? 
-                    c.roll_number ?? 
-                    c.student_roll_no ?? 
-                    c.student_roll_number ?? '';
+        const raw = c.student?.roll_no ??
+          c.student?.roll_number ??
+          c.roll_no ??
+          c.roll_number ??
+          c.student_roll_no ??
+          c.student_roll_number ?? '';
         if (raw === null || raw === undefined || raw === '') return Infinity;
         const parsed = parseInt(String(raw).trim(), 10);
         return isNaN(parsed) ? String(raw).trim() : parsed;
@@ -2721,14 +2719,14 @@ export default function ExamsPage() {
       setError('');
 
       // Step 1: Resolve Target Class ID & Exam ID
-      const targetClassId = selectedClassId || 
-                            selectedReportCard?.class_id || 
-                            selectedReportCard?.student?.class_id || 
-                            selectedReportCard?.student?.class?.id;
-      
-      const targetExamId = selectedExam?.id || 
-                           selectedReportCard?.exam_id || 
-                           selectedReportCard?.exam?.id;
+      const targetClassId = selectedClassId ||
+        selectedReportCard?.class_id ||
+        selectedReportCard?.student?.class_id ||
+        selectedReportCard?.student?.class?.id;
+
+      const targetExamId = selectedExam?.id ||
+        selectedReportCard?.exam_id ||
+        selectedReportCard?.exam?.id;
 
       const isFinalSession = selectedReportCard?.is_final_session_report || activeView === 'final_reports';
 
@@ -2747,7 +2745,7 @@ export default function ExamsPage() {
               if (Array.isArray(reports)) {
                 reports.forEach(r => allStudentCards.push({ ...r, exam_name: ex.name }));
               }
-            } catch {}
+            } catch { }
           }
           if (allStudentCards.length > 0) {
             const studentMap = {};
@@ -2756,7 +2754,7 @@ export default function ExamsPage() {
               if (!studentMap[sId]) studentMap[sId] = [];
               studentMap[sId].push(card);
             });
-            cardsToPrint = Object.values(studentMap).map(cardsArray => 
+            cardsToPrint = Object.values(studentMap).map(cardsArray =>
               compileFinalSessionReportCardData(cardsArray, weightagePolicy, schoolProfile, currentAcademicYear)
             ).filter(Boolean);
             setFinalSessionReportCards(cardsToPrint);
@@ -2823,7 +2821,7 @@ export default function ExamsPage() {
 
       const res = await schoolService.getExamTimetable(targetExam.id, targetClassId);
       const papers = Array.isArray(res) ? res : (res?.papers || res?.data || []);
-      
+
       // Step 1: Check papers exists
       if (!papers || papers.length === 0) {
         setPendingSubjects(['timetable_missing']);
@@ -2867,7 +2865,7 @@ export default function ExamsPage() {
       await schoolService.publishExamResults(publishTarget.exam.id, publishTarget.classId);
       setIsPublishConfirmOpen(false);
       setSuccess('Examination results published to students and parents successfully.');
-      
+
       const updatedExams = await schoolService.getExaminations();
       if (updatedExams) setExams(updatedExams);
       const freshExam = updatedExams?.find(e => e.id === publishTarget.exam.id);
@@ -2975,7 +2973,8 @@ export default function ExamsPage() {
     return (
       <div className="space-y-6 animate-in fade-in duration-200">
         {/* Print Styles Overrides */}
-        <style dangerouslySetInnerHTML={{__html: `
+        <style dangerouslySetInnerHTML={{
+          __html: `
           @media print {
             @page {
               size: portrait !important;
@@ -3110,9 +3109,10 @@ export default function ExamsPage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      
+
       {/* Dynamic Style block for clean A4 printing */}
-      <style dangerouslySetInnerHTML={{__html: `
+      <style dangerouslySetInnerHTML={{
+        __html: `
         @media print {
           body {
             background: white !important;
@@ -3167,8 +3167,8 @@ export default function ExamsPage() {
         {hasReportCardTemplate && (
           <div className="flex flex-wrap gap-2 items-center">
             {effectiveActiveView === 'dashboard' && !isReadOnly && !isStandardTemplate && (
-              <Button 
-                className="flex items-center gap-2 font-bold bg-primary text-white text-xs h-10 px-4" 
+              <Button
+                className="flex items-center gap-2 font-bold bg-primary text-white text-xs h-10 px-4"
                 onClick={() => {
                   setNewExam({ name: '', parent_id: null, max_marks: '', start_date: '', end_date: '', publish_date: '', description: '' });
                   setIsCreateOpen(true);
@@ -3178,16 +3178,16 @@ export default function ExamsPage() {
               </Button>
             )}
             {effectiveActiveView === 'dashboard' && (
-              <Button 
-                className="flex items-center gap-2 font-bold text-xs h-10 px-4" 
+              <Button
+                className="flex items-center gap-2 font-bold text-xs h-10 px-4"
                 onClick={() => setIsSelectClassForFinalReportOpen(true)}
               >
                 <Award className="h-4 w-4" /> Final Academic Report Card
               </Button>
             )}
             {effectiveActiveView === 'dashboard' && (
-              <Button 
-                className="flex items-center gap-2 font-bold text-xs h-10 px-4" 
+              <Button
+                className="flex items-center gap-2 font-bold text-xs h-10 px-4"
                 onClick={() => setIsTemplateModalOpen(true)}
                 title="Select report card template & color theme"
               >
@@ -3238,7 +3238,7 @@ export default function ExamsPage() {
               A report card template must be assigned by Super Admin before you can schedule examinations, manage timetables, enter marks, or generate student report cards.
             </p>
           </div>
-          <Button 
+          <Button
             onClick={() => setIsContactModalOpen(true)}
             className="font-bold flex items-center gap-2 px-6 mt-2"
           >
@@ -3262,14 +3262,13 @@ export default function ExamsPage() {
             ].map(c => {
               const isActive = activeFilter === c.id;
               return (
-                <Card 
-                  key={c.id} 
+                <Card
+                  key={c.id}
                   onClick={() => setActiveFilter(c.id)}
-                  className={`cursor-pointer transition-all hover:shadow-md border duration-200 ${
-                    isActive 
-                      ? 'border-primary bg-primary/5 dark:bg-primary/5 shadow-md scale-[1.02]' 
+                  className={`cursor-pointer transition-all hover:shadow-md border duration-200 ${isActive
+                      ? 'border-primary bg-primary/5 dark:bg-primary/5 shadow-md scale-[1.02]'
                       : 'border-border hover:border-zinc-300 dark:hover:border-zinc-700 shadow-sm'
-                  }`}
+                    }`}
                 >
                   <CardContent className="p-5 text-center">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">{c.label}</p>
@@ -3300,8 +3299,8 @@ export default function ExamsPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         {!isReadOnly && !isCBSEClassic && (
-                          <Button 
-                            variant="secondary" 
+                          <Button
+                            variant="secondary"
                             size="sm"
                             className="text-xs font-bold flex items-center gap-1.5"
                             onClick={() => {
@@ -3327,7 +3326,7 @@ export default function ExamsPage() {
                                 Edit Terminal
                               </DropdownItem>
                               {!isCBSEClassic && (
-                                <DropdownItem 
+                                <DropdownItem
                                   className="text-rose-600 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/30"
                                   onClick={() => handleDeleteExamClick(term)}
                                 >
@@ -3358,8 +3357,8 @@ export default function ExamsPage() {
                           </TableHeader>
                           <TableBody>
                             {term.sub_tests.map(st => (
-                              <TableRow 
-                                key={st.id} 
+                              <TableRow
+                                key={st.id}
                                 className="group cursor-pointer hover:bg-zinc-50/50 dark:hover:bg-zinc-900/50 transition-colors"
                                 onClick={() => handleOpenClassWorkspace(st)}
                               >
@@ -3375,10 +3374,9 @@ export default function ExamsPage() {
                                 <TableCell className="text-xs font-mono text-text-muted whitespace-nowrap">{formatDateString(st.start_date)}</TableCell>
                                 <TableCell className="text-xs font-mono text-text-muted whitespace-nowrap">{formatDateString(st.end_date)}</TableCell>
                                 <TableCell className="whitespace-nowrap">
-                                  <span 
-                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                                      String(st?.status || '').toLowerCase() === 'published' ? 'bg-green-500/10 text-green-600' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
-                                    }`}
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${String(st?.status || '').toLowerCase() === 'published' ? 'bg-green-500/10 text-green-600' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
+                                      }`}
                                   >
                                     {st.status || 'Draft'}
                                   </span>
@@ -3394,7 +3392,7 @@ export default function ExamsPage() {
                                           Edit Test
                                         </DropdownItem>
                                         {!isCBSEClassic && (
-                                          <DropdownItem 
+                                          <DropdownItem
                                             className="text-rose-600 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/30"
                                             onClick={() => handleDeleteExamClick(st)}
                                           >
@@ -3438,8 +3436,8 @@ export default function ExamsPage() {
                       </TableCell>
                     </TableRow>
                   ) : filteredExams.map(e => (
-                    <TableRow 
-                      key={e.id} 
+                    <TableRow
+                      key={e.id}
                       className="group cursor-pointer hover:bg-zinc-50/50 dark:hover:bg-zinc-900/50 transition-colors"
                       onClick={() => handleOpenClassWorkspace(e)}
                     >
@@ -3451,9 +3449,8 @@ export default function ExamsPage() {
                       <TableCell className="text-xs font-mono text-text-muted">{formatDateString(e.start_date)}</TableCell>
                       <TableCell className="text-xs font-mono text-text-muted">{formatDateString(e.end_date)}</TableCell>
                       <TableCell>
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                          String(e.status || '').toLowerCase() === 'published' ? 'bg-green-500/10 text-green-600' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
-                        }`}>
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${String(e.status || '').toLowerCase() === 'published' ? 'bg-green-500/10 text-green-600' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
+                          }`}>
                           {e.status}
                         </span>
                       </TableCell>
@@ -3499,15 +3496,15 @@ export default function ExamsPage() {
             <div className="flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="w-full sm:w-80 space-y-1.5">
                 <label className="text-xs font-bold text-text-secondary uppercase">Select Class</label>
-                <CustomClassSelect 
-                  value={selectedClassId} 
+                <CustomClassSelect
+                  value={selectedClassId}
                   options={examClassStatuses}
                   onChange={(newVal) => {
                     setSelectedClassId(newVal);
                     setPendingSubjects([]);
                     setShowPendingAlert(false);
                     setPendingValidationSource('');
-                  }} 
+                  }}
                 />
               </div>
             </div>
@@ -3526,7 +3523,7 @@ export default function ExamsPage() {
             const currentClass = examClassStatuses.find(c => String(c.id || c.class_id) === String(selectedClassId))
               || classes.find(c => String(c.id || c.class_id) === String(selectedClassId))
               || { id: selectedClassId, class_id: selectedClassId, name: 'Class', status: 'Draft' };
-            
+
             const targetClassId = String(currentClass?.id || currentClass?.class_id || selectedClassId);
 
             const isAnnualExam = !!(selectedExam?.name && (
@@ -3541,8 +3538,8 @@ export default function ExamsPage() {
                 {/* Pending Subjects Alert Panel */}
                 {showPendingAlert && pendingSubjects.length > 0 && (
                   <Card className="border-l-4 border-l-amber-500 bg-card p-5 shadow-sm relative animate-in fade-in slide-in-from-top-2 duration-200">
-                    <button 
-                      type="button" 
+                    <button
+                      type="button"
                       onClick={() => setShowPendingAlert(false)}
                       className="absolute top-4 right-4 p-1 rounded-full text-text-muted hover:text-text-primary hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                     >
@@ -3557,36 +3554,36 @@ export default function ExamsPage() {
                           {pendingValidationSource === 'reports_empty_timetable'
                             ? 'REPORT CARDS ARE NOT AVAILABLE YET'
                             : pendingValidationSource === 'publish_empty_timetable'
-                            ? 'RESULTS CANNOT BE PUBLISHED YET'
-                            : pendingValidationSource === 'marks_entry_empty_timetable'
-                            ? 'MARKS ENTRY IS NOT AVAILABLE YET'
-                            : pendingValidationSource === 'publish_pending_marks'
-                            ? 'RESULTS CANNOT BE PUBLISHED YET'
-                            : 'REPORT CARDS CANNOT BE GENERATED YET'}
+                              ? 'RESULTS CANNOT BE PUBLISHED YET'
+                              : pendingValidationSource === 'marks_entry_empty_timetable'
+                                ? 'MARKS ENTRY IS NOT AVAILABLE YET'
+                                : pendingValidationSource === 'publish_pending_marks'
+                                  ? 'RESULTS CANNOT BE PUBLISHED YET'
+                                  : 'REPORT CARDS CANNOT BE GENERATED YET'}
                         </h4>
                         <div className="text-xs text-text-secondary space-y-2 leading-relaxed">
                           <p>
                             {pendingValidationSource === 'reports_empty_timetable'
                               ? 'Report cards cannot be opened because no examination timetable has been created for this class.'
                               : pendingValidationSource === 'publish_empty_timetable'
-                              ? 'Results cannot be published because no examination timetable has been created for this class.'
-                              : pendingValidationSource === 'marks_entry_empty_timetable'
-                              ? 'Marks entry cannot be opened because no examination papers have been scheduled for this class.'
-                              : pendingValidationSource === 'publish_pending_marks'
-                              ? 'Results cannot be published because marks have not yet been completed for all scheduled subjects in this class.'
-                              : 'Report cards cannot be generated because marks have not yet been completed for all scheduled subjects in this class.'
+                                ? 'Results cannot be published because no examination timetable has been created for this class.'
+                                : pendingValidationSource === 'marks_entry_empty_timetable'
+                                  ? 'Marks entry cannot be opened because no examination papers have been scheduled for this class.'
+                                  : pendingValidationSource === 'publish_pending_marks'
+                                    ? 'Results cannot be published because marks have not yet been completed for all scheduled subjects in this class.'
+                                    : 'Report cards cannot be generated because marks have not yet been completed for all scheduled subjects in this class.'
                             }
                           </p>
                           <p>
                             {pendingValidationSource === 'reports_empty_timetable'
                               ? 'Please create the examination timetable and schedule at least one examination paper before opening Student Report Cards.'
                               : pendingValidationSource === 'publish_empty_timetable'
-                              ? 'Please create the examination timetable, schedule examination papers, and complete marks entry before publishing examination results.'
-                              : pendingValidationSource === 'marks_entry_empty_timetable'
-                              ? 'Please create the examination timetable and add at least one paper before entering student marks.'
-                              : pendingValidationSource === 'publish_pending_marks'
-                              ? 'Please complete marks entry for the following subject(s) before publishing examination results.'
-                              : 'Please complete marks entry for the following subject(s) before opening Student Report Cards.'
+                                ? 'Please create the examination timetable, schedule examination papers, and complete marks entry before publishing examination results.'
+                                : pendingValidationSource === 'marks_entry_empty_timetable'
+                                  ? 'Please create the examination timetable and add at least one paper before entering student marks.'
+                                  : pendingValidationSource === 'publish_pending_marks'
+                                    ? 'Please complete marks entry for the following subject(s) before publishing examination results.'
+                                    : 'Please complete marks entry for the following subject(s) before opening Student Report Cards.'
                             }
                           </p>
                         </div>
@@ -3667,180 +3664,179 @@ export default function ExamsPage() {
                 )}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* CARD 1: Create Scheme */}
-                <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
-                  <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-primary">
-                        <Calendar className="h-5 w-5" />
-                        <h4 className="text-base font-bold text-text-primary">Create Scheme</h4>
-                      </div>
-                      <p className="text-xs text-text-secondary leading-relaxed">
-                        Configure exam papers, schedule dates/times, max marks, and room assignments for {currentClass.name}.
-                      </p>
-                    </div>
-                    <div className="pt-2">
-                      <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" onClick={() => handleOpenTimetable(selectedExam, targetClassId)}>
-                        <Calendar className="h-4 w-4" /> Create Scheme
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* CARD 5: Seating Plan */}
-                <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
-                  <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-primary">
-                        <Users className="h-5 w-5" />
-                        <h4 className="text-base font-bold text-text-primary">Seating Plan</h4>
-                      </div>
-                      <p className="text-xs text-text-secondary leading-relaxed">
-                        Generate examination seating arrangements, room allocation, student seating slips, and printable seating plans.
-                      </p>
-                    </div>
-                    <div className="pt-2">
-                      <Button 
-                        className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" 
-                        onClick={() => navigate('/school-admin/exams/seating-plan', { 
-                          state: { 
-                            examId: selectedExam.id, 
-                            classId: targetClassId,
-                            activeView: effectiveActiveView || 'classes',
-                            view: hasSeatingPlan ? 'slips' : 'config' 
-                          } 
-                        })}
-                      >
-                        <Users className="h-4 w-4" /> {hasSeatingPlan ? 'Open Seating Plan' : 'Create Seating Plan'}
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* CARD 6: Question Paper Designer */}
-                <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
-                  <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-primary">
-                        <FileText className="h-5 w-5" />
-                        <h4 className="text-base font-bold text-text-primary">Question Paper Designer</h4>
-                      </div>
-                      <p className="text-xs text-text-secondary leading-relaxed">
-                        Create professional examination question papers with formatting tools, diagrams, tables, images, equations, and automatic PDF generation.
-                      </p>
-                    </div>
-                    <div className="pt-2">
-                      <Button 
-                        className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" 
-                        onClick={() => navigate('/school-admin/exams/question-paper-designer', { 
-                          state: { 
-                            examId: selectedExam?.id,
-                            classId: targetClassId,
-                            activeView: effectiveActiveView || 'classes',
-                            examName: selectedExam?.name
-                          } 
-                        })}
-                      >
-                        <FileText className="h-4 w-4" /> OPEN QUESTION PAPER DESIGNER
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* CARD 2: Enter Marks */}
-                <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
-                  <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-primary">
-                        <Edit3 className="h-5 w-5" />
-                        <h4 className="text-base font-bold text-text-primary">Enter Marks</h4>
-                      </div>
-                      <p className="text-xs text-text-secondary leading-relaxed">
-                        Enter and manage subject-wise marks, absent records, and teacher remarks in a real-time auto-saving spreadsheet.
-                      </p>
-                    </div>
-                    <div className="pt-2">
-                      <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" onClick={() => handleOpenMarksEntry(selectedExam, targetClassId)}>
-                        <Edit3 className="h-4 w-4" /> Open Marks Entry
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* CARD 3: Single Exam Report Cards */}
-                <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
-                  <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-primary">
-                        <Award className="h-5 w-5" />
-                        <h4 className="text-base font-bold text-text-primary">
-                          {selectedExam?.name ? `${selectedExam.name} Report Cards` : 'Test Report Cards'}
-                        </h4>
-                      </div>
-                      <p className="text-xs text-text-secondary leading-relaxed">
-                        Generate, preview, print, or download individual exam report cards with automated class ranks, section ranks, and attendance.
-                      </p>
-                    </div>
-                    <div className="pt-2">
-                      <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" onClick={() => handleOpenReportCards(selectedExam, targetClassId)}>
-                        <Award className="h-4 w-4" /> Open {selectedExam?.name || 'Test'} Report Cards
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-
-
-                {/* CARD 4: Result Status / Publish */}
-                <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
-                  <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2 text-primary">
-                        <Settings className="h-5 w-5" />
-                        <h4 className="text-base font-bold text-text-primary">Result Status</h4>
-                      </div>
-                      <div className="space-y-1 text-xs">
-                        <div className="flex justify-between py-1 border-b border-border">
-                          <span className="text-text-secondary">Publish Status:</span>
-                          <span 
-                            className={`font-bold uppercase px-2 py-0.5 rounded-full text-[11px] select-none transition-all ${
-                              currentClass.status === 'Published' 
-                                ? 'bg-green-500/10 text-green-600 cursor-pointer hover:bg-green-500/20 active:scale-95' 
-                                : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
-                            }`}
-                            onClick={() => {
-                              if (currentClass.status === 'Published') {
-                                handleUnpublishClassResults(selectedExam, targetClassId);
-                              }
-                            }}
-                          >
-                            {currentClass.status}
-                          </span>
+                  {/* CARD 1: Create Scheme */}
+                  <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
+                    <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-primary">
+                          <Calendar className="h-5 w-5" />
+                          <h4 className="text-base font-bold text-text-primary">Create Scheme</h4>
                         </div>
-                        <div className="flex justify-between py-1 border-b border-border">
-                          <span className="text-text-secondary">Publish Date:</span>
-                          <span className="font-mono text-text-primary">{currentClass.publish_date || '—'}</span>
-                        </div>
+                        <p className="text-xs text-text-secondary leading-relaxed">
+                          Configure exam papers, schedule dates/times, max marks, and room assignments for {currentClass.name}.
+                        </p>
                       </div>
-                    </div>
-                    <div className="pt-2">
-                      {currentClass.status === 'Draft' ? (
-                        <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold font-sans cursor-pointer" onClick={() => handlePublishClassResults(selectedExam, targetClassId)}>
-                          <CheckCircle className="h-4 w-4" /> Publish Result
+                      <div className="pt-2">
+                        <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" onClick={() => handleOpenTimetable(selectedExam, targetClassId)}>
+                          <Calendar className="h-4 w-4" /> Create Scheme
                         </Button>
-                      ) : (
-                        <Button 
-                          type="button"
-                          className="w-full text-xs font-bold bg-amber-600/10 hover:bg-amber-600/20 text-amber-600 border border-amber-600/20 cursor-pointer flex items-center justify-center gap-2" 
-                          onClick={() => handleUnpublishClassResults(selectedExam, targetClassId)}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* CARD 5: Seating Plan */}
+                  <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
+                    <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-primary">
+                          <Users className="h-5 w-5" />
+                          <h4 className="text-base font-bold text-text-primary">Seating Plan</h4>
+                        </div>
+                        <p className="text-xs text-text-secondary leading-relaxed">
+                          Generate examination seating arrangements, room allocation, student seating slips, and printable seating plans.
+                        </p>
+                      </div>
+                      <div className="pt-2">
+                        <Button
+                          className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer"
+                          onClick={() => navigate('/school-admin/exams/seating-plan', {
+                            state: {
+                              examId: selectedExam.id,
+                              classId: targetClassId,
+                              activeView: effectiveActiveView || 'classes',
+                              view: hasSeatingPlan ? 'slips' : 'config'
+                            }
+                          })}
                         >
-                          <AlertCircle className="h-4 w-4" /> Move to Draft
+                          <Users className="h-4 w-4" /> {hasSeatingPlan ? 'Open Seating Plan' : 'Create Seating Plan'}
                         </Button>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* CARD 6: Question Paper Designer */}
+                  <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
+                    <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-primary">
+                          <FileText className="h-5 w-5" />
+                          <h4 className="text-base font-bold text-text-primary">Question Paper Designer</h4>
+                        </div>
+                        <p className="text-xs text-text-secondary leading-relaxed">
+                          Create professional examination question papers with formatting tools, diagrams, tables, images, equations, and automatic PDF generation.
+                        </p>
+                      </div>
+                      <div className="pt-2">
+                        <Button
+                          className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer"
+                          onClick={() => navigate('/school-admin/exams/question-paper-designer', {
+                            state: {
+                              examId: selectedExam?.id,
+                              classId: targetClassId,
+                              activeView: effectiveActiveView || 'classes',
+                              examName: selectedExam?.name
+                            }
+                          })}
+                        >
+                          <FileText className="h-4 w-4" /> OPEN QUESTION PAPER DESIGNER
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* CARD 2: Enter Marks */}
+                  <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
+                    <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-primary">
+                          <Edit3 className="h-5 w-5" />
+                          <h4 className="text-base font-bold text-text-primary">Enter Marks</h4>
+                        </div>
+                        <p className="text-xs text-text-secondary leading-relaxed">
+                          Enter and manage subject-wise marks, absent records, and teacher remarks in a real-time auto-saving spreadsheet.
+                        </p>
+                      </div>
+                      <div className="pt-2">
+                        <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" onClick={() => handleOpenMarksEntry(selectedExam, targetClassId)}>
+                          <Edit3 className="h-4 w-4" /> Open Marks Entry
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* CARD 3: Single Exam Report Cards */}
+                  <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
+                    <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-primary">
+                          <Award className="h-5 w-5" />
+                          <h4 className="text-base font-bold text-text-primary">
+                            {selectedExam?.name ? `${selectedExam.name} Report Cards` : 'Test Report Cards'}
+                          </h4>
+                        </div>
+                        <p className="text-xs text-text-secondary leading-relaxed">
+                          Generate, preview, print, or download individual exam report cards with automated class ranks, section ranks, and attendance.
+                        </p>
+                      </div>
+                      <div className="pt-2">
+                        <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold cursor-pointer" onClick={() => handleOpenReportCards(selectedExam, targetClassId)}>
+                          <Award className="h-4 w-4" /> Open {selectedExam?.name || 'Test'} Report Cards
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+
+                  {/* CARD 4: Result Status / Publish */}
+                  <Card className="hover:border-primary/20 transition-all shadow-xs flex flex-col justify-between">
+                    <CardContent className="p-6 space-y-4 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-primary">
+                          <Settings className="h-5 w-5" />
+                          <h4 className="text-base font-bold text-text-primary">Result Status</h4>
+                        </div>
+                        <div className="space-y-1 text-xs">
+                          <div className="flex justify-between py-1 border-b border-border">
+                            <span className="text-text-secondary">Publish Status:</span>
+                            <span
+                              className={`font-bold uppercase px-2 py-0.5 rounded-full text-[11px] select-none transition-all ${currentClass.status === 'Published'
+                                  ? 'bg-green-500/10 text-green-600 cursor-pointer hover:bg-green-500/20 active:scale-95'
+                                  : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
+                                }`}
+                              onClick={() => {
+                                if (currentClass.status === 'Published') {
+                                  handleUnpublishClassResults(selectedExam, targetClassId);
+                                }
+                              }}
+                            >
+                              {currentClass.status}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1 border-b border-border">
+                            <span className="text-text-secondary">Publish Date:</span>
+                            <span className="font-mono text-text-primary">{currentClass.publish_date || '—'}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="pt-2">
+                        {currentClass.status === 'Draft' ? (
+                          <Button className="w-full flex items-center justify-center gap-2 text-xs font-bold font-sans cursor-pointer" onClick={() => handlePublishClassResults(selectedExam, targetClassId)}>
+                            <CheckCircle className="h-4 w-4" /> Publish Result
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            className="w-full text-xs font-bold bg-amber-600/10 hover:bg-amber-600/20 text-amber-600 border border-amber-600/20 cursor-pointer flex items-center justify-center gap-2"
+                            onClick={() => handleUnpublishClassResults(selectedExam, targetClassId)}
+                          >
+                            <AlertCircle className="h-4 w-4" /> Move to Draft
+                          </Button>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
               </div>
-            </div>
             );
           })()}
         </div>
@@ -3853,254 +3849,254 @@ export default function ExamsPage() {
         const isTimetableEditable = !isReadOnly && !isSchemePublished;
 
         return (
-        <div className="space-y-6 animate-in fade-in duration-300 no-print">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setActiveView('classes')}
-              className="font-bold text-zinc-900 dark:text-zinc-50 border border-zinc-200 dark:border-zinc-800 bg-surface hover:bg-zinc-50 px-4 py-2 rounded-lg text-sm transition-all shadow-2xs cursor-pointer"
-            >
-              Back
-            </button>
-            <div>
-              <h3 className="text-xl font-bold text-text-primary">Manage Exam Timetable</h3>
-              <p className="text-xs text-text-secondary">
-                {selectedExam.name} — Class: {(() => {
-                  const cls = classes.find(c => c.id === parseInt(selectedClassId)) || examClassStatuses.find(c => c.id === parseInt(selectedClassId));
-                  if (!cls) return '';
-                  return `${cls.name}${cls.section ? ` - ${cls.section}` : ''}`;
-                })()}
-              </p>
+          <div className="space-y-6 animate-in fade-in duration-300 no-print">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveView('classes')}
+                className="font-bold text-zinc-900 dark:text-zinc-50 border border-zinc-200 dark:border-zinc-800 bg-surface hover:bg-zinc-50 px-4 py-2 rounded-lg text-sm transition-all shadow-2xs cursor-pointer"
+              >
+                Back
+              </button>
+              <div>
+                <h3 className="text-xl font-bold text-text-primary">Manage Exam Timetable</h3>
+                <p className="text-xs text-text-secondary">
+                  {selectedExam.name} — Class: {(() => {
+                    const cls = classes.find(c => c.id === parseInt(selectedClassId)) || examClassStatuses.find(c => c.id === parseInt(selectedClassId));
+                    if (!cls) return '';
+                    return `${cls.name}${cls.section ? ` - ${cls.section}` : ''}`;
+                  })()}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-6">
-            {/* 1. Add Paper block */}
-            {isTimetableEditable ? (
-              <Card className="shadow-sm rounded-2xl overflow-visible relative z-30">
-                <CardHeader className="py-4 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 rounded-t-2xl flex flex-row justify-between items-center space-y-0">
-                  <CardTitle className="text-sm font-bold text-text-primary">
-                    {editingPaper ? 'Edit Paper' : 'Add Paper'}
-                  </CardTitle>
-                  <div className="flex items-center gap-2">
-                    {editingPaper && (
-                      <Button 
-                        type="button" 
-                        variant="secondary" 
-                        className="h-7 px-3 text-xs font-bold"
-                        onClick={() => {
-                          setEditingPaper(null);
-                          const testMaxMarks = parseFloat(selectedExam?.max_marks) || 30;
-                          const testPassMarks = Math.ceil(testMaxMarks * 0.33);
-                          setNewPaper({
-                            subject_id: '',
-                            exam_date: suggestNextExamDate(selectedExam, timetablePapers, holidays),
-                            start_time: '',
-                            end_time: '',
-                            max_marks: String(testMaxMarks),
-                            passing_marks: String(testPassMarks),
-                            room: ''
-                          });
-                          setError('');
-                          setSuccess('');
-                        }}
-                      >
-                        Cancel Edit
-                      </Button>
-                    )}
-                    <div className="mr-3 flex flex-col items-end select-none border-r border-border pr-3">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Subjects Completed</span>
-                      <span className="text-xl font-bold font-display text-primary leading-tight">
-                        {scheduledCount}
-                      </span>
-                    </div>
-                    <Button 
-                      type="submit" 
-                      form="add-paper-form"
-                      className="flex items-center gap-2 text-xs font-bold min-w-[110px] justify-center" 
-                      disabled={submitting || (allSubjectsScheduled && !editingPaper) || (filteredClassSubjects.length === 0 && !editingPaper)}
-                    >
-                      {submitting ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>{editingPaper ? 'Saving...' : 'Adding...'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="h-4 w-4" /> {editingPaper ? 'Save Changes' : 'Add Paper'}
-                        </>
+            <div className="space-y-6">
+              {/* 1. Add Paper block */}
+              {isTimetableEditable ? (
+                <Card className="shadow-sm rounded-2xl overflow-visible relative z-30">
+                  <CardHeader className="py-4 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 rounded-t-2xl flex flex-row justify-between items-center space-y-0">
+                    <CardTitle className="text-sm font-bold text-text-primary">
+                      {editingPaper ? 'Edit Paper' : 'Add Paper'}
+                    </CardTitle>
+                    <div className="flex items-center gap-2">
+                      {editingPaper && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-7 px-3 text-xs font-bold"
+                          onClick={() => {
+                            setEditingPaper(null);
+                            const testMaxMarks = parseFloat(selectedExam?.max_marks) || 30;
+                            const testPassMarks = Math.ceil(testMaxMarks * 0.33);
+                            setNewPaper({
+                              subject_id: '',
+                              exam_date: suggestNextExamDate(selectedExam, timetablePapers, holidays),
+                              start_time: '',
+                              end_time: '',
+                              max_marks: String(testMaxMarks),
+                              passing_marks: String(testPassMarks),
+                              room: ''
+                            });
+                            setError('');
+                            setSuccess('');
+                          }}
+                        >
+                          Cancel Edit
+                        </Button>
                       )}
-                    </Button>
-                  </div>
-                </CardHeader>
-                <CardContent className="p-4">
-                  <form id="add-paper-form" onSubmit={handleAddPaperLocal} className="space-y-4">
-                    {/* Row 1 */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {/* Subject Select */}
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-text-secondary uppercase">Select Subject</label>
-                        <CustomSelect 
-                          value={newPaper.subject_id} 
-                          onChange={val => setNewPaper(p => ({ ...p, subject_id: val }))}
-                          disabled={Boolean(editingPaper)}
-                          placeholder="-- Choose Subject --"
-                          options={classSubjects.map(s => {
-                            const isCreated = timetablePapers.some(p => p.subject_id === s.id && (!editingPaper || editingPaper.subject_id !== s.id));
-                            return {
-                              value: String(s.id),
-                              label: `${s.name}${isCreated ? ' (Created)' : ''}`
-                            };
-                          })}
-                          buttonClassName="h-9"
-                        />
+                      <div className="mr-3 flex flex-col items-end select-none border-r border-border pr-3">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Subjects Completed</span>
+                        <span className="text-xl font-bold font-display text-primary leading-tight">
+                          {scheduledCount}
+                        </span>
                       </div>
-
-                      {/* Exam Date */}
-                      <div className="space-y-1.5 font-sans">
-                        <label className="text-xs font-bold text-text-secondary uppercase">Exam Date</label>
-                        <CalendarDatePicker
-                          min={selectedExam.start_date}
-                          max={selectedExam.end_date}
-                          allowPast={true}
-                          value={newPaper.exam_date}
-                          onChange={e => setNewPaper(p => ({ ...p, exam_date: e.target.value }))}
-                          onError={err => {
-                            setError(err);
-                            setTimeout(() => setError(''), 4000);
-                          }}
-                          holidays={holidays}
-                          required
-                        />
-                      </div>
+                      <Button
+                        type="submit"
+                        form="add-paper-form"
+                        className="flex items-center gap-2 text-xs font-bold min-w-[110px] justify-center"
+                        disabled={submitting || (allSubjectsScheduled && !editingPaper) || (filteredClassSubjects.length === 0 && !editingPaper)}
+                      >
+                        {submitting ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>{editingPaper ? 'Saving...' : 'Adding...'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-4 w-4" /> {editingPaper ? 'Save Changes' : 'Add Paper'}
+                          </>
+                        )}
+                      </Button>
                     </div>
+                  </CardHeader>
+                  <CardContent className="p-4">
+                    <form id="add-paper-form" onSubmit={handleAddPaperLocal} className="space-y-4">
+                      {/* Row 1 */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {/* Subject Select */}
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-bold text-text-secondary uppercase">Select Subject</label>
+                          <CustomSelect
+                            value={newPaper.subject_id}
+                            onChange={val => setNewPaper(p => ({ ...p, subject_id: val }))}
+                            disabled={Boolean(editingPaper)}
+                            placeholder="-- Choose Subject --"
+                            options={classSubjects.map(s => {
+                              const isCreated = timetablePapers.some(p => p.subject_id === s.id && (!editingPaper || editingPaper.subject_id !== s.id));
+                              return {
+                                value: String(s.id),
+                                label: `${s.name}${isCreated ? ' (Created)' : ''}`
+                              };
+                            })}
+                            buttonClassName="h-9"
+                          />
+                        </div>
 
-                    {/* Row 2 */}
-                    <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-                      {/* Evaluation Type */}
-                      <div className="space-y-1.5 md:col-span-1">
-                        <label className="text-xs font-bold text-text-secondary uppercase">Evaluation Type</label>
-                        <CustomSelect 
-                          value={newPaper.evaluation_type || 'marks'} 
-                          onChange={val => {
-                            const defaultMax = parseFloat(selectedExam?.max_marks) || 30;
-                            const defaultPass = Math.ceil(defaultMax * 0.33);
-                            setNewPaper(p => ({
-                              ...p,
-                              evaluation_type: val,
-                              max_marks: val === 'grade' ? '0' : (p.max_marks || String(defaultMax)),
-                              passing_marks: val === 'grade' ? '0' : (p.passing_marks || String(defaultPass))
-                            }));
-                          }}
-                          options={[
-                            { value: 'marks', label: 'Marks Based (0-100)' },
-                            { value: 'grade', label: 'Grade Based (A, B, C, D)' }
-                          ]}
-                          buttonClassName="h-9"
-                        />
+                        {/* Exam Date */}
+                        <div className="space-y-1.5 font-sans">
+                          <label className="text-xs font-bold text-text-secondary uppercase">Exam Date</label>
+                          <CalendarDatePicker
+                            min={selectedExam.start_date}
+                            max={selectedExam.end_date}
+                            allowPast={true}
+                            value={newPaper.exam_date}
+                            onChange={e => setNewPaper(p => ({ ...p, exam_date: e.target.value }))}
+                            onError={err => {
+                              setError(err);
+                              setTimeout(() => setError(''), 4000);
+                            }}
+                            holidays={holidays}
+                            required
+                          />
+                        </div>
                       </div>
 
-                      {/* Start Time */}
-                      <div className="space-y-1.5 font-sans">
-                        <label className="text-xs font-bold text-text-secondary uppercase">Start Time</label>
-                        <Input type="time" value={newPaper.start_time} onChange={e => setNewPaper(p => ({ ...p, start_time: e.target.value }))} required className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong" />
-                      </div>
-
-                      {/* End Time */}
-                      <div className="space-y-1.5 font-sans">
-                        <label className="text-xs font-bold text-text-secondary uppercase">End Time</label>
-                        <Input type="time" value={newPaper.end_time} onChange={e => setNewPaper(p => ({ ...p, end_time: e.target.value }))} required className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong" />
-                      </div>
-
-                      {newPaper.evaluation_type === 'grade' ? (
-                        <div className="space-y-1.5 md:col-span-2">
-                          <label className="text-xs font-bold text-amber-700 dark:text-amber-400 uppercase">Grading Scale (Direct Grade)</label>
-                          <CustomSelect 
-                            value={newPaper.grading_scale || 'A,B,C,D'} 
-                            onChange={val => setNewPaper(p => ({ ...p, grading_scale: val }))}
+                      {/* Row 2 */}
+                      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                        {/* Evaluation Type */}
+                        <div className="space-y-1.5 md:col-span-1">
+                          <label className="text-xs font-bold text-text-secondary uppercase">Evaluation Type</label>
+                          <CustomSelect
+                            value={newPaper.evaluation_type || 'marks'}
+                            onChange={val => {
+                              const defaultMax = parseFloat(selectedExam?.max_marks) || 30;
+                              const defaultPass = Math.ceil(defaultMax * 0.33);
+                              setNewPaper(p => ({
+                                ...p,
+                                evaluation_type: val,
+                                max_marks: val === 'grade' ? '0' : (p.max_marks || String(defaultMax)),
+                                passing_marks: val === 'grade' ? '0' : (p.passing_marks || String(defaultPass))
+                              }));
+                            }}
                             options={[
-                              { value: 'A,B,C,D', label: '4-Tier Scale (A, B, C, D)' }
+                              { value: 'marks', label: 'Marks Based (0-100)' },
+                              { value: 'grade', label: 'Grade Based (A, B, C, D)' }
                             ]}
                             buttonClassName="h-9"
                           />
                         </div>
-                      ) : (
-                        <>
-                          {/* Max Marks */}
-                          <div className="space-y-1.5 font-sans">
-                            <label className="text-xs font-bold text-text-secondary uppercase">Maximum Marks</label>
-                            <Input 
-                              type="number" 
-                              step="1"
-                              min="1"
-                              value={newPaper.max_marks} 
-                              onChange={e => {
-                                const val = e.target.value;
-                                const numMax = parseFloat(val) || 0;
-                                const calcPass = Math.ceil(numMax * 0.33);
-                                setNewPaper(p => ({
-                                  ...p,
-                                  max_marks: val,
-                                  passing_marks: numMax > 0 ? String(calcPass) : p.passing_marks
-                                }));
-                              }} 
-                              required 
-                              className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
+
+                        {/* Start Time */}
+                        <div className="space-y-1.5 font-sans">
+                          <label className="text-xs font-bold text-text-secondary uppercase">Start Time</label>
+                          <Input type="time" value={newPaper.start_time} onChange={e => setNewPaper(p => ({ ...p, start_time: e.target.value }))} required className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong" />
+                        </div>
+
+                        {/* End Time */}
+                        <div className="space-y-1.5 font-sans">
+                          <label className="text-xs font-bold text-text-secondary uppercase">End Time</label>
+                          <Input type="time" value={newPaper.end_time} onChange={e => setNewPaper(p => ({ ...p, end_time: e.target.value }))} required className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong" />
+                        </div>
+
+                        {newPaper.evaluation_type === 'grade' ? (
+                          <div className="space-y-1.5 md:col-span-2">
+                            <label className="text-xs font-bold text-amber-700 dark:text-amber-400 uppercase">Grading Scale (Direct Grade)</label>
+                            <CustomSelect
+                              value={newPaper.grading_scale || 'A,B,C,D'}
+                              onChange={val => setNewPaper(p => ({ ...p, grading_scale: val }))}
+                              options={[
+                                { value: 'A,B,C,D', label: '4-Tier Scale (A, B, C, D)' }
+                              ]}
+                              buttonClassName="h-9"
                             />
                           </div>
+                        ) : (
+                          <>
+                            {/* Max Marks */}
+                            <div className="space-y-1.5 font-sans">
+                              <label className="text-xs font-bold text-text-secondary uppercase">Maximum Marks</label>
+                              <Input
+                                type="number"
+                                step="1"
+                                min="1"
+                                value={newPaper.max_marks}
+                                onChange={e => {
+                                  const val = e.target.value;
+                                  const numMax = parseFloat(val) || 0;
+                                  const calcPass = Math.ceil(numMax * 0.33);
+                                  setNewPaper(p => ({
+                                    ...p,
+                                    max_marks: val,
+                                    passing_marks: numMax > 0 ? String(calcPass) : p.passing_marks
+                                  }));
+                                }}
+                                required
+                                className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
+                              />
+                            </div>
 
-                          {/* Passing Marks */}
-                          <div className="space-y-1.5 font-sans">
-                            <label className="text-xs font-bold text-text-secondary uppercase">Passing Marks</label>
-                            <Input 
-                              type="number" 
-                              step="1"
-                              min="1"
-                              value={newPaper.passing_marks} 
-                              onChange={e => {
-                                const val = e.target.value;
-                                const numPass = parseFloat(val);
-                                const ceiled = (numPass && !isNaN(numPass) && numPass > 0) ? String(Math.ceil(numPass)) : val;
-                                setNewPaper(p => ({
-                                  ...p,
-                                  passing_marks: ceiled
-                                }));
-                              }} 
-                              required 
-                              className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
-                            />
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </form>
-                </CardContent>
-              </Card>
-            ) : (
-              <Card className="h-fit shadow-sm bg-zinc-50 border border-zinc-200">
-                <CardContent className="p-5 text-center text-text-muted text-xs font-semibold">
-                  Timetable configurations are read-only for Published examinations.
-                </CardContent>
-              </Card>
-            )}
+                            {/* Passing Marks */}
+                            <div className="space-y-1.5 font-sans">
+                              <label className="text-xs font-bold text-text-secondary uppercase">Passing Marks</label>
+                              <Input
+                                type="number"
+                                step="1"
+                                min="1"
+                                value={newPaper.passing_marks}
+                                onChange={e => {
+                                  const val = e.target.value;
+                                  const numPass = parseFloat(val);
+                                  const ceiled = (numPass && !isNaN(numPass) && numPass > 0) ? String(Math.ceil(numPass)) : val;
+                                  setNewPaper(p => ({
+                                    ...p,
+                                    passing_marks: ceiled
+                                  }));
+                                }}
+                                required
+                                className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </form>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card className="h-fit shadow-sm bg-zinc-50 border border-zinc-200">
+                  <CardContent className="p-5 text-center text-text-muted text-xs font-semibold">
+                    Timetable configurations are read-only for Published examinations.
+                  </CardContent>
+                </Card>
+              )}
 
-            {/* 2. Paper Schedule list */}
-            <Card className="shadow-sm rounded-2xl overflow-hidden relative z-10">
-              <CardHeader className="py-4 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 rounded-t-2xl flex flex-row justify-between items-center space-y-0">
-                <CardTitle className="text-sm font-bold text-text-primary">Exam Papers</CardTitle>
-                {timetablePapers.length > 0 && (
+              {/* 2. Paper Schedule list */}
+              <Card className="shadow-sm rounded-2xl overflow-hidden relative z-10">
+                <CardHeader className="py-4 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 rounded-t-2xl flex flex-row justify-between items-center space-y-0">
+                  <CardTitle className="text-sm font-bold text-text-primary">Exam Papers</CardTitle>
+                  {timetablePapers.length > 0 && (
                     <div className="flex items-center gap-2">
-                      <Button 
-                        type="button" 
-                        variant="outline" 
+                      <Button
+                        type="button"
+                        variant="outline"
                         className="flex items-center gap-2 text-xs font-bold py-1.5 px-3 border-border hover:bg-zinc-100 dark:hover:bg-zinc-900 cursor-pointer"
                         onClick={handleOpenInstructionsPopup}
                       >
                         <BookOpen className="h-4 w-4" /> Instructions
                       </Button>
                       {isSchemePublished ? (
-                        <Button 
-                          type="button" 
+                        <Button
+                          type="button"
                           variant="secondary"
                           className="flex items-center gap-2 text-xs font-bold py-1.5 px-3 cursor-pointer border-rose-200 text-rose-600 hover:bg-rose-50"
                           onClick={handleUnpublishSchemeClick}
@@ -4109,8 +4105,8 @@ export default function ExamsPage() {
                           <RotateCcw className="h-4 w-4" /> Revert to Draft
                         </Button>
                       ) : (
-                        <Button 
-                          type="button" 
+                        <Button
+                          type="button"
                           variant="default"
                           className="flex items-center gap-2 text-xs font-bold py-1.5 px-3 cursor-pointer"
                           onClick={handlePublishSchemeClick}
@@ -4119,7 +4115,7 @@ export default function ExamsPage() {
                           <Check className="h-4 w-4" /> Publish Scheme
                         </Button>
                       )}
-                      <Button 
+                      <Button
                         type="button"
                         className="flex items-center gap-2 text-xs font-bold py-1.5 px-3 cursor-pointer"
                         onClick={handleDownloadSchemeClick}
@@ -4127,75 +4123,75 @@ export default function ExamsPage() {
                         <Download className="h-4 w-4" /> Download Scheme
                       </Button>
                     </div>
-                )}
-              </CardHeader>
-              <Table containerClassName="border-0 rounded-none shadow-none bg-transparent">
-                <TableHeader className="bg-zinc-50/50 dark:bg-zinc-900/50 border-b border-border">
-                  <TableRow className="bg-zinc-50/50 dark:bg-zinc-900/50 border-0 rounded-none">
-                    <TableHead className="text-xs font-semibold text-text-primary rounded-none border-0">Subject</TableHead>
-                    <TableHead className="text-xs font-semibold text-text-primary">Date</TableHead>
-                    <TableHead className="text-xs font-semibold text-text-primary">Time</TableHead>
-                    <TableHead className="text-xs font-semibold text-text-primary">Max Marks</TableHead>
-                    <TableHead className="text-xs font-semibold text-text-primary">Passing Marks</TableHead>
-                    {isTimetableEditable && <TableHead className="text-xs font-semibold text-text-primary text-right">Action</TableHead>}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(!Array.isArray(timetablePapers) || timetablePapers.length === 0) ? (
-                    <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={6} className="text-center py-8 text-text-muted">
-                        No papers scheduled for this examination yet. Use the form above to add papers.
-                      </TableCell>
+                  )}
+                </CardHeader>
+                <Table containerClassName="border-0 rounded-none shadow-none bg-transparent">
+                  <TableHeader className="bg-zinc-50/50 dark:bg-zinc-900/50 border-b border-border">
+                    <TableRow className="bg-zinc-50/50 dark:bg-zinc-900/50 border-0 rounded-none">
+                      <TableHead className="text-xs font-semibold text-text-primary rounded-none border-0">Subject</TableHead>
+                      <TableHead className="text-xs font-semibold text-text-primary">Date</TableHead>
+                      <TableHead className="text-xs font-semibold text-text-primary">Time</TableHead>
+                      <TableHead className="text-xs font-semibold text-text-primary">Max Marks</TableHead>
+                      <TableHead className="text-xs font-semibold text-text-primary">Passing Marks</TableHead>
+                      {isTimetableEditable && <TableHead className="text-xs font-semibold text-text-primary text-right">Action</TableHead>}
                     </TableRow>
-                  ) : (Array.isArray(timetablePapers) ? timetablePapers : []).map((paper, idx) => {
-                    const isGradePaper = paper.evaluation_type === 'grade' || parseFloat(paper.max_marks) === 0;
-                    return (
-                      <TableRow key={idx} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-900/50 transition-colors">
-                        <TableCell className="font-semibold text-text-primary flex items-center gap-2">
-                          <span>{paper.subject_name}</span>
-                          {isGradePaper && (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950 dark:text-amber-300 uppercase">
-                              Grade Based
-                            </span>
-                          )}
+                  </TableHeader>
+                  <TableBody>
+                    {(!Array.isArray(timetablePapers) || timetablePapers.length === 0) ? (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell colSpan={6} className="text-center py-8 text-text-muted">
+                          No papers scheduled for this examination yet. Use the form above to add papers.
                         </TableCell>
-                        <TableCell className="text-xs font-mono">{formatDateString(paper.exam_date)}</TableCell>
-                        <TableCell className="text-xs font-mono">{formatTimeString(paper.start_time)} – {formatTimeString(paper.end_time)}</TableCell>
-                        <TableCell className="text-xs font-mono">{isGradePaper ? '—' : paper.max_marks}</TableCell>
-                        <TableCell className="text-xs font-mono">{isGradePaper ? '—' : paper.passing_marks}</TableCell>
-                        {isTimetableEditable && (
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownItem onClick={() => {
-                                setEditingPaper(paper);
-                                setNewPaper({
-                                  subject_id: paper.subject_id.toString(),
-                                  exam_date: paper.exam_date,
-                                  start_time: paper.start_time.slice(0, 5),
-                                  end_time: paper.end_time.slice(0, 5),
-                                  evaluation_type: paper.evaluation_type || (parseFloat(paper.max_marks) === 0 ? 'grade' : 'marks'),
-                                  grading_scale: paper.grading_scale || 'A,B,C,D,E',
-                                  max_marks: parseFloat(paper.max_marks) || 100,
-                                  passing_marks: parseFloat(paper.passing_marks) || 40,
-                                  room: paper.room || ''
-                                });
-                              }}>
-                                Edit Paper
-                              </DropdownItem>
-                              <DropdownItem destructive onClick={() => handleDeletePaperClick(paper)}>
-                                Delete Paper
-                              </DropdownItem>
-                            </DropdownMenu>
-                          </TableCell>
-                        )}
                       </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </Card>
+                    ) : (Array.isArray(timetablePapers) ? timetablePapers : []).map((paper, idx) => {
+                      const isGradePaper = paper.evaluation_type === 'grade' || parseFloat(paper.max_marks) === 0;
+                      return (
+                        <TableRow key={idx} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-900/50 transition-colors">
+                          <TableCell className="font-semibold text-text-primary flex items-center gap-2">
+                            <span>{paper.subject_name}</span>
+                            {isGradePaper && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950 dark:text-amber-300 uppercase">
+                                Grade Based
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs font-mono">{formatDateString(paper.exam_date)}</TableCell>
+                          <TableCell className="text-xs font-mono">{formatTimeString(paper.start_time)} – {formatTimeString(paper.end_time)}</TableCell>
+                          <TableCell className="text-xs font-mono">{isGradePaper ? '—' : paper.max_marks}</TableCell>
+                          <TableCell className="text-xs font-mono">{isGradePaper ? '—' : paper.passing_marks}</TableCell>
+                          {isTimetableEditable && (
+                            <TableCell className="text-right">
+                              <DropdownMenu>
+                                <DropdownItem onClick={() => {
+                                  setEditingPaper(paper);
+                                  setNewPaper({
+                                    subject_id: paper.subject_id.toString(),
+                                    exam_date: paper.exam_date,
+                                    start_time: paper.start_time.slice(0, 5),
+                                    end_time: paper.end_time.slice(0, 5),
+                                    evaluation_type: paper.evaluation_type || (parseFloat(paper.max_marks) === 0 ? 'grade' : 'marks'),
+                                    grading_scale: paper.grading_scale || 'A,B,C,D,E',
+                                    max_marks: parseFloat(paper.max_marks) || 100,
+                                    passing_marks: parseFloat(paper.passing_marks) || 40,
+                                    room: paper.room || ''
+                                  });
+                                }}>
+                                  Edit Paper
+                                </DropdownItem>
+                                <DropdownItem destructive onClick={() => handleDeletePaperClick(paper)}>
+                                  Delete Paper
+                                </DropdownItem>
+                              </DropdownMenu>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </Card>
+            </div>
           </div>
-        </div>
         );
       })()}
 
@@ -4230,14 +4226,14 @@ export default function ExamsPage() {
             <Card className="flex flex-col justify-center p-4 h-24">
               <div className="space-y-1.5 w-full">
                 <label className="text-xs font-bold text-text-secondary uppercase">Select Scheduled Subject</label>
-                <CustomSelect 
-                  value={selectedSubjectId} 
+                <CustomSelect
+                  value={selectedSubjectId}
                   onChange={handleSubjectChange}
                   options={(Array.isArray(timetablePapers) ? timetablePapers : (timetablePapers?.papers || [])).map(p => {
                     const isDone = Boolean(
-                      p?.marks_completed === true || 
-                      p?.marks_completed === 1 || 
-                      p?.marks_completed === '1' || 
+                      p?.marks_completed === true ||
+                      p?.marks_completed === 1 ||
+                      p?.marks_completed === '1' ||
                       p?.marks_completed === 'true'
                     );
                     const subjectName = p?.subject_name || p?.name || 'Subject';
@@ -4293,9 +4289,9 @@ export default function ExamsPage() {
                         <TableCell className="font-mono font-semibold text-text-secondary">{s.roll_no || '-'}</TableCell>
                         <TableCell className="font-semibold text-text-primary">{s.student_name}</TableCell>
                         <TableCell>
-                          <input 
-                            type="checkbox" 
-                            className="rounded border-zinc-300 h-4 w-4 accent-primary cursor-pointer" 
+                          <input
+                            type="checkbox"
+                            className="rounded border-zinc-300 h-4 w-4 accent-primary cursor-pointer"
                             disabled={isReadOnlyField}
                             checked={s.is_absent === 1}
                             onChange={e => handleMarkCellChange(s.student_id, 'is_absent', e.target.checked)}
@@ -4330,7 +4326,7 @@ export default function ExamsPage() {
                               );
                             })()
                           ) : (
-                            <Input 
+                            <Input
                               ref={el => { markInputRefs.current[s.student_id] = el; }}
                               type="text"
                               inputMode="numeric"
@@ -4433,8 +4429,8 @@ export default function ExamsPage() {
                           )}
                         </TableCell>
                         <TableCell>
-                          <Input aria-label="Add remarks..." 
-                            placeholder="Add remarks..." 
+                          <Input aria-label="Add remarks..."
+                            placeholder="Add remarks..."
                             className="h-8 text-xs w-full"
                             disabled={isReadOnlyField}
                             value={s.remarks || ''}
@@ -4517,9 +4513,8 @@ export default function ExamsPage() {
                     <TableCell className="font-bold text-xs text-primary">{card.grade}</TableCell>
                     <TableCell className="text-xs text-text-secondary">{card.attendance.attendance_rate}%</TableCell>
                     <TableCell>
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                        card.result === 'PASS' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'
-                      }`}>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${card.result === 'PASS' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'
+                        }`}>
                         {card.result}
                       </span>
                     </TableCell>
@@ -4591,6 +4586,8 @@ export default function ExamsPage() {
                           variant="outline"
                           className="h-8 text-xs font-bold text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:text-emerald-400"
                           onClick={async () => {
+                            setGradeError('');
+                            setGradeSuccess('');
                             setRemarkLoading(true);
                             try {
                               await schoolService.updateSchoolProfile({ report_card_remark: 'DYNAMIC' });
@@ -4598,7 +4595,7 @@ export default function ExamsPage() {
                               setSchoolProfile(prev => ({ ...(prev || {}), report_card_remark: 'DYNAMIC' }));
                               setGradeSuccess('Teacher remarks enabled successfully.');
                             } catch (err) {
-                              setGradeError('Failed to enable remarks.');
+                              setGradeError(err?.message || 'Failed to enable remarks.');
                             } finally {
                               setRemarkLoading(false);
                             }
@@ -4632,7 +4629,7 @@ export default function ExamsPage() {
                   )}
                 </div>
 
-                 <div className="border border-border rounded-xl overflow-hidden">
+                <div className="border border-border rounded-xl overflow-hidden">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -4724,7 +4721,8 @@ export default function ExamsPage() {
       {effectiveActiveView === 'final_reports' && (
         <div className="space-y-6 animate-in fade-in duration-300">
           {/* Print Styles Overrides for Class Export */}
-          <style dangerouslySetInnerHTML={{__html: `
+          <style dangerouslySetInnerHTML={{
+            __html: `
             @media print {
               @page {
                 size: portrait !important;
@@ -4859,9 +4857,8 @@ export default function ExamsPage() {
                     <TableCell className="font-bold text-xs text-amber-700">{card.summary.grade}</TableCell>
                     <TableCell className="text-xs text-text-secondary">{card.summary.attendance.attendance_rate}%</TableCell>
                     <TableCell>
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                        card.summary.result === 'PASS' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'
-                      }`}>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${card.summary.result === 'PASS' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'
+                        }`}>
                         {card.summary.result}
                       </span>
                     </TableCell>
@@ -4917,24 +4914,23 @@ export default function ExamsPage() {
       </Dialog>
 
       {/* CONFIRM TOGGLE PUBLISH EXAM DIALOG */}
-      <Dialog 
-        isOpen={showTogglePublishModal} 
+      <Dialog
+        isOpen={showTogglePublishModal}
         onClose={() => setShowTogglePublishModal(false)}
         title={togglePublishTarget?.status === 'Published' ? "Move Examination to Draft" : "Publish Examination"}
         footer={<>
           <Button variant="secondary" onClick={() => setShowTogglePublishModal(false)}>Cancel</Button>
-          <Button 
-            className={togglePublishTarget?.status === 'Published' ? "bg-amber-600 hover:bg-amber-700 text-white font-bold" : "bg-green-600 hover:bg-green-700 text-white font-bold"} 
-            onClick={confirmToggleExamPublishStatus} 
+          <Button
+            className={togglePublishTarget?.status === 'Published' ? "bg-amber-600 hover:bg-amber-700 text-white font-bold" : "bg-green-600 hover:bg-green-700 text-white font-bold"}
+            onClick={confirmToggleExamPublishStatus}
             disabled={submitting}
           >
             {submitting ? 'Updating...' : (togglePublishTarget?.status === 'Published' ? 'Yes, Move to Draft' : 'Yes, Publish')}
           </Button>
         </>}>
         <div className="space-y-3 p-1">
-          <div className={`mx-auto w-12 h-12 rounded-full flex items-center justify-center ${
-            togglePublishTarget?.status === 'Published' ? 'bg-amber-100 text-amber-600' : 'bg-green-100 text-green-600'
-          }`}>
+          <div className={`mx-auto w-12 h-12 rounded-full flex items-center justify-center ${togglePublishTarget?.status === 'Published' ? 'bg-amber-100 text-amber-600' : 'bg-green-100 text-green-600'
+            }`}>
             {togglePublishTarget?.status === 'Published' ? <AlertCircle className="h-6 w-6" /> : <CheckCircle className="h-6 w-6" />}
           </div>
           <p className="text-xs text-center text-text-secondary leading-relaxed font-semibold">
@@ -4966,12 +4962,12 @@ export default function ExamsPage() {
             <label htmlFor="examination-name" className="text-xs font-bold text-text-secondary uppercase">
               {newExam?.parent_id ? "Test Name *" : (isCBSEClassic ? "Terminal Examination Name *" : "Examination Name *")}
             </label>
-            <Input 
-              id="examination-name" 
-              placeholder={newExam?.parent_id ? "e.g. Unit Test 1, Sub-Enrichment, Term-I" : (isCBSEClassic ? "e.g. FIRST TERMINAL EXAMINATION PROGRESS" : "e.g. Half Yearly, Pre Board, Annual")} 
-              value={newExam.name} 
-              onChange={e => setNewExam(p => ({ ...p, name: e.target.value }))} 
-              required 
+            <Input
+              id="examination-name"
+              placeholder={newExam?.parent_id ? "e.g. Unit Test 1, Sub-Enrichment, Term-I" : (isCBSEClassic ? "e.g. FIRST TERMINAL EXAMINATION PROGRESS" : "e.g. Half Yearly, Pre Board, Annual")}
+              value={newExam.name}
+              onChange={e => setNewExam(p => ({ ...p, name: e.target.value }))}
+              required
               className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
             />
           </div>
@@ -4979,13 +4975,13 @@ export default function ExamsPage() {
           {Boolean(newExam?.parent_id) && (
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-text-secondary uppercase">Max Marks (Optional, e.g. 100, 50, 20)</label>
-              <Input 
+              <Input
                 type="number"
                 step="1"
                 min="1"
                 placeholder="e.g. 100"
-                value={newExam.max_marks || ''} 
-                onChange={e => setNewExam(p => ({ ...p, max_marks: e.target.value }))} 
+                value={newExam.max_marks || ''}
+                onChange={e => setNewExam(p => ({ ...p, max_marks: e.target.value }))}
                 className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
               />
             </div>
@@ -4994,24 +4990,24 @@ export default function ExamsPage() {
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-text-secondary uppercase">Start Date *</label>
-              <Input 
-                type="date" 
-                min={getExamMinStartDate(null, exams, newExam?.parent_id) || undefined} 
-                value={newExam.start_date || ''} 
-                onChange={e => setNewExam(p => ({ ...p, start_date: e.target.value }))} 
-                required 
+              <Input
+                type="date"
+                min={getExamMinStartDate(null, exams, newExam?.parent_id) || undefined}
+                value={newExam.start_date || ''}
+                onChange={e => setNewExam(p => ({ ...p, start_date: e.target.value }))}
+                required
                 className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
               />
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-text-secondary uppercase">End Date *</label>
-              <Input 
-                type="date" 
-                min={newExam.start_date || getExamMinStartDate(null, exams, newExam?.parent_id)} 
+              <Input
+                type="date"
+                min={newExam.start_date || getExamMinStartDate(null, exams, newExam?.parent_id)}
                 max={getExamMaxEndDate(null, exams, newExam?.parent_id) || undefined}
-                value={newExam.end_date || ''} 
-                onChange={e => setNewExam(p => ({ ...p, end_date: e.target.value }))} 
-                required 
+                value={newExam.end_date || ''}
+                onChange={e => setNewExam(p => ({ ...p, end_date: e.target.value }))}
+                required
                 className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
               />
             </div>
@@ -5034,8 +5030,8 @@ export default function ExamsPage() {
           </div>
           <h4 className="text-center font-bold text-text-primary text-sm mt-2">Are you sure you want to publish results?</h4>
           <p className="text-xs text-text-secondary leading-relaxed text-center">
-            Publishing results will lock marks and allow students and parents to view their report cards on their portal. 
-            Once published, you will not be able to edit timetable or student marks sheet entries. 
+            Publishing results will lock marks and allow students and parents to view their report cards on their portal.
+            Once published, you will not be able to edit timetable or student marks sheet entries.
             <strong className="block mt-2 text-primary font-bold">Note: You can mark the exam back to Draft later by clicking on the "Published" badge inside the Result Status card.</strong>
           </p>
         </div>
@@ -5088,12 +5084,12 @@ export default function ExamsPage() {
             <label htmlFor="examination-name-2" className="text-xs font-bold text-text-secondary uppercase">
               {editExamData?.parent_id ? "Test Name *" : (isCBSEClassic ? "Terminal Examination Name *" : "Examination Name *")}
             </label>
-            <Input 
-              id="examination-name-2" 
-              placeholder={editExamData?.parent_id ? "e.g. Unit Test 1, Sub-Enrichment, Term-I" : (isCBSEClassic ? "e.g. FIRST TERMINAL EXAMINATION PROGRESS" : "e.g. Half Yearly, Pre Board, Unit Test 1")} 
-              value={editExamData.name} 
-              onChange={e => setEditExamData(p => ({ ...p, name: e.target.value }))} 
-              required 
+            <Input
+              id="examination-name-2"
+              placeholder={editExamData?.parent_id ? "e.g. Unit Test 1, Sub-Enrichment, Term-I" : (isCBSEClassic ? "e.g. FIRST TERMINAL EXAMINATION PROGRESS" : "e.g. Half Yearly, Pre Board, Unit Test 1")}
+              value={editExamData.name}
+              onChange={e => setEditExamData(p => ({ ...p, name: e.target.value }))}
+              required
               className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
             />
           </div>
@@ -5101,13 +5097,13 @@ export default function ExamsPage() {
           {Boolean(editExamData?.parent_id) && (
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-text-secondary uppercase">Max Marks (Optional, e.g. 100, 50, 20)</label>
-              <Input 
+              <Input
                 type="number"
                 step="1"
                 min="1"
                 placeholder="e.g. 100"
-                value={editExamData.max_marks || ''} 
-                onChange={e => setEditExamData(p => ({ ...p, max_marks: e.target.value }))} 
+                value={editExamData.max_marks || ''}
+                onChange={e => setEditExamData(p => ({ ...p, max_marks: e.target.value }))}
                 className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
               />
             </div>
@@ -5117,24 +5113,24 @@ export default function ExamsPage() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-text-secondary uppercase">Start Date *</label>
-                <Input 
-                  type="date" 
-                  min={getExamMinStartDate(editExamData.id, exams, editExamData.parent_id) || undefined} 
+                <Input
+                  type="date"
+                  min={getExamMinStartDate(editExamData.id, exams, editExamData.parent_id) || undefined}
                   max={getExamMaxEndDate(editExamData.id, exams, editExamData.parent_id) || undefined}
-                  value={editExamData.start_date || ''} 
-                  onChange={e => setEditExamData(p => ({ ...p, start_date: e.target.value }))} 
+                  value={editExamData.start_date || ''}
+                  onChange={e => setEditExamData(p => ({ ...p, start_date: e.target.value }))}
                   required
                   className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
                 />
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-text-secondary uppercase">End Date *</label>
-                <Input 
-                  type="date" 
-                  min={editExamData.start_date || getExamMinStartDate(editExamData.id, exams, editExamData.parent_id)} 
+                <Input
+                  type="date"
+                  min={editExamData.start_date || getExamMinStartDate(editExamData.id, exams, editExamData.parent_id)}
                   max={getExamMaxEndDate(editExamData.id, exams, editExamData.parent_id) || undefined}
-                  value={editExamData.end_date || ''} 
-                  onChange={e => setEditExamData(p => ({ ...p, end_date: e.target.value }))} 
+                  value={editExamData.end_date || ''}
+                  onChange={e => setEditExamData(p => ({ ...p, end_date: e.target.value }))}
                   required
                   className="focus:ring-0 focus-visible:ring-0 focus:outline-none focus:border-border-strong"
                 />
@@ -5166,7 +5162,7 @@ export default function ExamsPage() {
           </div>
           <h4 className="text-center font-bold text-text-primary text-sm mt-2">Previously added exam papers & scheme will be reset!</h4>
           <p className="text-xs text-text-secondary leading-relaxed text-center">
-            You modified the Start Date / End Date for <strong>{selectedExamToEdit?.name}</strong>. 
+            You modified the Start Date / End Date for <strong>{selectedExamToEdit?.name}</strong>.
             Since papers and timetable entries have already been configured for this examination, changing the dates will <strong>reset (delete) all previously added papers and marks schemes</strong>. You will need to schedule a fresh paper scheme according to the new examination dates.
           </p>
           <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-3 text-center">
@@ -5178,8 +5174,8 @@ export default function ExamsPage() {
       </Dialog>
 
       {/* DELETE EXAM CONFIRM DIALOG WITH OTP VERIFICATION */}
-      <Dialog 
-        isOpen={isDeleteExamConfirmOpen} 
+      <Dialog
+        isOpen={isDeleteExamConfirmOpen}
         onClose={() => {
           if (!submitting && !requestingOtp) {
             setIsDeleteExamConfirmOpen(false);
@@ -5194,9 +5190,9 @@ export default function ExamsPage() {
               <Button variant="secondary" onClick={() => setIsDeleteExamConfirmOpen(false)} disabled={requestingOtp}>
                 Cancel
               </Button>
-              <Button 
-                className="bg-rose-600 hover:bg-rose-700 text-white font-bold" 
-                onClick={handleRequestDeleteOtp} 
+              <Button
+                className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                onClick={handleRequestDeleteOtp}
                 disabled={requestingOtp}
               >
                 {requestingOtp ? (
@@ -5210,20 +5206,20 @@ export default function ExamsPage() {
             </>
           ) : (
             <>
-              <Button 
-                variant="secondary" 
+              <Button
+                variant="secondary"
                 onClick={() => {
                   setDeleteStep('confirm');
                   setDeleteOtp('');
                   setDeleteOtpError('');
-                }} 
+                }}
                 disabled={submitting}
               >
                 Back
               </Button>
-              <Button 
-                className="bg-rose-600 hover:bg-rose-700 text-white font-bold" 
-                onClick={handleConfirmDeleteExamWithOtp} 
+              <Button
+                className="bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                onClick={handleConfirmDeleteExamWithOtp}
                 disabled={submitting || deleteOtp.trim().length !== 4}
               >
                 {submitting ? (
@@ -5288,11 +5284,10 @@ export default function ExamsPage() {
                   type="button"
                   onClick={handleResendDeleteOtp}
                   disabled={otpTimer > 0 || requestingOtp}
-                  className={`font-semibold transition-colors ${
-                    otpTimer > 0 || requestingOtp
+                  className={`font-semibold transition-colors ${otpTimer > 0 || requestingOtp
                       ? 'text-text-muted cursor-not-allowed'
                       : 'text-rose-600 hover:text-rose-700 cursor-pointer underline'
-                  }`}
+                    }`}
                 >
                   {requestingOtp ? 'Sending...' : otpTimer > 0 ? `Resend OTP in ${otpTimer}s` : 'Resend OTP'}
                 </button>
@@ -5376,7 +5371,8 @@ export default function ExamsPage() {
         {selectedExam && (
           <div id="printable-scheme-container" className="space-y-6">
             {isSchemeOpen && (
-              <style dangerouslySetInnerHTML={{__html: `
+              <style dangerouslySetInnerHTML={{
+                __html: `
                 @media print {
                   @page {
                     size: landscape !important;
@@ -5513,7 +5509,8 @@ export default function ExamsPage() {
                 return (
                   <div className="w-full overflow-x-auto py-2 bg-zinc-100 dark:bg-zinc-800 rounded-lg flex justify-start lg:justify-center p-2 no-print-scroll">
                     <div id="printable-scheme" className={`border-4 border-double border-zinc-400 ${containerPadding} bg-white text-zinc-900 rounded-sm font-sans relative ${spaceY} w-full max-w-[268mm]`} style={{ width: '268mm', boxSizing: 'border-box' }}>
-                      <style dangerouslySetInnerHTML={{__html: `
+                      <style dangerouslySetInnerHTML={{
+                        __html: `
                         #printable-scheme table {
                           border-collapse: collapse !important;
                           width: 100% !important;
@@ -5531,7 +5528,7 @@ export default function ExamsPage() {
                           display: inline-block !important;
                         }
                       `}} />
-                      
+
                       {/* Main Header */}
                       <div className={`text-center border-b-2 border-zinc-800 text-zinc-900 ${headerPadding}`}>
                         <h2 className={`${schoolTitleSize} font-bold uppercase tracking-tight font-display`}>
@@ -5602,7 +5599,8 @@ export default function ExamsPage() {
         {selectedReportCard && (
           <div id="printable-report-card-container" className="space-y-6">
             {isReportCardOpen && (
-              <style dangerouslySetInnerHTML={{__html: `
+              <style dangerouslySetInnerHTML={{
+                __html: `
                 @media print {
                   @page {
                     size: portrait !important;
@@ -5744,11 +5742,10 @@ export default function ExamsPage() {
               return (
                 <div
                   key={themeItem.key}
-                  className={`relative rounded-2xl border transition-all duration-200 p-4 flex flex-col justify-between ${
-                    isActive
+                  className={`relative rounded-2xl border transition-all duration-200 p-4 flex flex-col justify-between ${isActive
                       ? 'border-primary ring-2 ring-primary/20 bg-primary/5 dark:bg-primary/10 shadow-sm'
                       : 'border-border bg-surface hover:border-zinc-400 dark:hover:border-zinc-600 hover:shadow-xs'
-                  }`}
+                    }`}
                 >
                   {/* Card Top */}
                   <div>
@@ -5766,7 +5763,7 @@ export default function ExamsPage() {
                     </div>
 
                     {/* Color Preview Swatch Band */}
-                    <div 
+                    <div
                       className="w-full rounded-xl p-3 flex items-center justify-between mb-3 border shadow-2xs"
                       style={{
                         backgroundColor: themeItem.swatches.lightBg,
@@ -5775,9 +5772,9 @@ export default function ExamsPage() {
                       }}
                     >
                       <div className="flex items-center gap-2">
-                        <span 
+                        <span
                           className="h-7 w-7 rounded-lg shadow-xs border border-black/10 dark:border-white/20 flex items-center justify-center text-[11px] font-bold shrink-0"
-                          style={{ 
+                          style={{
                             backgroundColor: themeItem.swatches.primary,
                             color: themeItem.swatches.textColor || '#ffffff'
                           }}
@@ -5785,25 +5782,25 @@ export default function ExamsPage() {
                         >
                           A
                         </span>
-                        <span 
+                        <span
                           className="h-7 w-7 rounded-lg shadow-xs border border-black/10 dark:border-white/20 shrink-0"
                           style={{ backgroundColor: themeItem.swatches.secondary }}
                           title="Secondary Tint"
                         />
-                        <span 
+                        <span
                           className="h-7 w-7 rounded-lg shadow-xs border border-black/10 dark:border-white/20 shrink-0"
                           style={{ backgroundColor: themeItem.swatches.accent }}
                           title="Soft Accent"
                         />
                       </div>
                       <div className="text-right pl-2">
-                        <span 
+                        <span
                           className="text-[10px] font-bold uppercase tracking-wider block"
                           style={{ color: themeItem.swatches.labelColor || themeItem.swatches.primary }}
                         >
                           Double Border
                         </span>
-                        <span 
+                        <span
                           className="text-[11px] font-bold font-mono text-zinc-600 dark:text-zinc-300"
                         >
                           {themeItem.swatches.primary}
@@ -5854,11 +5851,10 @@ export default function ExamsPage() {
                     <Button
                       size="sm"
                       disabled={isActive || isSavingTheme}
-                      className={`w-full flex items-center justify-center gap-1.5 text-xs h-8.5 font-bold ${
-                        isActive 
-                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 cursor-default shadow-none' 
+                      className={`w-full flex items-center justify-center gap-1.5 text-xs h-8.5 font-bold ${isActive
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 cursor-default shadow-none'
                           : 'bg-primary text-white hover:bg-primary/90'
-                      }`}
+                        }`}
                       onClick={() => handleSelectTemplate(themeItem.key)}
                     >
                       {isActive ? (
@@ -5911,10 +5907,10 @@ export default function ExamsPage() {
         headerClassName="px-4 py-2 sm:px-5 sm:py-2.5"
         contentClassName="p-2 sm:p-4 bg-zinc-200/90 dark:bg-zinc-900/90 flex justify-start md:justify-center items-start overflow-y-auto overflow-x-auto"
       >
-        <div 
+        <div
           id="preview-report-card-render-canvas"
           className="shrink-0 shadow-2xl rounded-sm origin-top my-1"
-          style={{ 
+          style={{
             width: '194mm',
             backgroundColor: REPORT_CARD_THEMES[previewThemeKey]?.styles?.cardBg || '#ffffff'
           }}
@@ -5944,8 +5940,8 @@ export default function ExamsPage() {
       </Dialog>
 
       {/* Contact Super Admin Modal */}
-      <ContactSuperAdminDialog 
-        isOpen={isContactModalOpen} 
+      <ContactSuperAdminDialog
+        isOpen={isContactModalOpen}
         onClose={() => setIsContactModalOpen(false)}
         message="Please get in touch with the ShikshaPilot Support Team using any of the contact methods below for assistance with report card template assignment, account setup, or queries."
         description=""

@@ -15,6 +15,7 @@ import 'package:school_hub/services/school_examination_service.dart';
 import 'package:school_hub/utils/class_formatter.dart';
 import 'package:school_hub/screens/principal_seating_plan_screen.dart';
 import 'package:school_hub/screens/full_screen_image_screen.dart';
+import 'package:school_hub/screens/report_card_templates_screen.dart';
 
 class PrincipalExaminationsScreen extends StatefulWidget {
   final SchoolExaminationService examService;
@@ -7407,8 +7408,26 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
   final List<_GradeScaleItem> _items = [];
   bool _loading = true;
   bool _saving = false;
+  bool _remarkLoading = false;
+  String _reportCardRemark = '';
+  String _initialScaleSignature = '';
+  Map<String, dynamic>? _schoolProfile;
   String? _errorMessage;
   String? _successMessage;
+
+  String _serializeScaleItems() {
+    return _items.map((item) {
+      final g = item.gradeCtrl.text.trim().toUpperCase();
+      final minVal = double.tryParse(item.minCtrl.text.trim());
+      final maxVal = double.tryParse(item.maxCtrl.text.trim());
+      final minStr = minVal != null ? minVal.toStringAsFixed(2) : item.minCtrl.text.trim();
+      final maxStr = maxVal != null ? maxVal.toStringAsFixed(2) : item.maxCtrl.text.trim();
+      final r = item.remarkCtrl.text.trim();
+      return '$g|$minStr|$maxStr|${item.gradePoint}|$r';
+    }).join(';;');
+  }
+
+  bool get _hasUnsavedChanges => _serializeScaleItems() != _initialScaleSignature;
 
   static const List<Map<String, dynamic>> _defaultScales = [
     {
@@ -7493,11 +7512,101 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
           ? fetched
           : (widget.gradeScales.isNotEmpty ? widget.gradeScales : _defaultScales);
       _populateItems(listToUse);
+      _initialScaleSignature = _serializeScaleItems();
+
+      final profile = await widget.examService.getSchoolProfile();
+      _schoolProfile = profile ?? widget.schoolProfile;
+      final initialRemark = (profile?['report_card_remark'] ??
+              widget.schoolProfile?['report_card_remark'] ??
+              '')
+          .toString()
+          .trim();
+      _reportCardRemark = initialRemark;
     } catch (_) {
       final fallback = widget.gradeScales.isNotEmpty ? widget.gradeScales : _defaultScales;
       _populateItems(fallback);
+      _initialScaleSignature = _serializeScaleItems();
+      _reportCardRemark = (widget.schoolProfile?['report_card_remark'] ?? '').toString().trim();
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _refreshProfileOnly() async {
+    try {
+      final profile = await widget.examService.getSchoolProfile();
+      if (!mounted || profile == null) return;
+      setState(() {
+        _schoolProfile = profile;
+        _reportCardRemark = (profile['report_card_remark'] ?? '').toString().trim();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _toggleTeacherRemarks() async {
+    final bool isEnabled = _reportCardRemark.trim().isNotEmpty;
+    final String targetRemark = isEnabled ? '' : 'DYNAMIC';
+
+    setState(() {
+      _remarkLoading = true;
+      _errorMessage = null;
+      _successMessage = null;
+    });
+
+    try {
+      final updated = await widget.examService.updateSchoolProfile({
+        'report_card_remark': targetRemark,
+      });
+      final newRemark = (updated['report_card_remark'] ?? targetRemark).toString().trim();
+      if (!mounted) return;
+      setState(() {
+        _reportCardRemark = newRemark;
+        _remarkLoading = false;
+      });
+      final toastMsg = newRemark.isNotEmpty
+          ? 'Teacher remarks enabled successfully.'
+          : 'Teacher remarks disabled successfully.';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.check_circle, color: Colors.white, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    toastMsg,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: const Color(0xFF16A34A),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = http.formatErrorMessage(
+        e,
+        fallback: isEnabled ? 'Failed to disable remarks.' : 'Failed to enable remarks.',
+      );
+      setState(() {
+        _remarkLoading = false;
+        _errorMessage = msg;
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            backgroundColor: Colors.red.shade700,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+          ),
+        );
     }
   }
 
@@ -7551,8 +7660,21 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
               setState(() {
                 _populateItems(_defaultScales);
                 _errorMessage = null;
-                _successMessage = 'Reset to default grading scales. Click "Save Grading Scale" to persist changes.';
+                _successMessage = null;
               });
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Reset to default grading scales. Click "Save Grading Scale" to persist changes.',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    backgroundColor: Color(0xFFD97706),
+                    behavior: SnackBarBehavior.floating,
+                    duration: Duration(seconds: 3),
+                  ),
+                );
             },
             child: const Text('Reset', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
@@ -7634,25 +7756,30 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
       if (fresh.isNotEmpty) {
         _populateItems(fresh);
       }
+      _initialScaleSignature = _serializeScaleItems();
 
       setState(() {
         _saving = false;
-        _successMessage = 'Grading configurations saved successfully.';
+        _successMessage = null;
       });
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Row(
-              children: [
-                Icon(Icons.check_circle, color: Colors.white, size: 18),
-                SizedBox(width: 8),
-                Text('Grading configurations saved successfully.', style: TextStyle(fontWeight: FontWeight.bold)),
-              ],
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Row(
+                children: [
+                  Icon(Icons.check_circle, color: Colors.white, size: 18),
+                  SizedBox(width: 8),
+                  Text('Grading configurations saved successfully.', style: TextStyle(fontWeight: FontWeight.bold)),
+                ],
+              ),
+              backgroundColor: Color(0xFF16A34A),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 3),
             ),
-            backgroundColor: Color(0xFF16A34A),
-          ),
-        );
+          );
       }
     } catch (e) {
       setState(() {
@@ -7884,6 +8011,7 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
                         alignment: Alignment.center,
                         child: TextField(
                           controller: item.gradeCtrl,
+                          onChanged: (_) => setState(() {}),
                           textAlign: TextAlign.center,
                           textCapitalization: TextCapitalization.characters,
                           style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFFD97706)),
@@ -7926,6 +8054,7 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
                               ),
                               child: TextField(
                                 controller: item.minCtrl,
+                                onChanged: (_) => setState(() {}),
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                                 decoration: const InputDecoration(
@@ -7958,6 +8087,7 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
                               ),
                               child: TextField(
                                 controller: item.maxCtrl,
+                                onChanged: (_) => setState(() {}),
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                                 decoration: const InputDecoration(
@@ -7992,6 +8122,7 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
                         ),
                         child: TextField(
                           controller: item.remarkCtrl,
+                          onChanged: (_) => setState(() {}),
                           maxLines: 2,
                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                           decoration: const InputDecoration(
@@ -8008,8 +8139,94 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
               ),
             );
           }),
-        const SizedBox(height: 80),
+        _buildTeacherRemarksSettingCard(),
       ],
+    );
+  }
+
+  Widget _buildTeacherRemarksSettingCard() {
+    final bool isEnabled = _reportCardRemark.trim().isNotEmpty;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isEnabled ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isEnabled ? const Color(0xFFBBF7D0) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'TEACHER REMARKS SETTING',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF475569),
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                onPressed: _remarkLoading ? null : _toggleTeacherRemarks,
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  minimumSize: const Size(0, 34),
+                  foregroundColor: isEnabled ? const Color(0xFFDC2626) : const Color(0xFF15803D),
+                  side: BorderSide(
+                    color: isEnabled ? const Color(0xFFFECACA) : const Color(0xFF86EFAC),
+                  ),
+                  backgroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                child: _remarkLoading
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: isEnabled ? const Color(0xFFDC2626) : const Color(0xFF15803D),
+                        ),
+                      )
+                    : Text(
+                        isEnabled ? 'Disable Remarks' : 'Enable Remarks',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (isEnabled)
+            const Text(
+              '✓ Teacher remarks are ENABLED. Report cards will automatically reflect dynamic remarks based on each student\'s obtained percentage range configured in the table above.',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF15803D),
+                height: 1.45,
+              ),
+            )
+          else
+            const Text(
+              'Teacher remarks are DISABLED by default. Click "Enable Remarks" above if you want dynamic remarks to appear on report cards based on student scores.',
+              style: TextStyle(
+                fontSize: 12,
+                fontStyle: FontStyle.italic,
+                color: Color(0xFF64748B),
+                height: 1.45,
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -8034,10 +8251,42 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
           ),
         ),
         actions: [
-          IconButton(
-            tooltip: 'Reset to Defaults',
-            icon: const Icon(Icons.restore_rounded, color: Color(0xFFD97706)),
-            onPressed: _resetToDefaults,
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => ReportCardTemplatesScreen(
+                        examService: widget.examService,
+                        initialSchoolProfile: _schoolProfile ?? widget.schoolProfile,
+                      ),
+                    ),
+                  );
+                  if (mounted) {
+                    _refreshProfileOnly();
+                  }
+                },
+                icon: const Icon(Icons.style_rounded, size: 16, color: Color(0xFFD97706)),
+                label: const Text(
+                  'Templates',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFD97706),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  minimumSize: const Size(0, 34),
+                  side: const BorderSide(color: Color(0xFFFDE68A)),
+                  backgroundColor: const Color(0xFFFFFBEB),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -8045,49 +8294,56 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
           ? const Center(child: CircularProgressIndicator(color: Color(0xFFD97706)))
           : _buildGradeConfigurationTab(),
       bottomNavigationBar: (!_loading)
-          ? Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.06),
-                    blurRadius: 10,
-                    offset: const Offset(0, -3),
+          ? Builder(
+              builder: (context) {
+                final bool canSave = !_saving && _hasUnsavedChanges;
+                final Color fgColor = canSave ? Colors.white : const Color(0xFF94A3B8);
+                return Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.06),
+                        blurRadius: 10,
+                        offset: const Offset(0, -3),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              child: SafeArea(
-                top: false,
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: _saving ? null : _saveGradingScale,
-                    icon: _saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                          )
-                        : const Icon(Icons.save_rounded, color: Colors.white, size: 20),
-                    label: Text(
-                      _saving ? 'Saving Grading Scale...' : 'Save Grading Scale',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                        letterSpacing: 0.5,
+                  child: SafeArea(
+                    top: false,
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: canSave ? _saveGradingScale : null,
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                              )
+                            : Icon(Icons.save_rounded, color: fgColor, size: 20),
+                        label: Text(
+                          _saving ? 'Saving Grading Scale...' : 'Save Grading Scale',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: fgColor,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFD97706),
+                          disabledBackgroundColor: const Color(0xFFE2E8F0),
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
                       ),
                     ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFD97706),
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
                   ),
-                ),
-              ),
+                );
+              },
             )
           : null,
     );

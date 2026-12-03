@@ -3194,19 +3194,8 @@ class SchoolAdminController extends BaseController
 
         $body = RequestParser::body($request);
         $themeKey = trim((string)($body['theme'] ?? $body['report_card_color_theme'] ?? 'classic'));
-        $templateId = (int)($body['template_id'] ?? 2);
-
-        $templateMap = [
-            'classic' => 2,
-            'royal_blue' => 5,
-            'emerald_green' => 6,
-            'warm_amber' => 7,
-            'burgundy_plum' => 8,
-            'ocean_teal' => 9,
-        ];
-        if (isset($templateMap[$themeKey])) {
-            $templateId = $templateMap[$themeKey];
-        }
+        // All 6 color themes use the single Classic CBSE template (id = 2) and only change report_card_color_theme.
+        $templateId = 2;
 
         $profile = $this->service->updateSchoolProfile($user, [
             'report_card_color_theme' => $themeKey,
