@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:school_hub/services/http_service.dart' as http;
@@ -7404,11 +7405,13 @@ class _GradeScaleItem {
   }
 }
 
-class _ExaminationConfigurationScreenState extends State<ExaminationConfigurationScreen> {
+class _ExaminationConfigurationScreenState extends State<ExaminationConfigurationScreen> with WidgetsBindingObserver {
   final List<_GradeScaleItem> _items = [];
   bool _loading = true;
   bool _saving = false;
   bool _remarkLoading = false;
+  bool _isLiveSyncing = false;
+  Timer? _liveSyncTimer;
   String _reportCardRemark = '';
   String _initialScaleSignature = '';
   Map<String, dynamic>? _schoolProfile;
@@ -7424,6 +7427,17 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
       final maxStr = maxVal != null ? maxVal.toStringAsFixed(2) : item.maxCtrl.text.trim();
       final r = item.remarkCtrl.text.trim();
       return '$g|$minStr|$maxStr|${item.gradePoint}|$r';
+    }).join(';;');
+  }
+
+  String _serializeRawScaleList(List<dynamic> rawList) {
+    return rawList.map((s) {
+      final g = (s['grade'] ?? '').toString().trim().toUpperCase();
+      final minVal = double.tryParse((s['min_percentage'] ?? '0').toString()) ?? 0.0;
+      final maxVal = double.tryParse((s['max_percentage'] ?? '0').toString()) ?? 0.0;
+      final gp = int.tryParse((s['grade_point'] ?? '0').toString()) ?? 0;
+      final r = (s['remark'] ?? '').toString().trim();
+      return '$g|${minVal.toStringAsFixed(2)}|${maxVal.toStringAsFixed(2)}|$gp|$r';
     }).join(';;');
   }
 
@@ -7463,11 +7477,22 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadGradeConfigurations();
+    _liveSyncTimer = Timer.periodic(const Duration(seconds: 4), (_) => _silentLiveSync());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _silentLiveSync();
+    }
   }
 
   @override
   void dispose() {
+    _liveSyncTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     for (final item in _items) {
       item.dispose();
     }
@@ -7529,6 +7554,51 @@ class _ExaminationConfigurationScreenState extends State<ExaminationConfiguratio
       _reportCardRemark = (widget.schoolProfile?['report_card_remark'] ?? '').toString().trim();
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _silentLiveSync() async {
+    if (!mounted || _loading || _saving || _remarkLoading || _isLiveSyncing) return;
+    _isLiveSyncing = true;
+    try {
+      final profile = await widget.examService.getSchoolProfile();
+      List<dynamic>? fetchedGrades;
+      if (!_hasUnsavedChanges) {
+        try {
+          fetchedGrades = await widget.examService.getGradeConfigurations();
+        } catch (_) {}
+      }
+      if (!mounted || _saving || _remarkLoading) return;
+
+      final String? nextRemark = profile != null
+          ? (profile['report_card_remark'] ?? '').toString().trim()
+          : null;
+      final bool remarkChanged = nextRemark != null && nextRemark != _reportCardRemark;
+      final bool themeChanged = profile != null &&
+          (profile['report_card_color_theme']?.toString().trim() ?? '') !=
+              (_schoolProfile?['report_card_color_theme']?.toString().trim() ?? '');
+      final bool gradesChanged = !_hasUnsavedChanges &&
+          fetchedGrades != null &&
+          fetchedGrades.isNotEmpty &&
+          _serializeRawScaleList(fetchedGrades) != _initialScaleSignature;
+
+      if (remarkChanged || themeChanged || gradesChanged) {
+        setState(() {
+          if (profile != null) {
+            _schoolProfile = profile;
+          }
+          if (remarkChanged) {
+            _reportCardRemark = nextRemark;
+          }
+          if (gradesChanged && fetchedGrades != null) {
+            _populateItems(fetchedGrades);
+            _initialScaleSignature = _serializeScaleItems();
+          }
+        });
+      }
+    } catch (_) {
+    } finally {
+      _isLiveSyncing = false;
     }
   }
 

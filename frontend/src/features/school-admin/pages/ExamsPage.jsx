@@ -722,6 +722,8 @@ export default function ExamsPage() {
   const [previewZoom, setPreviewZoom] = useState(0.85);
 
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
+  const isGradeDirtyRef = useRef(false);
+  const isSyncingProfileRef = useRef(false);
 
   const currentThemeKey = schoolProfile?.report_card_color_theme
     || schoolProfile?.report_card_template?.layout_config?.color_theme
@@ -1011,6 +1013,7 @@ export default function ExamsPage() {
       if (freshGrades) {
         setGradeScales(freshGrades);
       }
+      isGradeDirtyRef.current = false;
       setGradeSuccess('Grading configurations saved successfully.');
     } catch (err) {
       console.error(err);
@@ -1021,6 +1024,7 @@ export default function ExamsPage() {
   };
 
   const handleAddGradeRow = () => {
+    isGradeDirtyRef.current = true;
     setGradeScales([
       ...gradeScales,
       { min_percentage: 0, max_percentage: 0, grade: '', grade_point: 0, remark: '' }
@@ -1028,10 +1032,12 @@ export default function ExamsPage() {
   };
 
   const handleRemoveGradeRow = (idx) => {
+    isGradeDirtyRef.current = true;
     setGradeScales(gradeScales.filter((_, i) => i !== idx));
   };
 
   const handleGradeFieldChange = (idx, field, value) => {
+    isGradeDirtyRef.current = true;
     const updated = gradeScales.map((s, i) => {
       if (i === idx) {
         let val = value;
@@ -1048,6 +1054,7 @@ export default function ExamsPage() {
   };
 
   const handleResetGradesDefault = async () => {
+    isGradeDirtyRef.current = true;
     setGradeScales([
       { min_percentage: 75, max_percentage: 100, grade: 'A', grade_point: 10, remark: 'It was excellent performance by you really appreciable work you have done.' },
       { min_percentage: 60, max_percentage: 74, grade: 'B', grade_point: 8, remark: 'Good performance in examinations, keep working hard to excel further.' },
@@ -1085,6 +1092,7 @@ export default function ExamsPage() {
       setSubjects(subjectsList || []);
       setHolidays(holidaysList || []);
       setGradeScales(gradesList || []);
+      isGradeDirtyRef.current = false;
       if (profile) {
         const savedTheme = typeof window !== 'undefined' && profile.id ? localStorage.getItem(`report_card_theme_${profile.id}`) : null;
         if (savedTheme && !profile.report_card_color_theme) {
@@ -1115,30 +1123,54 @@ export default function ExamsPage() {
   };
 
   const syncProfileAndGrades = async ({ includeGrades = true } = {}) => {
+    if (isSyncingProfileRef.current) return;
+    isSyncingProfileRef.current = true;
     try {
       const [profile, gradesList] = await Promise.all([
         schoolService.getSchoolProfile().catch(() => null),
         includeGrades ? schoolService.getGradeConfigurations().catch(() => null) : Promise.resolve(null),
       ]);
       if (profile) {
+        if (typeof window !== 'undefined' && profile.id && profile.report_card_color_theme) {
+          localStorage.setItem(`report_card_theme_${profile.id}`, profile.report_card_color_theme);
+        }
         setSchoolProfile(profile);
         setReportCardRemark(profile.report_card_remark ?? '');
       }
-      if (includeGrades && Array.isArray(gradesList)) {
+      if (includeGrades && Array.isArray(gradesList) && !isGradeDirtyRef.current) {
         setGradeScales(gradesList);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      isSyncingProfileRef.current = false;
+    }
   };
 
   useEffect(() => {
-    const handleWindowFocus = () => {
-      if (activeView === 'grade_scale' || isTemplateModalOpen) {
-        syncProfileAndGrades({ includeGrades: false });
+    const handleLiveSyncTrigger = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (remarkLoading || gradeLoading || isSavingTheme) return;
+      if (activeView === 'grade_scale' || isTemplateModalOpen || activeView === 'dashboard') {
+        syncProfileAndGrades({
+          includeGrades: activeView === 'grade_scale' && !isGradeDirtyRef.current,
+        });
       }
     };
-    window.addEventListener('focus', handleWindowFocus);
-    return () => window.removeEventListener('focus', handleWindowFocus);
-  }, [activeView, isTemplateModalOpen]);
+
+    window.addEventListener('focus', handleLiveSyncTrigger);
+    document.addEventListener('visibilitychange', handleLiveSyncTrigger);
+
+    let pollTimer = null;
+    if (activeView === 'grade_scale' || isTemplateModalOpen || activeView === 'dashboard') {
+      pollTimer = setInterval(handleLiveSyncTrigger, 4000);
+    }
+
+    return () => {
+      window.removeEventListener('focus', handleLiveSyncTrigger);
+      document.removeEventListener('visibilitychange', handleLiveSyncTrigger);
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [activeView, isTemplateModalOpen, remarkLoading, gradeLoading, isSavingTheme]);
 
   useEffect(() => {
     let interval = null;

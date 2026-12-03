@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:school_hub/services/http_service.dart' as http;
@@ -478,9 +479,11 @@ class ReportCardTemplatesScreen extends StatefulWidget {
   State<ReportCardTemplatesScreen> createState() => _ReportCardTemplatesScreenState();
 }
 
-class _ReportCardTemplatesScreenState extends State<ReportCardTemplatesScreen> {
+class _ReportCardTemplatesScreenState extends State<ReportCardTemplatesScreen> with WidgetsBindingObserver {
   bool _loading = true;
   bool _saving = false;
+  bool _isLiveSyncing = false;
+  Timer? _liveSyncTimer;
   String _currentThemeKey = 'classic';
   Map<String, dynamic>? _schoolProfile;
   String? _errorMessage;
@@ -488,9 +491,54 @@ class _ReportCardTemplatesScreenState extends State<ReportCardTemplatesScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _schoolProfile = widget.initialSchoolProfile;
     _currentThemeKey = _resolveInitialTheme(_schoolProfile);
     _loadTemplates();
+    _liveSyncTimer = Timer.periodic(const Duration(seconds: 4), (_) => _silentSyncTemplates());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _silentSyncTemplates();
+    }
+  }
+
+  @override
+  void dispose() {
+    _liveSyncTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _silentSyncTemplates() async {
+    if (!mounted || _loading || _saving || _isLiveSyncing) return;
+    _isLiveSyncing = true;
+    try {
+      final results = await Future.wait([
+        widget.examService.getReportCardTemplates(),
+        widget.examService.getSchoolProfile(),
+      ]);
+      if (!mounted || _saving) return;
+      final tplData = results[0] as Map<String, dynamic>;
+      final profile = results[1];
+      final serverTheme = tplData['currentTheme']?.toString().trim();
+      final nextTheme = (serverTheme != null && serverTheme.isNotEmpty)
+          ? serverTheme
+          : _resolveInitialTheme(profile ?? _schoolProfile);
+      final nextRemark = profile?['report_card_remark']?.toString().trim();
+      final prevRemark = _schoolProfile?['report_card_remark']?.toString().trim();
+      if (nextTheme != _currentThemeKey || (nextRemark != null && nextRemark != prevRemark)) {
+        setState(() {
+          if (profile != null) _schoolProfile = profile;
+          _currentThemeKey = nextTheme;
+        });
+      }
+    } catch (_) {
+    } finally {
+      _isLiveSyncing = false;
+    }
   }
 
   String _resolveInitialTheme(Map<String, dynamic>? profile) {

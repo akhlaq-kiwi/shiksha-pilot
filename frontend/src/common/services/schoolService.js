@@ -274,7 +274,7 @@ export const schoolService = {
   },
 
   getGradeConfigurations() {
-    return apiClient.get('/api/school/grade-configurations');
+    return apiClient.get('/api/school/grade-configurations', { cache: 'no-store' });
   },
 
   saveGradeConfigurations(data) {
@@ -306,7 +306,7 @@ export const schoolService = {
   },
 
   getSchoolProfile() {
-    return apiClient.get('/api/school/profile');
+    return apiClient.get('/api/school/profile', { cache: 'no-store' });
   },
 
   getActivePlans() {

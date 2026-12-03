@@ -14,6 +14,8 @@ class SchoolExaminationService {
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache',
       };
 
   /// Fetch all examinations with terms and sub-tests
