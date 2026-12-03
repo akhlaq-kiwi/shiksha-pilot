@@ -1114,6 +1114,32 @@ export default function ExamsPage() {
     }
   };
 
+  const syncProfileAndGrades = async ({ includeGrades = true } = {}) => {
+    try {
+      const [profile, gradesList] = await Promise.all([
+        schoolService.getSchoolProfile().catch(() => null),
+        includeGrades ? schoolService.getGradeConfigurations().catch(() => null) : Promise.resolve(null),
+      ]);
+      if (profile) {
+        setSchoolProfile(profile);
+        setReportCardRemark(profile.report_card_remark ?? '');
+      }
+      if (includeGrades && Array.isArray(gradesList)) {
+        setGradeScales(gradesList);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    const handleWindowFocus = () => {
+      if (activeView === 'grade_scale' || isTemplateModalOpen) {
+        syncProfileAndGrades({ includeGrades: false });
+      }
+    };
+    window.addEventListener('focus', handleWindowFocus);
+    return () => window.removeEventListener('focus', handleWindowFocus);
+  }, [activeView, isTemplateModalOpen]);
+
   useEffect(() => {
     let interval = null;
     if (isDeleteExamConfirmOpen && deleteStep === 'otp' && otpTimer > 0) {
@@ -3188,14 +3214,25 @@ export default function ExamsPage() {
             {effectiveActiveView === 'dashboard' && (
               <Button
                 className="flex items-center gap-2 font-bold text-xs h-10 px-4"
-                onClick={() => setIsTemplateModalOpen(true)}
+                onClick={() => {
+                  setIsTemplateModalOpen(true);
+                  syncProfileAndGrades({ includeGrades: false });
+                }}
                 title="Select report card template & color theme"
               >
                 <Palette className="h-4 w-4" /> Report Card Templates
               </Button>
             )}
             {effectiveActiveView === 'dashboard' && (
-              <Button className="flex items-center gap-2 font-bold text-xs h-10 px-4" onClick={() => { setActiveView('grade_scale'); setGradeError(''); setGradeSuccess(''); }}>
+              <Button
+                className="flex items-center gap-2 font-bold text-xs h-10 px-4"
+                onClick={() => {
+                  setActiveView('grade_scale');
+                  setGradeError('');
+                  setGradeSuccess('');
+                  syncProfileAndGrades({ includeGrades: true });
+                }}
+              >
                 Grade Configuration Scale
               </Button>
             )}
