@@ -227,77 +227,14 @@ class LeaveRequestService extends BaseService
             'created_by' => (int)$user['id']
         ]);
 
-        // 6. Notify School Admins and Principals
+        // 6. Notify ONLY Principals (no web or mobile notification for School Admin)
         $applicantName = $role === 'TEACHER' ? $teacher['name'] : ($this->getStudentName($pdo, $studentId) ?? 'Student');
         $notifTitle = 'New Leave Request';
         $notifMsg = "Leave request submitted by $applicantName ($applicantRole)";
         $notifLink = '/school-admin/leave-requests';
         $eventKey = 'LEAVE_REQUEST_SUBMITTED';
 
-        $this->createNotification(
-            $pdo,
-            $schoolId,
-            'SCHOOL_ADMIN',
-            $notifTitle,
-            $notifMsg,
-            $notifLink,
-            $eventKey
-        );
-
-        // Notify only Principals on mobile (no push to School Admin; single personal push per Principal)
-        try {
-            $stmtPrincipals = $pdo->prepare("
-                SELECT DISTINCT u.id, u.role
-                FROM users u
-                LEFT JOIN staff st ON (
-                    u.school_id = st.school_id
-                    AND (
-                        (u.phone IS NOT NULL AND u.phone != '' AND u.phone = st.phone)
-                        OR (
-                            u.phone IS NOT NULL AND st.phone IS NOT NULL
-                            AND LENGTH(REGEXP_REPLACE(u.phone, '[^0-9]', '')) >= 10
-                            AND RIGHT(REGEXP_REPLACE(u.phone, '[^0-9]', ''), 10) = RIGHT(REGEXP_REPLACE(st.phone, '[^0-9]', ''), 10)
-                        )
-                    )
-                )
-                WHERE u.school_id = :sid
-                  AND (u.status IS NULL OR UPPER(u.status) = 'ACTIVE')
-                  AND (
-                      UPPER(COALESCE(u.role, '')) = 'PRINCIPAL'
-                      OR UPPER(COALESCE(st.role, '')) = 'PRINCIPAL'
-                  )
-            ");
-            $stmtPrincipals->execute([':sid' => $schoolId]);
-            $principals = $stmtPrincipals->fetchAll(PDO::FETCH_ASSOC) ?: [];
-
-            $notifiedUserIds = [];
-            foreach ($principals as $pr) {
-                $pUid = (int)$pr['id'];
-                if ($pUid <= 0 || isset($notifiedUserIds[$pUid])) {
-                    continue;
-                }
-                $notifiedUserIds[$pUid] = true;
-                $pRole = strtoupper($pr['role'] ?? 'TEACHER');
-
-                $stmtNotif = $pdo->prepare("
-                    INSERT INTO dashboard_notifications (school_id, user_role, user_id, title, message, link, category, event_key, is_read)
-                    VALUES (:school_id, :user_role, :user_id, :title, :message, :link, 'LEAVE', :event_key, 0)
-                ");
-                $stmtNotif->execute([
-                    ':school_id' => $schoolId,
-                    ':user_role' => $pRole,
-                    ':user_id' => $pUid,
-                    ':title' => $notifTitle,
-                    ':message' => $notifMsg,
-                    ':link' => $notifLink,
-                    ':event_key' => $eventKey,
-                ]);
-
-                PushDispatcher::pushOnly($pdo, $schoolId, $pRole, $pUid, $eventKey, $notifTitle, $notifMsg, $notifLink);
-            }
-        } catch (\Throwable $e) {
-            error_log('[leave] Failed to notify principals: ' . $e->getMessage());
-        }
+        $this->notifyPrincipals($pdo, $schoolId, $notifTitle, $notifMsg, $notifLink, $eventKey);
 
         $this->log('Leave request applied', ['id' => $id, 'role' => $applicantRole, 'school_id' => $schoolId]);
 
@@ -480,14 +417,13 @@ class LeaveRequestService extends BaseService
                 'updated_at' => date('Y-m-d H:i:s')
             ]);
 
-            // If creator cancelled, notify admin. If admin cancelled, notify creator.
+            // If creator cancelled, notify ONLY Principals. If admin cancelled, notify creator.
             if ($isCreator) {
-                $this->createNotification(
+                $this->notifyPrincipals(
                     $pdo,
                     $schoolId,
-                    'SCHOOL_ADMIN',
                     'Leave Request Cancelled',
-                    "A leave request was cancelled by the applicant.",
+                    'A leave request was cancelled by the applicant.',
                     '/school-admin/leave-requests',
                     'LEAVE_CANCELLED_BY_APPLICANT'
                 );
@@ -927,6 +863,72 @@ class LeaveRequestService extends BaseService
         }
 
         return $recipients;
+    }
+
+    private function notifyPrincipals(PDO $pdo, int $schoolId, string $title, string $message, string $link, string $eventKey): void
+    {
+        try {
+            $stmtPrincipals = $pdo->prepare("
+                SELECT DISTINCT u.id, u.role
+                FROM users u
+                LEFT JOIN staff st ON (
+                    u.school_id = st.school_id
+                    AND (
+                        (u.phone IS NOT NULL AND u.phone != '' AND u.phone = st.phone)
+                        OR (
+                            u.phone IS NOT NULL AND st.phone IS NOT NULL
+                            AND LENGTH(REGEXP_REPLACE(u.phone, '[^0-9]', '')) >= 10
+                            AND RIGHT(REGEXP_REPLACE(u.phone, '[^0-9]', ''), 10) = RIGHT(REGEXP_REPLACE(st.phone, '[^0-9]', ''), 10)
+                        )
+                    )
+                )
+                WHERE u.school_id = :sid
+                  AND (u.status IS NULL OR UPPER(u.status) = 'ACTIVE')
+                  AND UPPER(COALESCE(u.role, '')) != 'SCHOOL_ADMIN'
+                  AND (
+                      UPPER(COALESCE(u.role, '')) = 'PRINCIPAL'
+                      OR (
+                          (st.status IS NULL OR UPPER(st.status) = 'ACTIVE')
+                          AND (
+                              UPPER(COALESCE(st.role, '')) = 'PRINCIPAL'
+                              OR COALESCE(st.is_principal, 0) = 1
+                          )
+                      )
+                  )
+            ");
+            $stmtPrincipals->execute([':sid' => $schoolId]);
+            $principals = $stmtPrincipals->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $notifiedUserIds = [];
+            $category = NotificationCatalog::categoryFor($eventKey);
+            foreach ($principals as $pr) {
+                $pUid = (int)$pr['id'];
+                if ($pUid <= 0 || isset($notifiedUserIds[$pUid])) {
+                    continue;
+                }
+                $notifiedUserIds[$pUid] = true;
+                $pRole = strtoupper($pr['role'] ?? 'TEACHER');
+
+                $stmtNotif = $pdo->prepare("
+                    INSERT INTO dashboard_notifications (school_id, user_role, user_id, title, message, link, category, event_key, is_read)
+                    VALUES (:school_id, :user_role, :user_id, :title, :message, :link, :category, :event_key, 0)
+                ");
+                $stmtNotif->execute([
+                    ':school_id' => $schoolId,
+                    ':user_role' => $pRole,
+                    ':user_id' => $pUid,
+                    ':title' => $title,
+                    ':message' => $message,
+                    ':link' => $link,
+                    ':category' => $category,
+                    ':event_key' => $eventKey,
+                ]);
+
+                PushDispatcher::pushOnly($pdo, $schoolId, $pRole, $pUid, $eventKey, $title, $message, $link);
+            }
+        } catch (\Throwable $e) {
+            error_log('[leave] Failed to notify principals: ' . $e->getMessage());
+        }
     }
 
     private function createNotification(PDO $pdo, int $schoolId, string $role, string $title, string $message, ?string $link = null, ?string $eventKey = null, ?int $studentId = null): void

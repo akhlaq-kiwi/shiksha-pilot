@@ -50,7 +50,7 @@ final class NotificationCatalog
         'LEAVE_REQUEST_SUBMITTED' => [
             'category' => self::CAT_LEAVE,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['PRINCIPAL'],
             'priority' => 'high',
             'link'     => '/school-admin/leave-requests',
             'label'    => 'A teacher or student submitted a leave request',
@@ -74,7 +74,7 @@ final class NotificationCatalog
         'LEAVE_CANCELLED_BY_APPLICANT' => [
             'category' => self::CAT_LEAVE,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['PRINCIPAL'],
             'priority' => 'normal',
             'link'     => '/school-admin/leave-requests',
             'label'    => 'An applicant cancelled their own leave request',

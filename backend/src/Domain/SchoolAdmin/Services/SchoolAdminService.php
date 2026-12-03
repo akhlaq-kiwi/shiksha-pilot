@@ -21242,6 +21242,10 @@ Only approve the settlement after reviewing all financial records.
                   AND (event_key NOT IN ('FEE_FOLLOWUP_DUE_TODAY', 'FEE_FOLLOWUP_OVERDUE') OR event_key IS NULL)
                   AND LOWER(COALESCE(title, '')) NOT LIKE '%fee follow-up%'
                   AND LOWER(COALESCE(title, '')) NOT LIKE '%fee reminder%'
+                  AND (event_key NOT IN ('LEAVE_REQUEST_SUBMITTED', 'LEAVE_CANCELLED_BY_APPLICANT') OR event_key IS NULL)
+                  AND (category != 'LEAVE' OR category IS NULL)
+                  AND (link != '/school-admin/leave-requests' OR link IS NULL)
+                  AND LOWER(COALESCE(title, '')) NOT LIKE '%leave request%'
                 ORDER BY id DESC
                 LIMIT :limit OFFSET :offset
             ");
@@ -21260,6 +21264,10 @@ Only approve the settlement after reviewing all financial records.
                   AND (event_key NOT IN ('FEE_FOLLOWUP_DUE_TODAY', 'FEE_FOLLOWUP_OVERDUE') OR event_key IS NULL)
                   AND LOWER(COALESCE(title, '')) NOT LIKE '%fee follow-up%'
                   AND LOWER(COALESCE(title, '')) NOT LIKE '%fee reminder%'
+                  AND (event_key NOT IN ('LEAVE_REQUEST_SUBMITTED', 'LEAVE_CANCELLED_BY_APPLICANT') OR event_key IS NULL)
+                  AND (category != 'LEAVE' OR category IS NULL)
+                  AND (link != '/school-admin/leave-requests' OR link IS NULL)
+                  AND LOWER(COALESCE(title, '')) NOT LIKE '%leave request%'
             ");
             $stmtUnread->execute([':sid' => $schoolId]);
             $unreadCount = (int)$stmtUnread->fetchColumn();
