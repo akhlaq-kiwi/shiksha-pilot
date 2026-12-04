@@ -393,6 +393,70 @@ class ClassManagementService {
     return [];
   }
 
+  /// Resolve a relative media path against baseUrl
+  String resolveMediaUrl(String? rawUrl) {
+    final val = (rawUrl ?? '').trim();
+    if (val.isEmpty) return '';
+    if (val.startsWith('http://') || val.startsWith('https://')) {
+      return val;
+    }
+    final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final cleanPath = val.startsWith('/') ? val : '/$val';
+    return '$cleanBase$cleanPath';
+  }
+
+  /// Check whether the signed-in teacher/principal has delegated Classes access
+  Future<Map<String, dynamic>> getClassesAccess() async {
+    final uri = Uri.parse('$baseUrl/api/school/classes/access');
+    final response = await http
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 8));
+    if (response.statusCode == 200) {
+      final decoded = json.decode(response.body);
+      final data = decoded['data'] ?? decoded;
+      return data is Map<String, dynamic>
+          ? Map<String, dynamic>.from(data)
+          : {};
+    }
+    throw Exception('Failed to check classes access.');
+  }
+
+  /// Fetch active teachers and their Classes access permissions (Principal only)
+  Future<List<Map<String, dynamic>>> getClassesPermissions() async {
+    final uri = Uri.parse('$baseUrl/api/school/classes/permissions');
+    final response = await http
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 10));
+    final decoded = json.decode(response.body);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = decoded['data'] ?? decoded;
+      final list = (data is Map ? data['teachers'] : null) as List? ?? [];
+      return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    throw Exception(decoded['message'] ?? 'Failed to load teacher permissions.');
+  }
+
+  /// Grant or revoke Classes access for a teacher (Principal only)
+  Future<Map<String, dynamic>> setClassesPermission({
+    required int staffId,
+    required bool canManage,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/school/classes/permissions');
+    final response = await http.post(
+      uri,
+      headers: _headers,
+      body: json.encode({'staff_id': staffId, 'can_manage': canManage}),
+    );
+    final decoded = json.decode(response.body);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = decoded['data'] ?? decoded;
+      return data is Map<String, dynamic>
+          ? Map<String, dynamic>.from(data)
+          : {};
+    }
+    throw Exception(decoded['message'] ?? 'Failed to update teacher permission.');
+  }
+
   /// Get school stats (student limits)
   Future<Map<String, dynamic>> getStats() async {
     try {

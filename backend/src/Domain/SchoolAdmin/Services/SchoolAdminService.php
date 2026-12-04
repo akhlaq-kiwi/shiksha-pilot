@@ -41,6 +41,7 @@ class SchoolAdminService extends BaseService
     private bool $announcementsSchemaEnsured = false;
     private bool $featureBadgeSeenSchemaEnsured = false;
     private bool $timetablePermissionsSchemaEnsured = false;
+    private bool $classPermissionsSchemaEnsured = false;
     private bool $staffRoleFlagsSchemaEnsured = false;
     private bool $staffPaymentsCreatedByEnsured = false;
 
@@ -23836,13 +23837,16 @@ Only approve the settlement after reviewing all financial records.
         }
     }
 
-    private function ensureTimetablePermissionsTable(PDO $pdo): void
+    private function ensureDelegatedPermissionTable(PDO $pdo, string $table, bool &$ensuredFlag, string $indexPrefix): void
     {
-        if ($this->timetablePermissionsSchemaEnsured) {
+        if ($ensuredFlag) {
             return;
         }
+        if (!in_array($table, ['timetable_permissions', 'class_permissions'], true)) {
+            throw new \InvalidArgumentException('Unsupported permission table.');
+        }
         $pdo->exec("
-            CREATE TABLE IF NOT EXISTS timetable_permissions (
+            CREATE TABLE IF NOT EXISTS {$table} (
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 school_id INT NOT NULL,
                 teacher_staff_id INT NOT NULL,
@@ -23851,14 +23855,14 @@ Only approve the settlement after reviewing all financial records.
                 granted_by_user_id INT NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                UNIQUE KEY uniq_ttp_school_staff (school_id, teacher_staff_id),
-                KEY idx_ttp_school_manage (school_id, can_manage)
+                UNIQUE KEY uniq_{$indexPrefix}_school_staff (school_id, teacher_staff_id),
+                KEY idx_{$indexPrefix}_school_manage (school_id, can_manage)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
-        $this->timetablePermissionsSchemaEnsured = true;
+        $ensuredFlag = true;
     }
 
-    private function resolveUserPhoneForTimetable(PDO $pdo, array $user): string
+    private function resolveUserPhoneForDelegation(PDO $pdo, array $user): string
     {
         $phone = trim((string)($user['phone'] ?? ''));
         if ($phone !== '') {
@@ -23873,13 +23877,13 @@ Only approve the settlement after reviewing all financial records.
         return trim((string)($stmt->fetchColumn() ?: ''));
     }
 
-    private function resolveStaffForTimetableUser(PDO $pdo, array $user): ?array
+    private function resolveStaffForDelegatedUser(PDO $pdo, array $user): ?array
     {
         $schoolId = $this->getSchoolId($user);
         if ($schoolId <= 0) {
             return null;
         }
-        $phone = $this->resolveUserPhoneForTimetable($pdo, $user);
+        $phone = $this->resolveUserPhoneForDelegation($pdo, $user);
         if ($phone === '') {
             return null;
         }
@@ -23906,7 +23910,7 @@ Only approve the settlement after reviewing all financial records.
         return $row ?: null;
     }
 
-    public function canManageTimetable(array $user): bool
+    private function canManageDelegatedModule(array $user, string $table, bool &$ensuredFlag, string $indexPrefix): bool
     {
         $role = strtoupper((string)($user['role'] ?? ''));
         if ($role === 'SCHOOL_ADMIN' || $role === 'SUPER_ADMIN' || $role === 'ADMIN' || $this->isPrincipal($user)) {
@@ -23914,7 +23918,7 @@ Only approve the settlement after reviewing all financial records.
         }
 
         $pdo = $this->classRepo->getPdo();
-        $this->ensureTimetablePermissionsTable($pdo);
+        $this->ensureDelegatedPermissionTable($pdo, $table, $ensuredFlag, $indexPrefix);
 
         $schoolId = $this->getSchoolId($user);
         $userId = (int)($user['id'] ?? 0);
@@ -23922,11 +23926,11 @@ Only approve the settlement after reviewing all financial records.
             return false;
         }
 
-        $staff = $this->resolveStaffForTimetableUser($pdo, $user);
+        $staff = $this->resolveStaffForDelegatedUser($pdo, $user);
         if ($staff) {
             $stmt = $pdo->prepare("
                 SELECT can_manage
-                FROM timetable_permissions
+                FROM {$table}
                 WHERE school_id = :sid AND teacher_staff_id = :stid
                 LIMIT 1
             ");
@@ -23939,7 +23943,7 @@ Only approve the settlement after reviewing all financial records.
 
         $stmtUid = $pdo->prepare("
             SELECT can_manage
-            FROM timetable_permissions
+            FROM {$table}
             WHERE school_id = :sid AND user_id = :uid AND can_manage = 1
             LIMIT 1
         ");
@@ -23947,25 +23951,23 @@ Only approve the settlement after reviewing all financial records.
         return (int)$stmtUid->fetchColumn() === 1;
     }
 
-    public function getTimetableAccess(array $user): array
+    private function getDelegatedModuleAccess(array $user, string $table, bool &$ensuredFlag, string $indexPrefix): array
     {
-        $isPrincipal = $this->isPrincipal($user);
-        $canManage = $this->canManageTimetable($user);
         return [
-            'is_principal' => $isPrincipal,
-            'can_manage' => $canManage,
+            'is_principal' => $this->isPrincipal($user),
+            'can_manage' => $this->canManageDelegatedModule($user, $table, $ensuredFlag, $indexPrefix),
         ];
     }
 
-    public function getTimetablePermissions(array $user): array
+    private function getDelegatedModulePermissions(array $user, string $table, bool &$ensuredFlag, string $indexPrefix, string $forbiddenMsg): array
     {
         $role = strtoupper((string)($user['role'] ?? ''));
         if (!$this->isPrincipal($user) && $role !== 'SCHOOL_ADMIN' && $role !== 'SUPER_ADMIN') {
-            throw new ForbiddenException('Only the Principal can manage Timetable creator permissions.');
+            throw new ForbiddenException($forbiddenMsg);
         }
 
         $pdo = $this->classRepo->getPdo();
-        $this->ensureTimetablePermissionsTable($pdo);
+        $this->ensureDelegatedPermissionTable($pdo, $table, $ensuredFlag, $indexPrefix);
         $schoolId = $this->getSchoolId($user);
 
         $stmtAy = $pdo->prepare("
@@ -23979,10 +23981,10 @@ Only approve the settlement after reviewing all financial records.
 
         $sql = "
             SELECT s.id AS staff_id, s.academic_year_id, s.name, s.phone, s.department, s.role, s.is_principal, s.photo_path,
-                   COALESCE(ttp.can_manage, 0) AS can_manage
+                   COALESCE(dp.can_manage, 0) AS can_manage
             FROM staff s
-            LEFT JOIN timetable_permissions ttp
-                   ON ttp.school_id = s.school_id AND ttp.teacher_staff_id = s.id
+            LEFT JOIN {$table} dp
+                   ON dp.school_id = s.school_id AND dp.teacher_staff_id = s.id
             WHERE s.school_id = :sid
               AND (s.status IS NULL OR s.status = '' OR UPPER(s.status) = 'ACTIVE')
               AND s.exit_date IS NULL
@@ -24036,15 +24038,15 @@ Only approve the settlement after reviewing all financial records.
         ];
     }
 
-    public function setTimetablePermission(array $user, array $body): array
+    private function setDelegatedModulePermission(array $user, array $body, string $table, bool &$ensuredFlag, string $indexPrefix, string $moduleLabel): array
     {
         $role = strtoupper((string)($user['role'] ?? ''));
         if (!$this->isPrincipal($user) && $role !== 'SCHOOL_ADMIN' && $role !== 'SUPER_ADMIN') {
-            throw new ForbiddenException('Only the Principal can grant or revoke Timetable management access.');
+            throw new ForbiddenException("Only the Principal can grant or revoke {$moduleLabel} management access.");
         }
 
         $pdo = $this->classRepo->getPdo();
-        $this->ensureTimetablePermissionsTable($pdo);
+        $this->ensureDelegatedPermissionTable($pdo, $table, $ensuredFlag, $indexPrefix);
 
         $schoolId = $this->getSchoolId($user);
         $granterUserId = (int)($user['id'] ?? 0);
@@ -24071,7 +24073,7 @@ Only approve the settlement after reviewing all financial records.
         }
 
         if (((int)($staff['is_principal'] ?? 0) === 1 || strtoupper((string)($staff['role'] ?? '')) === 'PRINCIPAL') && !$canManage) {
-            throw new ValidationException(['can_manage' => 'Principal always retains Timetable access.'], 'Principal always retains Timetable access.');
+            throw new ValidationException(['can_manage' => "Principal always retains {$moduleLabel} access."], "Principal always retains {$moduleLabel} access.");
         }
 
         $phone = trim((string)($staff['phone'] ?? ''));
@@ -24107,7 +24109,7 @@ Only approve the settlement after reviewing all financial records.
         }
 
         $stmtUpsert = $pdo->prepare("
-            INSERT INTO timetable_permissions (school_id, teacher_staff_id, user_id, can_manage, granted_by_user_id)
+            INSERT INTO {$table} (school_id, teacher_staff_id, user_id, can_manage, granted_by_user_id)
             VALUES (:sid, :stid, :uid, :can_manage, :granter)
             ON DUPLICATE KEY UPDATE
                 can_manage = VALUES(can_manage),
@@ -24130,6 +24132,72 @@ Only approve the settlement after reviewing all financial records.
             'name' => (string)$staff['name'],
             'can_manage' => $canManage,
         ];
+    }
+
+    public function canManageTimetable(array $user): bool
+    {
+        return $this->canManageDelegatedModule($user, 'timetable_permissions', $this->timetablePermissionsSchemaEnsured, 'ttp');
+    }
+
+    public function getTimetableAccess(array $user): array
+    {
+        return $this->getDelegatedModuleAccess($user, 'timetable_permissions', $this->timetablePermissionsSchemaEnsured, 'ttp');
+    }
+
+    public function getTimetablePermissions(array $user): array
+    {
+        return $this->getDelegatedModulePermissions(
+            $user,
+            'timetable_permissions',
+            $this->timetablePermissionsSchemaEnsured,
+            'ttp',
+            'Only the Principal can manage Timetable creator permissions.'
+        );
+    }
+
+    public function setTimetablePermission(array $user, array $body): array
+    {
+        return $this->setDelegatedModulePermission(
+            $user,
+            $body,
+            'timetable_permissions',
+            $this->timetablePermissionsSchemaEnsured,
+            'ttp',
+            'Timetable'
+        );
+    }
+
+    public function canManageClasses(array $user): bool
+    {
+        return $this->canManageDelegatedModule($user, 'class_permissions', $this->classPermissionsSchemaEnsured, 'cp');
+    }
+
+    public function getClassesAccess(array $user): array
+    {
+        return $this->getDelegatedModuleAccess($user, 'class_permissions', $this->classPermissionsSchemaEnsured, 'cp');
+    }
+
+    public function getClassesPermissions(array $user): array
+    {
+        return $this->getDelegatedModulePermissions(
+            $user,
+            'class_permissions',
+            $this->classPermissionsSchemaEnsured,
+            'cp',
+            'Only the Principal can manage Classes access permissions.'
+        );
+    }
+
+    public function setClassesPermission(array $user, array $body): array
+    {
+        return $this->setDelegatedModulePermission(
+            $user,
+            $body,
+            'class_permissions',
+            $this->classPermissionsSchemaEnsured,
+            'cp',
+            'Classes'
+        );
     }
 
     public function requestFeeCollectorOtp(array $user, int $teacherId, string $action = 'assign'): array

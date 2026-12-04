@@ -17,6 +17,7 @@ import 'package:school_hub/screens/teachers_screen.dart' show kIndianStatesAndCi
 import 'package:school_hub/services/class_management_service.dart';
 import 'package:school_hub/services/http_service.dart' as http_svc;
 import 'package:school_hub/widgets/profile_avatar_view.dart';
+import 'package:school_hub/widgets/teacher_access_sheet.dart';
 
 // ----------------------------------------------------------------------------
 // PREDEFINED CLASSES HELPERS (Mirrors web predefinedClasses.js)
@@ -138,6 +139,39 @@ class _ClassesScreenState extends State<ClassesScreen> {
   List<Map<String, dynamic>> _students = [];
   Map<String, dynamic> _schoolProfile = {};
   List<Map<String, dynamic>> _academicYears = [];
+
+  bool get _isPrincipalUser =>
+      widget.isPrincipal || widget.userRole.toUpperCase() == 'PRINCIPAL';
+
+  bool get _canManageClassStructure {
+    final role = widget.userRole.toUpperCase();
+    return _isPrincipalUser ||
+        widget.isFeeCollector ||
+        role == 'SCHOOL_ADMIN' ||
+        role == 'ADMIN' ||
+        role == 'SUPER_ADMIN';
+  }
+
+  void _openClassesPermissionsSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => TeacherAccessSheet(
+        title: 'Classes & Student Access',
+        subtitle: 'Grant teachers permission to view Classes & enroll students',
+        heroTagPrefix: 'class_perm_teacher',
+        baseUrl: widget.classService.baseUrl,
+        resolveMediaUrl: widget.classService.resolveMediaUrl,
+        loadPermissions: widget.classService.getClassesPermissions,
+        onTogglePermission: (staffId, canManage) =>
+            widget.classService.setClassesPermission(
+          staffId: staffId,
+          canManage: canManage,
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -279,6 +313,21 @@ class _ClassesScreenState extends State<ClassesScreen> {
         backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
         elevation: 0.5,
         iconTheme: IconThemeData(color: isDark ? Colors.white : const Color(0xFF0F172A)),
+        actions: [
+          if (_isPrincipalUser)
+            TextButton.icon(
+              onPressed: _openClassesPermissionsSheet,
+              icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
+              label: const Text(
+                'Access',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFC26600),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+            ),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: _loadAllData,
@@ -395,25 +444,26 @@ class _ClassesScreenState extends State<ClassesScreen> {
                                     color: Color(0xFF0F172A),
                                   ),
                                 ),
-                                ElevatedButton.icon(
-                                  onPressed: _openAddClassDialog,
-                                  icon: const Icon(Icons.add_rounded, size: 16, color: Colors.white),
-                                  label: const Text(
-                                    'ADD CLASS',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.8,
-                                      color: Colors.white,
+                                if (_canManageClassStructure)
+                                  ElevatedButton.icon(
+                                    onPressed: _openAddClassDialog,
+                                    icon: const Icon(Icons.add_rounded, size: 16, color: Colors.white),
+                                    label: const Text(
+                                      'ADD CLASS',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.8,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFD97706),
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                                     ),
                                   ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFFD97706),
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                  ),
-                                ),
                               ],
                             ),
                           ),
@@ -510,56 +560,57 @@ class _ClassesScreenState extends State<ClassesScreen> {
               ),
 
               // Top Right 3-dots Menu
-              Positioned(
-                top: 0,
-                right: 0,
-                child: PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert_rounded, size: 18, color: Color(0xFF64748B)),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  color: Colors.white,
-                  surfaceTintColor: Colors.transparent,
-                  elevation: 6,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: const BorderSide(color: Color(0xFFF1F5F9)),
-                  ),
-                  onSelected: (action) => _handleClassMenuAction(action, gc),
-                  itemBuilder: (context) => [
-                    const PopupMenuItem(
-                      value: 'manage_sections',
-                      child: Row(
-                        children: [
-                          Icon(Icons.tune_rounded, size: 16, color: Color(0xFFD97706)),
-                          SizedBox(width: 8),
-                          Text('Manage Sections', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
-                        ],
-                      ),
+              if (_canManageClassStructure)
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert_rounded, size: 18, color: Color(0xFF64748B)),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    color: Colors.white,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 6,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: const BorderSide(color: Color(0xFFF1F5F9)),
                     ),
-                    if (hasSections)
+                    onSelected: (action) => _handleClassMenuAction(action, gc),
+                    itemBuilder: (context) => [
                       const PopupMenuItem(
-                        value: 'transfer_students',
+                        value: 'manage_sections',
                         child: Row(
                           children: [
-                            Icon(Icons.swap_horiz_rounded, size: 16, color: Color(0xFF4F46E5)),
+                            Icon(Icons.tune_rounded, size: 16, color: Color(0xFFD97706)),
                             SizedBox(width: 8),
-                            Text('Transfer Students', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+                            Text('Manage Sections', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                           ],
                         ),
                       ),
-                    const PopupMenuItem(
-                      value: 'delete_class',
-                      child: Row(
-                        children: [
-                          Icon(Icons.delete_outline_rounded, size: 16, color: Color(0xFFDC2626)),
-                          SizedBox(width: 8),
-                          Text('Delete Class', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
-                        ],
+                      if (hasSections)
+                        const PopupMenuItem(
+                          value: 'transfer_students',
+                          child: Row(
+                            children: [
+                              Icon(Icons.swap_horiz_rounded, size: 16, color: Color(0xFF4F46E5)),
+                              SizedBox(width: 8),
+                              Text('Transfer Students', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuItem(
+                        value: 'delete_class',
+                        child: Row(
+                          children: [
+                            Icon(Icons.delete_outline_rounded, size: 16, color: Color(0xFFDC2626)),
+                            SizedBox(width: 8),
+                            Text('Delete Class', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
 
               // Bottom Student count
               Positioned(

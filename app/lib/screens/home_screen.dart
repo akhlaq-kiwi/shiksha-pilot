@@ -78,6 +78,7 @@ class HomeScreen extends StatefulWidget {
   final int? selectedStudentId;
   final bool? isPrincipal;
   final bool? isFeeCollector;
+  final bool? canManageClasses;
   final String? userPhoto;
   final String? userName;
   final String? schoolName;
@@ -89,6 +90,7 @@ class HomeScreen extends StatefulWidget {
     this.selectedStudentId,
     this.isPrincipal,
     this.isFeeCollector,
+    this.canManageClasses,
     this.userPhoto,
     this.userName,
     this.schoolName,
@@ -112,6 +114,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _userPhoto = '';
   bool _isPrincipal = false;
   bool _isFeeCollector = false;
+  bool _canManageClasses = false;
   String _workingBaseUrl = '';
   
   List<dynamic> _children = [];
@@ -332,6 +335,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _activeStudentId = widget.selectedStudentId;
     if (widget.isPrincipal == true) _isPrincipal = true;
     if (widget.isFeeCollector == true) _isFeeCollector = true;
+    if (widget.canManageClasses == true) _canManageClasses = true;
     if (widget.userPhoto != null && widget.userPhoto!.isNotEmpty) _userPhoto = widget.userPhoto!;
     if (widget.userName != null && widget.userName!.isNotEmpty) _userName = widget.userName!;
     _loadSessionInfo();
@@ -419,6 +423,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             (roleUpper == 'PRINCIPAL');
         _isFeeCollector = (prefs.getBool('is_fee_collector') == true) ||
             (widget.isFeeCollector == true);
+        _canManageClasses = (prefs.getBool('can_manage_classes') == true) ||
+            (widget.canManageClasses == true) ||
+            _isPrincipal;
 
         if (isStudentOrParent && savedId != null) {
           if (_activeStudentId != null && _activeStudentId != savedId) {
@@ -517,6 +524,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final bool isFeeCollector = profile['is_fee_collector'] == true ||
           profile['is_fee_collector'] == 1 ||
           profile['is_fee_collector'] == '1';
+      final bool canManageClasses = profile['can_manage_classes'] == true ||
+          profile['can_manage_classes'] == 1 ||
+          profile['can_manage_classes'] == '1' ||
+          isPrincipal;
       
       final role = widget.userRole.toUpperCase();
       final isStaff = role == 'TEACHER' || role == 'SCHOOL_ADMIN' || role == 'ADMIN' || role == 'PRINCIPAL';
@@ -524,6 +535,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('is_principal', isPrincipal);
       await prefs.setBool('is_fee_collector', isFeeCollector);
+      await prefs.setBool('can_manage_classes', canManageClasses);
 
       // /api/auth/profile always returns the primary users row (account owner).
       // For PARENT/STUDENT accounts with multiple siblings on one phone, overwriting
@@ -543,6 +555,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (latestSchool.isNotEmpty) _schoolName = latestSchool.toUpperCase();
           _isPrincipal = isPrincipal;
           _isFeeCollector = isFeeCollector;
+          _canManageClasses = canManageClasses;
           if (role == 'TEACHER') {
             if (isPrincipal) {
               _userRoleDisplay = 'Teacher (Principal)';
@@ -1862,7 +1875,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         } else if (f.name == 'Faculty' || f.name == 'Teachers') {
           if (!(_isPrincipal == true || role == 'PRINCIPAL' || _isFeeCollector == true)) continue;
         } else if (f.name == 'Classes') {
-          if (!(_isPrincipal == true || role == 'PRINCIPAL' || _isFeeCollector == true)) continue;
+          if (!(_isPrincipal == true || role == 'PRINCIPAL' || _isFeeCollector == true || _canManageClasses == true)) continue;
         } else {
           if (!(f.allowedRoles.contains('TEACHER') || f.allowedRoles.contains('PRINCIPAL'))) continue;
         }

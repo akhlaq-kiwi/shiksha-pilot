@@ -158,6 +158,9 @@ return function (App $app) {
 
 
     $app->get('/api/school/master-catalog', [SchoolAdminController::class, 'getMasterCatalog']);
+    $app->get('/api/school/classes/access', [SchoolAdminController::class, 'getClassesAccess']);
+    $app->get('/api/school/classes/permissions', [SchoolAdminController::class, 'getClassesPermissions']);
+    $app->post('/api/school/classes/permissions', [SchoolAdminController::class, 'setClassesPermission']);
     $app->get('/api/school/classes', [SchoolAdminController::class, 'getClasses']);
     $app->post('/api/school/classes', [SchoolAdminController::class, 'createClass']);
     $app->put('/api/school/classes', [SchoolAdminController::class, 'updateClass']);

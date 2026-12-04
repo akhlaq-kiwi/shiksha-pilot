@@ -493,6 +493,10 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
         // Teacher / School Admin
         final bool isPrincipal = (prefs.getBool('is_principal') ?? false) || (roleUpper == 'PRINCIPAL');
         final bool isFeeCollector = prefs.getBool('is_fee_collector') ?? false;
+        final bool canManageClasses = (prefs.getBool('can_manage_classes') ?? false) ||
+            isPrincipal ||
+            roleUpper == 'SCHOOL_ADMIN' ||
+            roleUpper == 'ADMIN';
         final String userPhoto = prefs.getString('user_photo') ?? '';
         final String userName = prefs.getString('user_name') ?? '';
         if (mounted) {
@@ -502,6 +506,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
               userRole: role,
               isPrincipal: isPrincipal,
               isFeeCollector: isFeeCollector,
+              canManageClasses: canManageClasses,
               userPhoto: userPhoto,
               userName: userName,
               schoolName: schoolName,
@@ -739,6 +744,12 @@ class _LoginScreenState extends State<LoginScreen> {
           user['is_fee_collector'] == '1';
       await prefs.setBool('is_fee_collector', isFeeCollector);
 
+      final bool canManageClasses = user['can_manage_classes'] == true ||
+          user['can_manage_classes'] == 1 ||
+          user['can_manage_classes'] == '1' ||
+          isPrincipal;
+      await prefs.setBool('can_manage_classes', canManageClasses);
+
       final workingBaseUrl = prefs.getString('base_url') ?? activeBaseUrl;
       final leaveService = LeaveService(baseUrl: workingBaseUrl, token: token);
       try {
@@ -907,6 +918,7 @@ class _LoginScreenState extends State<LoginScreen> {
               userRole: role,
               isPrincipal: isPrincipal,
               isFeeCollector: isFeeCollector,
+              canManageClasses: canManageClasses,
               userPhoto: userPhoto,
               userName: name,
               schoolName: schoolName,

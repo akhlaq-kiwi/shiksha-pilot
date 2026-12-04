@@ -138,7 +138,7 @@ class SchoolAdminController extends BaseController
     public function getNextSrNo(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireStaffAccess($user);
 
         $data = $this->service->getNextSrNo($user);
 
@@ -1168,6 +1168,34 @@ class SchoolAdminController extends BaseController
         return $this->success($response, $data, 'Permission updated successfully');
     }
 
+    public function getClassesAccess(Request $request, Response $response): Response
+    {
+        $user = $this->authenticate($request);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'TEACHER', 'SUPER_ADMIN']);
+
+        $data = $this->service->getClassesAccess($user);
+        return $this->success($response, $data);
+    }
+
+    public function getClassesPermissions(Request $request, Response $response): Response
+    {
+        $user = $this->authenticate($request);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'SUPER_ADMIN']);
+
+        $data = $this->service->getClassesPermissions($user);
+        return $this->success($response, $data);
+    }
+
+    public function setClassesPermission(Request $request, Response $response): Response
+    {
+        $user = $this->authenticate($request);
+        $this->requireRole($user, ['SCHOOL_ADMIN', 'PRINCIPAL', 'SUPER_ADMIN']);
+
+        $body = RequestParser::body($request);
+        $data = $this->service->setClassesPermission($user, $body);
+        return $this->success($response, $data, 'Permission updated successfully');
+    }
+
     public function getSubjects(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
@@ -1420,7 +1448,25 @@ class SchoolAdminController extends BaseController
             }
         }
 
-        // Classes & Teachers modules, Credentials, Timetable Settings & Upload authorization for Principal & Fee Collector
+        // Principal/Admin authorization for Classes teacher access delegation
+        if (str_contains($uri, '/api/school/classes/access')) {
+            if ($userRole === 'SCHOOL_ADMIN' || $userRole === 'SUPER_ADMIN' || $userRole === 'PRINCIPAL' || $userRole === 'TEACHER' || $this->service->isPrincipal($user)) {
+                return;
+            }
+            throw new \App\Shared\Exceptions\ForbiddenException('Access Denied.');
+        }
+
+        if (str_contains($uri, '/api/school/classes/permissions')) {
+            if ($userRole === 'SCHOOL_ADMIN' || $userRole === 'SUPER_ADMIN' || $userRole === 'PRINCIPAL' || $this->service->isPrincipal($user)) {
+                if ($this->service->checkSubscriptionExpired($user)) {
+                    throw new \App\Shared\Exceptions\ForbiddenException('Subscription Expired. Access Denied.');
+                }
+                return;
+            }
+            throw new \App\Shared\Exceptions\ForbiddenException('Only the Principal can manage Classes access permissions.');
+        }
+
+        // Classes & Teachers modules, Credentials, Timetable Settings & Upload authorization for Principal, Fee Collector, and delegated Classes teachers
         if (str_contains($uri, '/api/school/classes') || 
             str_contains($uri, '/api/school/students') || 
             str_contains($uri, '/api/school/staff') || 
@@ -1432,6 +1478,18 @@ class SchoolAdminController extends BaseController
                     throw new \App\Shared\Exceptions\ForbiddenException('Subscription Expired. Access Denied.');
                 }
                 return;
+            }
+            if ($userRole === 'TEACHER' && $this->service->canManageClasses($user)) {
+                $isStudentOrEnrollOp = str_contains($uri, '/api/school/students')
+                    || str_contains($uri, '/api/school/upload')
+                    || str_contains($uri, '/api/school/credentials')
+                    || ($method === 'GET' && str_contains($uri, '/api/school/classes'));
+                if ($isStudentOrEnrollOp) {
+                    if ($this->service->checkSubscriptionExpired($user)) {
+                        throw new \App\Shared\Exceptions\ForbiddenException('Subscription Expired. Access Denied.');
+                    }
+                    return;
+                }
             }
         }
 
@@ -1838,7 +1896,7 @@ class SchoolAdminController extends BaseController
     public function getNextRollNo(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SCHOOL_ADMIN']);
+        $this->requireStaffAccess($user);
 
         $classId = (int)($args['class_id'] ?? 0);
         $nextRollNo = $this->service->getNextRollNo($user, $classId);

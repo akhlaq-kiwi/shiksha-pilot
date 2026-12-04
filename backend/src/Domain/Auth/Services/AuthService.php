@@ -199,13 +199,22 @@ class AuthService extends BaseService
         }
         $isPrincipal = (strtoupper((string)($user['role'] ?? '')) === 'PRINCIPAL');
         $isFeeCollector = false;
+        $canManageClasses = $isPrincipal || in_array(strtoupper((string)($user['role'] ?? '')), ['ADMIN', 'SCHOOL_ADMIN', 'SUPER_ADMIN'], true);
         if (in_array(strtoupper((string)($user['role'] ?? '')), ['TEACHER', 'STAFF', 'PRINCIPAL'], true)) {
             $staffFlags = $this->resolveStaffFlags((int)($user['school_id'] ?? 0), (string)($user['phone'] ?? ''));
             if ($staffFlags['is_principal']) {
                 $isPrincipal = true;
+                $canManageClasses = true;
             }
             if ($staffFlags['is_fee_collector']) {
                 $isFeeCollector = true;
+            }
+            if (!$canManageClasses) {
+                $canManageClasses = $this->resolveCanManageClasses(
+                    (int)($user['school_id'] ?? 0),
+                    (int)($user['id'] ?? 0),
+                    $staffFlags['staff_ids'] ?? []
+                );
             }
             if (!empty($staffFlags['photo_path'])) {
                 $safeUser['photo_path'] = $staffFlags['photo_path'];
@@ -217,6 +226,7 @@ class AuthService extends BaseService
         }
         $safeUser['is_principal'] = $isPrincipal;
         $safeUser['is_fee_collector'] = $isFeeCollector;
+        $safeUser['can_manage_classes'] = $canManageClasses;
 
         $token = $this->tokenService->encode([
             'id'        => $user['id'],
@@ -685,6 +695,7 @@ class AuthService extends BaseService
 
         $isPrincipal = (strtoupper((string)($user['role'] ?? '')) === 'PRINCIPAL');
         $isFeeCollector = false;
+        $canManageClasses = $isPrincipal || in_array(strtoupper((string)($user['role'] ?? '')), ['ADMIN', 'SCHOOL_ADMIN', 'SUPER_ADMIN'], true);
         if (in_array(strtoupper((string)($user['role'] ?? '')), ['TEACHER', 'PRINCIPAL', 'STAFF'], true)) {
             $staffFlags = $this->resolveStaffFlags((int)($user['school_id'] ?? 0), (string)($user['phone'] ?? ''));
             if ($staffFlags['matched']) {
@@ -694,14 +705,23 @@ class AuthService extends BaseService
                 $profile['staff_photo_path'] = $staffFlags['photo_path'];
                 if ($staffFlags['is_principal']) {
                     $isPrincipal = true;
+                    $canManageClasses = true;
                 }
                 if ($staffFlags['is_fee_collector']) {
                     $isFeeCollector = true;
                 }
             }
+            if (!$canManageClasses) {
+                $canManageClasses = $this->resolveCanManageClasses(
+                    (int)($user['school_id'] ?? 0),
+                    (int)($user['id'] ?? 0),
+                    $staffFlags['staff_ids'] ?? []
+                );
+            }
         }
         $profile['is_principal'] = $isPrincipal;
         $profile['is_fee_collector'] = $isFeeCollector;
+        $profile['can_manage_classes'] = $canManageClasses;
 
         return $profile;
     }
@@ -722,6 +742,7 @@ class AuthService extends BaseService
             'photo_path'       => null,
             'department'       => null,
             'employee_id'      => null,
+            'staff_ids'        => [],
         ];
 
         $phoneClean = trim($phone);
@@ -739,7 +760,7 @@ class AuthService extends BaseService
 
         try {
             $stmt = $this->repo->getPdo()->prepare("
-                SELECT role, department, employee_id, photo_path, is_principal, is_fee_collector
+                SELECT id, role, department, employee_id, photo_path, is_principal, is_fee_collector
                 FROM staff
                 WHERE school_id = :sid
                   AND ($phoneCond)
@@ -751,7 +772,7 @@ class AuthService extends BaseService
         } catch (\Throwable $e) {
             try {
                 $stmt = $this->repo->getPdo()->prepare("
-                    SELECT role, department, employee_id, photo_path
+                    SELECT id, role, department, employee_id, photo_path
                     FROM staff
                     WHERE school_id = :sid
                       AND ($phoneCond)
@@ -767,6 +788,9 @@ class AuthService extends BaseService
 
         foreach ($rows as $row) {
             $result['matched'] = true;
+            if (!empty($row['id'])) {
+                $result['staff_ids'][] = (int)$row['id'];
+            }
             if ((int)($row['is_principal'] ?? 0) === 1 || strtoupper((string)($row['role'] ?? '')) === 'PRINCIPAL') {
                 $result['is_principal'] = true;
             }
@@ -785,6 +809,48 @@ class AuthService extends BaseService
         }
 
         return $result;
+    }
+
+    /**
+     * Check whether the Principal granted this teacher delegated Classes access.
+     *
+     * @param int[] $staffIds
+     */
+    private function resolveCanManageClasses(int $schoolId, int $userId, array $staffIds): bool
+    {
+        if ($schoolId <= 0 || ($userId <= 0 && empty($staffIds))) {
+            return false;
+        }
+        try {
+            $pdo = $this->repo->getPdo();
+            if (!empty($staffIds)) {
+                $cleanIds = array_values(array_unique(array_map('intval', $staffIds)));
+                $placeholders = implode(',', array_fill(0, count($cleanIds), '?'));
+                $stmt = $pdo->prepare("
+                    SELECT can_manage
+                    FROM class_permissions
+                    WHERE school_id = ? AND teacher_staff_id IN ($placeholders) AND can_manage = 1
+                    LIMIT 1
+                ");
+                $stmt->execute(array_merge([$schoolId], $cleanIds));
+                if ((int)$stmt->fetchColumn() === 1) {
+                    return true;
+                }
+            }
+            if ($userId > 0) {
+                $stmtUid = $pdo->prepare("
+                    SELECT can_manage
+                    FROM class_permissions
+                    WHERE school_id = :sid AND user_id = :uid AND can_manage = 1
+                    LIMIT 1
+                ");
+                $stmtUid->execute([':sid' => $schoolId, ':uid' => $userId]);
+                return (int)$stmtUid->fetchColumn() === 1;
+            }
+        } catch (\Throwable $ignored) {
+            // Table may not exist yet before first Classes Access request
+        }
+        return false;
     }
 
     // ---------------------------------------------------------------------
