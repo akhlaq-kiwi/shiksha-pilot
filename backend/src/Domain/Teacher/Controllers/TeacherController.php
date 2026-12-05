@@ -58,8 +58,11 @@ class TeacherController extends BaseController
         $params = $request->getQueryParams();
         $rawOnlyAssigned = strtolower(trim((string)($params['only_assigned'] ?? '')));
         $onlyAssigned = in_array($rawOnlyAssigned, ['1', 'true', 'yes'], true);
+        $academicYearId = isset($params['academic_year_id']) && is_numeric($params['academic_year_id'])
+            ? (int)$params['academic_year_id']
+            : null;
 
-        $data = $this->service->getMyClasses((int) $user['id'], (int) $user['school_id'], $onlyAssigned, $user);
+        $data = $this->service->getMyClasses((int) $user['id'], (int) $user['school_id'], $onlyAssigned, $user, $academicYearId);
 
         return $this->success($response, $data);
     }

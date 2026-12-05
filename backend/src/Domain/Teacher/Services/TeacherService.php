@@ -191,13 +191,56 @@ class TeacherService extends BaseService
         return $finalSchedule;
     }
 
-    public function getMyClasses(int $teacherId, int $schoolId, bool $onlyAssigned = false, array $user = []): array
+    private function resolveRequestedAcademicYearId(PDO $pdo, int $schoolId, ?int $explicitAyId = null): ?int
+    {
+        $candidate = $explicitAyId;
+        if ($candidate === null || $candidate <= 0) {
+            $raw = $_SERVER['HTTP_X_ACADEMIC_YEAR_ID'] ?? $_SERVER['X_ACADEMIC_YEAR_ID'] ?? $_GET['academic_year_id'] ?? null;
+            if ($raw !== null && is_numeric($raw) && (int)$raw > 0) {
+                $candidate = (int)$raw;
+            }
+        }
+
+        if ($candidate !== null && $candidate > 0) {
+            $stmtCheck = $pdo->prepare("SELECT id FROM academic_years WHERE id = :id AND school_id = :sid LIMIT 1");
+            $stmtCheck->execute([':id' => $candidate, ':sid' => $schoolId]);
+            $found = $stmtCheck->fetchColumn();
+            if ($found !== false) {
+                return (int)$found;
+            }
+        }
+
+        $stmtActive = $pdo->prepare("
+            SELECT id FROM academic_years
+            WHERE school_id = :sid AND (is_current = 1 OR status = 'ACTIVE')
+            ORDER BY is_current DESC, start_date DESC, id DESC
+            LIMIT 1
+        ");
+        $stmtActive->execute([':sid' => $schoolId]);
+        $activeId = $stmtActive->fetchColumn();
+        return $activeId !== false ? (int)$activeId : null;
+    }
+
+    public function getMyClasses(int $teacherId, int $schoolId, bool $onlyAssigned = false, array $user = [], ?int $academicYearId = null): array
     {
         $pdo = $this->teacherRepo->getPdo();
         $userPayload = !empty($user) ? $user : ['id' => $teacherId, 'school_id' => $schoolId];
 
         if ($onlyAssigned) {
-            return $this->getTeacherAssignedClasses($pdo, $userPayload);
+            return $this->getTeacherAssignedClasses($pdo, $userPayload, $academicYearId);
+        }
+
+        $targetAyId = $this->resolveRequestedAcademicYearId($pdo, $schoolId, $academicYearId);
+        if ($targetAyId !== null) {
+            $stmt = $pdo->prepare("
+                SELECT c.*, ay.name AS academic_year_name
+                FROM classes c
+                LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
+                WHERE c.school_id = :school_id AND c.academic_year_id = :ay_id
+                ORDER BY c.name ASC, c.id ASC
+            ");
+            $stmt->execute([':school_id' => $schoolId, ':ay_id' => $targetAyId]);
+            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
         }
 
         $res = $this->teacherRepo->getClasses($teacherId, $schoolId);
@@ -274,8 +317,13 @@ class TeacherService extends BaseService
             return;
         }
 
-        // Must be assigned as the class teacher for this class
-        $assigned = $this->getTeacherAssignedClasses($pdo, $mergedUser);
+        // Must be assigned as the class teacher for this class (check in the class's own academic year)
+        $stmtClassAy = $pdo->prepare("SELECT academic_year_id FROM classes WHERE id = :cid AND school_id = :sid LIMIT 1");
+        $stmtClassAy->execute([':cid' => $classId, ':sid' => $schoolId]);
+        $classAyVal = $stmtClassAy->fetchColumn();
+        $classAyId = ($classAyVal !== false && $classAyVal !== null) ? (int)$classAyVal : null;
+
+        $assigned = $this->getTeacherAssignedClasses($pdo, $mergedUser, $classAyId);
         $assignedClassIds = array_map(function($c) { return (int)$c['id']; }, $assigned);
 
         if (!in_array($classId, $assignedClassIds, true)) {
@@ -533,6 +581,19 @@ class TeacherService extends BaseService
             $this->validateClassTeacherAssignment($pdo, $user, $classId);
         }
 
+        $stmtYearStatus = $pdo->prepare("
+            SELECT ay.status
+            FROM classes c
+            LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
+            WHERE c.id = :class_id AND c.school_id = :school_id
+            LIMIT 1
+        ");
+        $stmtYearStatus->execute([':class_id' => $classId, ':school_id' => $schoolId]);
+        $ayStatus = strtoupper(trim((string)($stmtYearStatus->fetchColumn() ?: '')));
+        $statusFilter = $ayStatus === 'ARCHIVED'
+            ? "s.status IN ('ACTIVE', 'Alumni')"
+            : "s.status = 'ACTIVE'";
+
         $stmt = $pdo->prepare("
             SELECT s.*,
                    CASE 
@@ -544,7 +605,7 @@ class TeacherService extends BaseService
                    c.name AS class_name, c.section
             FROM students s
             LEFT JOIN classes c ON s.class_id = c.id
-            WHERE s.class_id = :class_id AND s.school_id = :school_id AND s.status = 'ACTIVE'
+            WHERE s.class_id = :class_id AND s.school_id = :school_id AND {$statusFilter}
               AND (s.academic_year_id = c.academic_year_id OR c.academic_year_id IS NULL OR s.academic_year_id IS NULL)
             ORDER BY CASE WHEN s.roll_no IS NULL OR s.roll_no = '' THEN 1 ELSE 0 END, CAST(s.roll_no AS UNSIGNED) ASC, name
         ");
@@ -1699,11 +1760,12 @@ class TeacherService extends BaseService
         return array_values(array_unique(array_filter($ids)));
     }
 
-    public function getTeacherAssignedClasses(PDO $pdo, array $user): array
+    public function getTeacherAssignedClasses(PDO $pdo, array $user, ?int $academicYearId = null): array
     {
         $schoolId = (int)($user['school_id'] ?? 0);
         $role = strtoupper((string)($user['role'] ?? ''));
         $isPrincipalOrAdmin = in_array($role, ['PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN'], true) || $this->isPrincipal($pdo, $user);
+        $targetAyId = $this->resolveRequestedAcademicYearId($pdo, $schoolId, $academicYearId);
 
         $filterUnsectioned = function(array $list): array {
             $hasSections = [];
@@ -1726,21 +1788,30 @@ class TeacherService extends BaseService
             return $res;
         };
 
-        // Principal / School Admin can access all active school classes to manage examinations
+        $ayCondition = $targetAyId !== null
+            ? "c.academic_year_id = :ay_id"
+            : "(ay.status = 'ACTIVE' OR ay.is_current = 1)";
+
+        // Principal / School Admin can access all school classes in the working academic year
         if ($isPrincipalOrAdmin) {
             $stmtAll = $pdo->prepare("
                 SELECT DISTINCT c.id, c.name, c.section, c.academic_year_id
                 FROM classes c
                 JOIN academic_years ay ON c.academic_year_id = ay.id
                 WHERE c.school_id = :sid
-                  AND (ay.status = 'ACTIVE' OR ay.is_current = 1)
+                  AND {$ayCondition}
                 ORDER BY c.name ASC, c.section ASC
             ");
-            $stmtAll->execute([':sid' => $schoolId]);
+            $params = [':sid' => $schoolId];
+            if ($targetAyId !== null) {
+                $params[':ay_id'] = $targetAyId;
+            }
+            $stmtAll->execute($params);
             $allSchoolClasses = $stmtAll->fetchAll(PDO::FETCH_ASSOC) ?: [];
             if (!empty($allSchoolClasses)) {
                 return $filterUnsectioned($allSchoolClasses);
             }
+            return [];
         }
 
         $staffIds = $this->getTeacherStaffIds($pdo, $user);
@@ -1748,45 +1819,53 @@ class TeacherService extends BaseService
             return [];
         }
 
-        // Fetch active working academic year ID
-        $stmtAy = $pdo->prepare("SELECT id FROM academic_years WHERE school_id = :sid AND (status = 'ACTIVE' OR is_current = 1) ORDER BY start_date DESC LIMIT 1");
-        $stmtAy->execute([':sid' => $schoolId]);
-        $activeAyId = (int)($stmtAy->fetchColumn() ?: 0);
-
         $inClause = implode(',', array_map('intval', $staffIds));
 
-        // 1. Fetch direct class assignments belonging to active academic year
+        // 1. Fetch direct class assignments belonging to working academic year
         $stmtAssign = $pdo->prepare("
             SELECT DISTINCT c.id, c.name, c.section, c.academic_year_id
             FROM class_teacher_assignments cta
             JOIN classes c ON cta.class_id = c.id
             JOIN academic_years ay ON c.academic_year_id = ay.id
             WHERE cta.school_id = :sid AND cta.teacher_id IN ({$inClause})
-              AND (ay.status = 'ACTIVE' OR ay.is_current = 1)
+              AND {$ayCondition}
             ORDER BY c.name ASC, c.section ASC
         ");
-        $stmtAssign->execute([':sid' => $schoolId]);
+        $paramsAssign = [':sid' => $schoolId];
+        if ($targetAyId !== null) {
+            $paramsAssign[':ay_id'] = $targetAyId;
+        }
+        $stmtAssign->execute($paramsAssign);
         $activeClasses = $stmtAssign->fetchAll(PDO::FETCH_ASSOC) ?: [];
         return $filterUnsectioned($activeClasses);
     }
 
     private function getTeacherClassId(PDO $pdo, array $user, ?int $requestAyId = null, ?int $passedClassId = null): ?int
     {
-        $assigned = $this->getTeacherAssignedClasses($pdo, $user);
+        $assigned = $this->getTeacherAssignedClasses($pdo, $user, $requestAyId);
         $role = strtoupper((string)($user['role'] ?? ''));
         $isPrincipalOrAdmin = in_array($role, ['PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN'], true) || $this->isPrincipal($pdo, $user);
 
         // Only principal or school admin can fall back to all school classes if not assigned
         if (empty($assigned) && $isPrincipalOrAdmin) {
+            $schoolId = (int)($user['school_id'] ?? 0);
+            $targetAyId = $this->resolveRequestedAcademicYearId($pdo, $schoolId, $requestAyId);
+            $ayCondition = $targetAyId !== null
+                ? "c.academic_year_id = :ay_id"
+                : "(ay.is_current = 1 OR ay.status = 'ACTIVE')";
             $stmt = $pdo->prepare("
                 SELECT c.id, c.name, c.section, c.academic_year_id 
                 FROM classes c 
                 JOIN academic_years ay ON c.academic_year_id = ay.id 
                 WHERE c.school_id = :sid 
-                  AND (ay.is_current = 1 OR ay.status = 'ACTIVE')
+                  AND {$ayCondition}
                 ORDER BY c.name ASC, c.section ASC
             ");
-            $stmt->execute([':sid' => (int)($user['school_id'] ?? 0)]);
+            $params = [':sid' => $schoolId];
+            if ($targetAyId !== null) {
+                $params[':ay_id'] = $targetAyId;
+            }
+            $stmt->execute($params);
             $assigned = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
         }
 

@@ -295,14 +295,15 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     List<dynamic> holidaysList = [];
 
     try {
-      rawClasses = await widget.attendanceService.getTeacherClasses();
       final ay = await widget.attendanceService.getWorkingAcademicYear();
       _workingAcademicYear = ay;
+      final int? selectedAyId = ay != null ? int.tryParse(ay['id']?.toString() ?? '') : null;
       if (ay != null && ay['start_date'] != null) {
         final sDate = ay['start_date'].toString();
         final eDate = ay['end_date']?.toString();
         _applyAcademicYearBounds(sDate, eDate);
       }
+      rawClasses = await widget.attendanceService.getTeacherClasses(academicYearId: selectedAyId);
       try {
         holidaysList = await widget.attendanceService.getHolidays();
       } catch (he) {
@@ -718,10 +719,38 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     });
 
     try {
-      // Ensure we have latest working academic year metadata
-      final ay = _workingAcademicYear ?? await widget.attendanceService.getWorkingAcademicYear();
+      // Always resolve the currently selected working academic year freshly (Active or Archived)
+      final ay = await widget.attendanceService.getWorkingAcademicYear();
+      final int? prevAyId = _workingAcademicYear != null
+          ? int.tryParse(_workingAcademicYear!['id']?.toString() ?? '')
+          : null;
+      final int? currentAyId = ay != null ? int.tryParse(ay['id']?.toString() ?? '') : null;
       if (ay != null) {
         _workingAcademicYear = ay;
+      }
+
+      // If user switched academic year, ensure we resolve classes for the active selected year
+      int exportClassId = _selectedClassId!;
+      List<dynamic> workingClasses = _classes;
+      if (currentAyId != null && currentAyId != prevAyId) {
+        workingClasses = await widget.attendanceService.getTeacherClasses(academicYearId: currentAyId);
+        if (workingClasses.isNotEmpty) {
+          final currentClsName = (_classes.firstWhere(
+            (c) => c['id'] == _selectedClassId,
+            orElse: () => <String, dynamic>{},
+          )['name'] ?? '').toString().trim().toLowerCase();
+          final currentClsSec = (_classes.firstWhere(
+            (c) => c['id'] == _selectedClassId,
+            orElse: () => <String, dynamic>{},
+          )['section'] ?? '').toString().trim().toLowerCase();
+          final matchedInAy = workingClasses.firstWhere(
+            (c) =>
+                (c['name'] ?? '').toString().trim().toLowerCase() == currentClsName &&
+                (c['section'] ?? '').toString().trim().toLowerCase() == currentClsSec,
+            orElse: () => workingClasses.first,
+          );
+          exportClassId = int.tryParse(matchedInAy['id']?.toString() ?? '') ?? exportClassId;
+        }
       }
 
       int sessionStartYear = _teacherAcademicYearStart.month >= 4
@@ -765,8 +794,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         } catch (_) {}
       }
 
-      final selectedCls = _classes.firstWhere(
-        (c) => c['id'] == _selectedClassId,
+      final selectedCls = workingClasses.firstWhere(
+        (c) => c['id'] == exportClassId,
         orElse: () => <String, dynamic>{},
       );
       final String className = (selectedCls['name'] ?? _selectedClassName).toString().trim();
@@ -775,14 +804,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final startRange = '$sessionStartYear-04-01';
       final endRange = '${sessionStartYear + 1}-03-31';
 
-      final studentsFuture = _students.isNotEmpty
-          ? Future<List<dynamic>>.value(_students)
-          : widget.attendanceService.getTeacherStudents(_selectedClassId!);
+      final studentsFuture = widget.attendanceService.getTeacherStudents(exportClassId);
       final holidaysFuture = _holidays.isNotEmpty
           ? Future<List<dynamic>>.value(_holidays)
           : widget.attendanceService.getHolidays();
       final attendanceFuture = widget.attendanceService.getTeacherAttendanceRange(
-        _selectedClassId!,
+        exportClassId,
         startRange,
         endRange,
       );

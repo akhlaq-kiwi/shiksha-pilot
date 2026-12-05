@@ -28,9 +28,26 @@ class AttendanceService {
     }
   }
 
-  // Teacher: Fetch assigned classes
-  Future<List<dynamic>> getTeacherClasses() async {
-    final uri = Uri.parse('$baseUrl/api/teacher/classes?only_assigned=1');
+  // Teacher: Fetch assigned classes (respecting selected/working academic year)
+  Future<List<dynamic>> getTeacherClasses({int? academicYearId}) async {
+    int? targetAyId = academicYearId;
+    if (targetAyId == null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.get('selected_academic_year_id');
+        if (raw != null) {
+          targetAyId = int.tryParse(raw.toString());
+        }
+      } catch (_) {}
+    }
+
+    final queryParams = <String, String>{
+      'only_assigned': '1',
+      if (targetAyId != null) 'academic_year_id': targetAyId.toString(),
+    };
+    final uri = Uri.parse('$baseUrl/api/teacher/classes').replace(
+      queryParameters: queryParams,
+    );
     final response = await http.get(uri, headers: _headers());
 
     if (response.statusCode == 200) {
@@ -152,7 +169,7 @@ class AttendanceService {
     }
   }
 
-  // Fetch working academic year (active/current session first, matching teacher backend rules)
+  // Fetch working academic year (user-selected session first, then active/current fallback)
   Future<Map<String, dynamic>?> getWorkingAcademicYear() async {
     final uri = Uri.parse('$baseUrl/api/school/academic-years');
     final response = await http.get(uri, headers: _headers());
@@ -160,17 +177,6 @@ class AttendanceService {
       final decoded = http.decodeJson(response, fallbackError: 'Failed to load academic years.');
       final rawList = (decoded is Map ? decoded['data'] : null) as List<dynamic>? ?? [];
       if (rawList.isEmpty) return null;
-
-      for (final item in rawList) {
-        if (item is Map && (item['is_current'] == 1 || item['is_current'] == true)) {
-          return Map<String, dynamic>.from(item);
-        }
-      }
-      for (final item in rawList) {
-        if (item is Map && item['status']?.toString().toUpperCase() == 'ACTIVE') {
-          return Map<String, dynamic>.from(item);
-        }
-      }
 
       int? selectedAyId;
       try {
@@ -186,6 +192,17 @@ class AttendanceService {
           if (item is Map && int.tryParse(item['id']?.toString() ?? '') == selectedAyId) {
             return Map<String, dynamic>.from(item);
           }
+        }
+      }
+
+      for (final item in rawList) {
+        if (item is Map && (item['is_current'] == 1 || item['is_current'] == true)) {
+          return Map<String, dynamic>.from(item);
+        }
+      }
+      for (final item in rawList) {
+        if (item is Map && item['status']?.toString().toUpperCase() == 'ACTIVE') {
+          return Map<String, dynamic>.from(item);
         }
       }
       final first = rawList.first;
