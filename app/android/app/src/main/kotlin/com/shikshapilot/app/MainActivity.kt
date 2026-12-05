@@ -75,6 +75,7 @@ class MainActivity : FlutterActivity() {
                             val contentValues = ContentValues().apply {
                                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeFileName)
                                 put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                                put(android.provider.MediaStore.MediaColumns.SIZE, bytes.size.toLong())
                                 put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                                 put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
                             }

@@ -1620,6 +1620,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                       userRole: widget.userRole,
                       selectedStudentId: _activeStudentId,
+                      isPrincipal: _isPrincipal,
                     ),
                   ),
                 ).then((_) async {
@@ -2222,6 +2223,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               attendanceService: attService,
               userRole: widget.userRole,
               selectedStudentId: _activeStudentId,
+              isPrincipal: _isPrincipal,
             ),
           ),
         );

@@ -64,6 +64,28 @@ class AttendanceService {
     }
   }
 
+  // Teacher: Fetch all attendance records for a class across an academic session date range
+  Future<List<dynamic>> getTeacherAttendanceRange(
+    int classId,
+    String startDateYyyyMmDd,
+    String endDateYyyyMmDd,
+  ) async {
+    final uri = Uri.parse('$baseUrl/api/teacher/attendance').replace(
+      queryParameters: {
+        'class_id': classId.toString(),
+        'start_date': startDateYyyyMmDd,
+        'end_date': endDateYyyyMmDd,
+      },
+    );
+    final response = await http.get(uri, headers: _headers());
+
+    if (response.statusCode == 200) {
+      return http.decodeJson(response, fallbackError: 'Failed to load attendance register.')['data'] ?? [];
+    } else {
+      throw Exception(http.extractErrorMessage(response, fallback: 'Failed to load attendance register.'));
+    }
+  }
+
   Never _throwAttendanceError(http.Response response) {
     try {
       final decoded = http.decodeJson(response, fallbackError: 'Failed to mark attendance.');

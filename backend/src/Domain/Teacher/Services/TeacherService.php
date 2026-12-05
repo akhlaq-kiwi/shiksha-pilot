@@ -780,6 +780,9 @@ class TeacherService extends BaseService
             $pdo = $this->attendanceRepo->getPdo();
             $this->validateClassTeacherAssignment($pdo, $user, $classId);
         }
+        if (!empty($user['school_id']) && empty($filters['school_id'])) {
+            $filters['school_id'] = (int)$user['school_id'];
+        }
         return $this->attendanceRepo->findByMarker($teacherId, $filters);
     }
 

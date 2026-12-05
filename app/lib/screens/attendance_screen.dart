@@ -1,8 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:printing/printing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:school_hub/services/http_service.dart' as http;
 import '../services/attendance_service.dart';
+import '../services/notification_helper.dart';
+import '../utils/attendance_register_pdf.dart';
 import '../utils/class_formatter.dart';
 import '../widgets/profile_avatar_view.dart';
 
@@ -10,12 +18,14 @@ class AttendanceScreen extends StatefulWidget {
   final AttendanceService attendanceService;
   final String userRole; // 'PARENT' or 'STUDENT' or 'TEACHER'
   final int? selectedStudentId; // Relevant for PARENT role
+  final bool isPrincipal;
 
   const AttendanceScreen({
     Key? key,
     required this.attendanceService,
     required this.userRole,
     this.selectedStudentId,
+    this.isPrincipal = false,
   }) : super(key: key);
 
   @override
@@ -46,6 +56,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   bool _isTeacherSubmitting = false;
   bool _isSubmittedForSelectedDate = false;
   bool _isLoadingAttendanceForDate = false;
+  bool _isExportingRegister = false;
+  bool _isPrincipal = false;
+  Map<String, dynamic>? _workingAcademicYear;
   late DateTime _teacherToday;
   late DateTime _teacherAcademicYearStart;
   DateTime? _teacherAcademicYearEnd;
@@ -72,6 +85,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
     final roleUpper = widget.userRole.toUpperCase();
     final isTeacherRole = roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL';
+    _isPrincipal = widget.isPrincipal || roleUpper == 'PRINCIPAL';
+    _syncPrincipalFlag();
 
     if (isTeacherRole) {
       _teacherToday = DateTime(now.year, now.month, now.day);
@@ -91,6 +106,21 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       _markAttendanceNotificationsRead();
       _loadStudentData();
     }
+  }
+
+  Future<void> _syncPrincipalFlag() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final roleUpper = widget.userRole.toUpperCase();
+      final isPrin = widget.isPrincipal ||
+          roleUpper == 'PRINCIPAL' ||
+          (prefs.getBool('is_principal') == true);
+      if (mounted && isPrin != _isPrincipal) {
+        setState(() {
+          _isPrincipal = isPrin;
+        });
+      }
+    } catch (_) {}
   }
 
   DateTime? _parseYmdDate(String? raw) {
@@ -174,6 +204,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   void dispose() {
     final roleUpper = widget.userRole.toUpperCase();
     final isTeacherRole = roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL';
+    _isPrincipal = widget.isPrincipal || roleUpper == 'PRINCIPAL';
+    _syncPrincipalFlag();
     if (isTeacherRole) {
       _teacherPageController.dispose();
     } else {
@@ -265,6 +297,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     try {
       rawClasses = await widget.attendanceService.getTeacherClasses();
       final ay = await widget.attendanceService.getWorkingAcademicYear();
+      _workingAcademicYear = ay;
       if (ay != null && ay['start_date'] != null) {
         final sDate = ay['start_date'].toString();
         final eDate = ay['end_date']?.toString();
@@ -675,6 +708,198 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     });
   }
 
+  Future<void> _downloadAttendanceRegisterPdf() async {
+    if (!_isPrincipal || _isExportingRegister || _selectedClassId == null || _classes.isEmpty) {
+      return;
+    }
+
+    setState(() {
+      _isExportingRegister = true;
+    });
+
+    try {
+      // Ensure we have latest working academic year metadata
+      final ay = _workingAcademicYear ?? await widget.attendanceService.getWorkingAcademicYear();
+      if (ay != null) {
+        _workingAcademicYear = ay;
+      }
+
+      int sessionStartYear = _teacherAcademicYearStart.month >= 4
+          ? _teacherAcademicYearStart.year
+          : _teacherAcademicYearStart.year - 1;
+      final parsedAyStart = _parseYmdDate(ay?['start_date']?.toString());
+      if (parsedAyStart != null) {
+        sessionStartYear = parsedAyStart.month >= 4 ? parsedAyStart.year : parsedAyStart.year - 1;
+      } else {
+        final match = RegExp(r'(\d{4})').firstMatch((ay?['name'] ?? '').toString());
+        if (match != null) {
+          sessionStartYear = int.tryParse(match.group(1)!) ?? sessionStartYear;
+        }
+      }
+
+      final String ayLabel = ((ay?['name'] ?? '').toString().trim().isNotEmpty
+              ? ay!['name'].toString().trim()
+              : '$sessionStartYear-${sessionStartYear + 1}')
+          .replaceAll(RegExp(r'[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]'), '-');
+
+      final prefs = await SharedPreferences.getInstance();
+      String schoolName = (prefs.getString('school_name') ?? '').trim();
+      if (schoolName.isEmpty || schoolName.toUpperCase() == 'SHIKSHA PILOT ACADEMY') {
+        try {
+          final profileUri = Uri.parse('${widget.attendanceService.baseUrl}/api/school/profile');
+          final profileRes = await http.get(
+            profileUri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${widget.attendanceService.token}',
+            },
+          );
+          if (profileRes.statusCode == 200) {
+            final decoded = json.decode(profileRes.body);
+            final data = decoded is Map ? decoded['data'] : null;
+            final fetchedName = (data is Map ? (data['name'] ?? data['school_name']) : null)?.toString().trim() ?? '';
+            if (fetchedName.isNotEmpty) {
+              schoolName = fetchedName;
+            }
+          }
+        } catch (_) {}
+      }
+
+      final selectedCls = _classes.firstWhere(
+        (c) => c['id'] == _selectedClassId,
+        orElse: () => <String, dynamic>{},
+      );
+      final String className = (selectedCls['name'] ?? _selectedClassName).toString().trim();
+      final String sectionName = (selectedCls['section'] ?? '').toString().trim();
+
+      final startRange = '$sessionStartYear-04-01';
+      final endRange = '${sessionStartYear + 1}-03-31';
+
+      final studentsFuture = _students.isNotEmpty
+          ? Future<List<dynamic>>.value(_students)
+          : widget.attendanceService.getTeacherStudents(_selectedClassId!);
+      final holidaysFuture = _holidays.isNotEmpty
+          ? Future<List<dynamic>>.value(_holidays)
+          : widget.attendanceService.getHolidays();
+      final attendanceFuture = widget.attendanceService.getTeacherAttendanceRange(
+        _selectedClassId!,
+        startRange,
+        endRange,
+      );
+
+      final results = await Future.wait([studentsFuture, holidaysFuture, attendanceFuture]);
+      final List<dynamic> studentsList = results[0];
+      final List<dynamic> holidaysList = results[1];
+      final List<dynamic> recordsList = results[2];
+
+      if (holidaysList.isNotEmpty && _holidays.isEmpty) {
+        _holidays = holidaysList;
+      }
+
+      final Uint8List pdfBytes = await AttendanceRegisterPdfBuilder.build(
+        schoolName: schoolName.isEmpty ? 'SCHOOL' : schoolName,
+        academicSessionLabel: ayLabel,
+        sessionStartYear: sessionStartYear,
+        className: className.isEmpty ? 'Class' : className,
+        sectionName: sectionName,
+        students: studentsList,
+        attendanceRecords: recordsList,
+        holidays: holidaysList,
+      );
+
+      final safeClass = className.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+      final safeSec = sectionName.isNotEmpty ? '_${sectionName.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_')}' : '';
+      final safeSession = ayLabel.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+      final filename = 'Attendance_Register_$safeClass${safeSec}_$safeSession.pdf';
+
+      if (Platform.isAndroid) {
+        const platform = MethodChannel('com.shikshapilot.schoolhub/battery');
+        try {
+          await platform.invokeMethod<String>(
+            'saveFileToDownloads',
+            {
+              'fileName': filename,
+              'bytes': pdfBytes,
+            },
+          );
+        } catch (_) {
+          final extDir = await getExternalStorageDirectory();
+          if (extDir != null) {
+            final f = File('${extDir.path}/$filename');
+            await f.writeAsBytes(pdfBytes);
+          }
+        }
+      } else {
+        final appDocDir = await getApplicationDocumentsDirectory();
+        final f = File('${appDocDir.path}/$filename');
+        await f.writeAsBytes(pdfBytes);
+      }
+
+      try {
+        await NotificationHelper.showDownloadNotification(
+          title: 'Attendance Register Downloaded',
+          fileName: filename,
+          bytes: pdfBytes,
+        );
+      } catch (e) {
+        debugPrint('Notification trigger error: $e');
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Attendance register downloaded successfully!',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            action: SnackBarAction(
+              label: 'OPEN',
+              textColor: Colors.amber.shade200,
+              onPressed: () async {
+                await Printing.layoutPdf(
+                  onLayout: (_) async => pdfBytes,
+                  format: PdfPageFormat.a3.landscape,
+                  name: filename,
+                );
+              },
+            ),
+            backgroundColor: const Color(0xFF059669),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              http.isNetworkError(e)
+                  ? http.kNetworkErrorMessage
+                  : 'Failed to export attendance register: ${http.formatErrorMessage(e)}',
+            ),
+            backgroundColor: Colors.red.shade700,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isExportingRegister = false;
+        });
+      }
+    }
+  }
+
   // -----------------------------------------------------------------------------
   // BUILD METHOD
   // -----------------------------------------------------------------------------
@@ -706,7 +931,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         actions: [
           if (_canMarkAttendanceForSelectedDate)
             Padding(
-              padding: const EdgeInsets.only(right: 12),
+              padding: EdgeInsets.only(right: (_isPrincipal && _classes.isNotEmpty) ? 8 : 12),
               child: Center(
                 child: Material(
                   color: const Color(0xFF15803D),
@@ -730,6 +955,48 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_isPrincipal && _classes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Center(
+                child: Tooltip(
+                  message: 'Download Attendance Register',
+                  child: Material(
+                    color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      onTap: (_isLoadingTeacherData || _isExportingRegister)
+                          ? null
+                          : _downloadAttendanceRegisterPdf,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isDark ? const Color(0xFF475569) : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: _isExportingRegister
+                            ? SizedBox(
+                                width: 17,
+                                height: 17,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: isDark ? Colors.white : const Color(0xFF183153),
+                                ),
+                              )
+                            : Icon(
+                                Icons.download_rounded,
+                                size: 17,
+                                color: isDark ? Colors.white : const Color(0xFF183153),
+                              ),
                       ),
                     ),
                   ),
