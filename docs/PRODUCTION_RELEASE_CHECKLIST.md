@@ -56,11 +56,11 @@ Mark each item `[x]` when done and note the commit hash.
 
 ## 🟡 Should fix / be aware
 
-### [ ] W1. Late-teacher cron uses server timezone, not IST
-- **Where:** `backend/src/Database/cron_late_teachers_alert.php`. It doesn't call `App::create()`, so `date_default_timezone_set('Asia/Kolkata')` never runs.
-- **Risk:** On a UTC server, alerts fire 5.5 h late.
-- **Fix:** add `date_default_timezone_set('Asia/Kolkata');` at the top of the script, and/or run the cron with `php -d date.timezone=Asia/Kolkata` (see D7).
-- **Commit:**
+### [x] W1. Cron scripts used server timezone, not IST
+- **Where:** `cron_late_teachers_alert.php` (new), plus pre-existing `cron_financial_reports.php` and `process_penalty.php`. None call `App::create()`, which is where `Asia/Kolkata` is set.
+- **Risk:** On a UTC server, late-teacher alerts fire ~5.5 h late; financial report / penalty day boundaries can drift.
+- **Fix (done):** `date_default_timezone_set('Asia/Kolkata');` at the top of all three scripts.
+- **Commit:** `a53dd2f`
 
 ### [ ] W2. Irreversible data migrations: back up first
 | Migration | Effect |
@@ -136,7 +136,7 @@ Actions → **Deploy to Production** → "Use workflow from: `master`" → type 
 Each of 040–057 shows `✓ Done` or `skipped`, and the run ends with `All migrations completed successfully.`
 
 ### [ ] D7. Add cron jobs (Hostinger hPanel → Cron Jobs)
-Both scripts skip if already sent today, so running every 15 min is safe.
+Both scripts skip if already sent today, so running every 15 min is safe. (Timezone is now set in the scripts; `-d date.timezone=...` is kept as a harmless belt-and-braces.)
 ```
 */15 * * * *  php -d date.timezone=Asia/Kolkata <REMOTE_PATH>/api/src/Database/cron_late_teachers_alert.php
 */15 * * * *  php -d date.timezone=Asia/Kolkata <REMOTE_PATH>/api/src/Database/cron_fee_reminder_due_today.php
