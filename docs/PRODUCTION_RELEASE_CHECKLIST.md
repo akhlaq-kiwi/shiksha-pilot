@@ -1,0 +1,161 @@
+# Production Release Checklist — `qa` → `master`
+
+**Scope:** 84 commits / 220 files since last prod release (`19bbf5d`, 2026-10-10). 18 new migrations (040–057).
+**Already verified:** backend PHP lint passes on `origin/qa`; frontend production build passes; no new env vars / `VITE_` vars; no composer/npm dependency changes.
+
+Mark each item `[x]` when done and note the commit hash.
+
+---
+
+## 🔴 Blockers — fix before deploying
+
+### [~] B1. Gmail app password committed to a PUBLIC repo — code fixed, manual steps pending
+- **Where:** `.github/workflows/deploy-production.yml`, `.github/workflows/deploy-qa.yml` (added in `7f5a15a`, 2026-10-20) **and** `backend/src/Domain/SchoolAdmin/Services/SmtpMailer.php` (3 hardcoded copies).
+- **Risk:** Anyone can read the password for `shikshapilot@gmail.com` and send mail as you. It stays in git history even after removal.
+- **Code changes (done, not yet committed):**
+  - [x] `SmtpMailer.php`: removed hardcoded password and `bilalnashi` override; credentials come only from `SMTP_USER` / `SMTP_PASS` env (throws a clear error if missing).
+  - [x] Both deploy workflows: removed fallback; deploy now **fails fast** if `*_SMTP_USER` / `*_SMTP_PASS` secrets are empty.
+  - [x] `docker-compose.yml`: backend gets `SMTP_USER` / `SMTP_PASS` from a git-ignored root `.env` for local dev.
+- **Manual steps (you):**
+  - [x] Revoke the leaked app password: Google account → Security → 2-Step Verification → App passwords. Generate a new one.
+  - [x] GitHub → Settings → Environments → `production` → set `PROD_SMTP_USER=shikshapilot@gmail.com`, `PROD_SMTP_PASS=<new>`.
+  - [x] Same for QA: `QA_SMTP_USER`, `QA_SMTP_PASS` (whichever environment/repo scope deploy-qa uses).
+  - [ ] Local dev: create root `.env` with `SMTP_USER=...` / `SMTP_PASS=...`, then `docker compose up -d backend`.
+  - [ ] Commit + push to `qa`, run Deploy to QA, and confirm an email sends (e.g. settlement email / OTP).
+- **Note:** once deployed, QA/Prod were previously sending with the hardcoded password. After revoking it, email stops working on any server until it's redeployed with the new secret.
+- **Commit:** `0aa7b07`
+
+### [x] B2. Migration 057 could silently cascade-delete exam sub-tests and marks — fixed
+- **Where:** `backend/src/Database/Migrations/057_fix_cbse_color_theme_template_ids.sql`, the `DELETE e FROM examinations ...` statement.
+- **Risk (corrected):** `fk_examinations_parent` (migration 033) **is** `ON DELETE CASCADE`, so there is no FK error. But deleting an "empty" Quarterly/Half Yearly/Annual parent exam would silently delete all its child sub-tests, along with their papers and marks.
+- **Fix (done):** added `AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT parent_id FROM examinations WHERE parent_id IS NOT NULL) ch WHERE ch.parent_id = e.id)`.
+- **Tested:** local MySQL 8.0.46 with fixture rows in a rolled-back transaction. An empty parent without children was deleted; an empty parent with a child was kept, and so was the child. No error 1093.
+- **QA note:** QA already ran the *unguarded* 057, so the edit won't re-run there. If any QA exam sub-tests went missing after that deploy, this is the likely cause.
+- **Commit:** `1239713`
+
+### [ ] B3. Mobile app defaults to the QA server
+- **Where:** `app/lib/config.dart`: `kEnvBaseUrl` default is `https://qa.shikshapilot.com`; `.github/workflows/build-android.yml` doesn't pass `--dart-define=BASE_URL`.
+- **Risk:** A Play Store release build would point production users at QA.
+- **Fix (either or both):**
+  - [ ] Change default back to `https://app.shikshapilot.com`.
+  - [ ] Add `--dart-define=BASE_URL=https://app.shikshapilot.com` to `ARGS` in `build-android.yml`.
+- **Commit:**
+
+### [x] B4. Local branch out of date + uncommitted migration fixes
+- **State:** local `qa` is 7 commits behind `origin/qa`. Uncommitted edits to 042, 043, 056 remove `ADD COLUMN IF NOT EXISTS`. That syntax is MariaDB-only and a syntax error (1064, not ignored) on MySQL 8. Without it, an existing column raises 1060, which the script ignores.
+- **Fix:**
+  ```bash
+  git stash && git pull origin qa && git stash pop
+  git commit -am "fix(db): use MySQL-portable ADD COLUMN in 042/043/056"
+  git push origin qa
+  ```
+- **Commit:** `1239713` (branch fast-forwarded to origin/qa before fixes)
+
+---
+
+## 🟡 Should fix / be aware
+
+### [ ] W1. Late-teacher cron uses server timezone, not IST
+- **Where:** `backend/src/Database/cron_late_teachers_alert.php`. It doesn't call `App::create()`, so `date_default_timezone_set('Asia/Kolkata')` never runs.
+- **Risk:** On a UTC server, alerts fire 5.5 h late.
+- **Fix:** add `date_default_timezone_set('Asia/Kolkata');` at the top of the script, and/or run the cron with `php -d date.timezone=Asia/Kolkata` (see D7).
+- **Commit:**
+
+### [ ] W2. Irreversible data migrations: back up first
+| Migration | Effect |
+|---|---|
+| 040 | Truncates 15-digit `receipt_no` to 12 digits (fee_payments, additional_fee_payments, history) |
+| 041 | Rewrites `collected_by` to `'ADMIN'` (matches `LIKE '%admin%'`, NULL, empty) |
+| 050 | Drops `uq_users_email` unique index (emails can now be shared) |
+| 054 | Deletes `modern`/`traditional`/`primary_compact` templates, repoints schools & academic years to id 2 |
+| 057 | Deletes empty Quarterly/Half Yearly/Annual exams (cascades to marks/papers/seating/etc.) |
+
+Covered by deployment step D3 (backup).
+
+### [ ] W3. Edited, already-applied migrations (002, 023, 025)
+- These won't re-run in prod. The only one that matters is the `additional_fee_payment_history.academic_year_id` column added to 023. Prod code already uses it, and `SchoolAdminService` self-heals it at runtime. Confirm with pre-flight query P4.
+- **Follow-up (optional):** stop editing applied migrations; add new numbered ones instead.
+
+### [ ] W4. No automatic rollback in the deploy workflow
+- The workflow deletes `api_old` **before** running migrations. A migration failure leaves new code running on a half-migrated DB.
+- **Optional fix:** run `migrate.php` from staging before the swap, or keep `api_old` until migrations succeed.
+
+### [ ] W5. Android: new `RECORD_AUDIO` permission + lint disabled
+- Play Console may need an updated permissions / data-safety declaration.
+- `build.gradle.kts` sets `abortOnError = false` / `checkReleaseBuilds = false`. Consider reverting once the app builds cleanly.
+
+### [ ] W6. Hardcoded dev IPs in app code (low priority)
+- `app/lib/screens/home_screen.dart` (and others) check for `10.22.6.71` / `10.155.82.71`; `config.dart` references `10.144.32.71`. Debug-only fallbacks, harmless in release, but worth cleaning up.
+
+---
+
+## ✅ Deployment steps
+
+### [ ] D1. Fix blockers B1–B4, redeploy QA, smoke-test
+Actions → **Deploy to QA**. Test: fees portal / fee collector role, report cards (template preview, color themes, remarks), timetable, test series, leave notifications (principal only), app lock / PIN reset OTP, Principal delegated web menus & classes access.
+
+### [ ] D2. Pre-flight queries on the PRODUCTION DB
+```sql
+-- P1: engine/version
+SELECT VERSION();
+
+-- P2: last applied migrations (expect up to 039_*)
+SELECT migration_name FROM migrations ORDER BY id DESC LIMIT 3;
+
+-- P3: id 2 must be cbse_classic (054/057 hardcode id = 2)
+SELECT id, code FROM report_card_templates;
+
+-- P4: must return a row
+SHOW COLUMNS FROM additional_fee_payment_history LIKE 'academic_year_id';
+
+-- P5: parents 057 would have cascade-deleted (informational; guarded by B2 fix)
+SELECT COUNT(*) FROM examinations e
+LEFT JOIN examination_papers ep ON ep.exam_id = e.id
+WHERE e.parent_id IS NULL AND ep.id IS NULL
+  AND e.name IN ('Quarterly Examination','Half Yearly Examination','Annual Examination')
+  AND (e.template_code IN ('','modern') OR e.template_code IS NULL)
+  AND EXISTS (SELECT 1 FROM examinations c WHERE c.parent_id = e.id);
+
+-- P6: rows that 040 will change
+SELECT COUNT(*) FROM fee_payments WHERE LENGTH(receipt_no) = 15;
+```
+Results: P1 ____ | P2 ____ | P3 ____ | P4 ____ | P5 ____ | P6 ____
+
+### [ ] D3. Backup
+- [ ] Full DB dump of production
+- [ ] Copy of `$PROD_REMOTE_PATH` (incl. `api/.env`, `api/config/firebase-service-account.json`, `api/public/uploads`)
+
+### [ ] D4. PR `qa` → `master`, review, merge
+(`master` only has merge commits not in `qa`, so no conflicts are expected.)
+
+### [ ] D5. Run production deploy
+Actions → **Deploy to Production** → "Use workflow from: `master`" → type `deploy`. Prefer outside school hours.
+
+### [ ] D6. Verify migration output
+Each of 040–057 shows `✓ Done` or `skipped`, and the run ends with `All migrations completed successfully.`
+
+### [ ] D7. Add cron jobs (Hostinger hPanel → Cron Jobs)
+Both scripts skip if already sent today, so running every 15 min is safe.
+```
+*/15 * * * *  php -d date.timezone=Asia/Kolkata <REMOTE_PATH>/api/src/Database/cron_late_teachers_alert.php
+*/15 * * * *  php -d date.timezone=Asia/Kolkata <REMOTE_PATH>/api/src/Database/cron_fee_reminder_due_today.php
+```
+
+### [ ] D8. Production smoke test
+- [ ] Login for each role (Super Admin, School Admin, Principal web login with menu permissions, Teacher, Student/Parent, Fee Collector)
+- [ ] Fee collection + receipt number format
+- [ ] Report card print + template preview
+- [ ] Financial Report Excel export (Deposit By / Added By, Expenses sheet)
+- [ ] Push notifications
+- [ ] Media upload & view (S3)
+- [ ] Settlement email sends
+
+### [ ] D9. Mobile release (after B3)
+Actions → **Build Android**, build number **> last uploaded to Play** (pubspec is `1.0.0+8`). Update Play Console permission declaration for `RECORD_AUDIO` (W5).
+
+---
+
+## ↩️ Rollback plan
+1. Re-run **Deploy to Production** from previous master commit `19bbf5d`.
+2. Restore the D3 DB dump. The migrations can't be undone, so the old code alone isn't enough.
+3. Restore `api/public/uploads` if affected.
