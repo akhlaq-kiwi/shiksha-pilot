@@ -33,13 +33,14 @@ Mark each item `[x]` when done and note the commit hash.
 - **QA note:** QA already ran the *unguarded* 057, so the edit won't re-run there. If any QA exam sub-tests went missing after that deploy, this is the likely cause.
 - **Commit:** `1239713`
 
-### [ ] B3. Mobile app defaults to the QA server
+### [x] B3. Mobile app defaults to the QA server
 - **Where:** `app/lib/config.dart`: `kEnvBaseUrl` default is `https://qa.shikshapilot.com`; `.github/workflows/build-android.yml` doesn't pass `--dart-define=BASE_URL`.
 - **Risk:** A Play Store release build would point production users at QA.
 - **Fix (either or both):**
-  - [ ] Change default back to `https://app.shikshapilot.com`.
-  - [ ] Add `--dart-define=BASE_URL=https://app.shikshapilot.com` to `ARGS` in `build-android.yml`.
-- **Commit:**
+  - [x] Change default back to `https://app.shikshapilot.com`.
+  - [x] Add `--dart-define=BASE_URL=https://app.shikshapilot.com` to `ARGS` in `build-android.yml`.
+- **Commit:** `16562ad`
+- **Note:** a QA APK now needs `--dart-define=BASE_URL=https://qa.shikshapilot.com` explicitly; without it, release builds go to production.
 
 ### [x] B4. Local branch out of date + uncommitted migration fixes
 - **State:** local `qa` is 7 commits behind `origin/qa`. Uncommitted edits to 042, 043, 056 remove `ADD COLUMN IF NOT EXISTS`. That syntax is MariaDB-only and a syntax error (1064, not ignored) on MySQL 8. Without it, an existing column raises 1060, which the script ignores.
