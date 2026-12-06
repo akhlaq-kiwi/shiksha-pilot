@@ -59,7 +59,9 @@ jobs:
         working-directory: app
         run: |
           set -e
-          ARGS="--release --build-number=${{ github.event.inputs.build_number }}"
+          # Pin the API server explicitly so a changed default in config.dart
+          # can never ship a Play build that talks to QA.
+          ARGS="--release --build-number=${{ github.event.inputs.build_number }} --dart-define=BASE_URL=https://app.shikshapilot.com"
           if [ -n "${{ github.event.inputs.build_name }}" ]; then
             ARGS="$ARGS --build-name=${{ github.event.inputs.build_name }}"
           fi

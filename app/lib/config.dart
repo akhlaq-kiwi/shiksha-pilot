@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Configured Base URL from compile-time --dart-define or local environment default.
-const String kEnvBaseUrl = String.fromEnvironment('BASE_URL', defaultValue: 'https://qa.shikshapilot.com');
+/// Configured Base URL from compile-time --dart-define, else production.
+/// Release builds default to production. For a QA build pass
+/// --dart-define=BASE_URL=https://qa.shikshapilot.com explicitly.
+const String kEnvBaseUrl = String.fromEnvironment('BASE_URL', defaultValue: 'https://app.shikshapilot.com');
 
 /// QA Server Base URL.
 const String kQaBaseUrl = 'https://qa.shikshapilot.com';
