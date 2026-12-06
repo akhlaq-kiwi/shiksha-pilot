@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 require __DIR__ . '/../../vendor/autoload.php';
 
+// CLI scripts don't go through App::create(), so match the app's timezone here;
+// otherwise date() uses the server default (often UTC) and day/time checks drift.
+date_default_timezone_set('Asia/Kolkata');
+
 // 1. Load .env file from api root (two levels up from this file)
 $envFile = __DIR__ . '/../../.env';
 if (file_exists($envFile)) {
