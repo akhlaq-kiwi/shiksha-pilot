@@ -29,18 +29,10 @@ class SmtpMailer
         // Read configuration
         $host = getenv('SMTP_HOST') ?: 'smtp.gmail.com';
         $port = (int)(getenv('SMTP_PORT') ?: 587);
-        $user = getenv('SMTP_USER') ?: 'shikshapilot@gmail.com';
-        $pass = getenv('SMTP_PASS') ?: 'sbrmzunlgftpqqks';
+        // Credentials must come from the environment (.env / deploy secrets); never hardcode them here.
+        $user = getenv('SMTP_USER') ?: '';
+        $pass = getenv('SMTP_PASS') ?: '';
         $fromName = getenv('SMTP_FROM_NAME') ?: 'ShikshaPilot';
-
-        // Enforce official shikshapilot@gmail.com sender across all environments (Local, QA, Production)
-        if (empty($user) || str_contains(strtolower($user), 'bilalnashi')) {
-            $user = 'shikshapilot@gmail.com';
-            $pass = 'sbrmzunlgftpqqks';
-        }
-        if (empty($pass) && $user === 'shikshapilot@gmail.com') {
-            $pass = 'sbrmzunlgftpqqks';
-        }
 
         if (empty($user) || empty($pass)) {
             throw new RuntimeException("SMTP credentials are not configured. Please check SMTP_USER and SMTP_PASS.");

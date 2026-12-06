@@ -86,12 +86,13 @@ jobs:
             AWS_ROOT_FOLDER="sp-qa"
           fi
 
-          # Ensure shikshapilot@gmail.com is used for sending emails across all environments
+          # SMTP credentials come only from secrets. Fail fast if they are missing
+          # rather than deploying a backend that cannot send email.
           QA_SMTP_U="${{ secrets.QA_SMTP_USER }}"
           QA_SMTP_P="${{ secrets.QA_SMTP_PASS }}"
-          if [ -z "$QA_SMTP_U" ] || [[ "$QA_SMTP_U" == *"bilalnashi"* ]]; then
-            QA_SMTP_U="shikshapilot@gmail.com"
-            QA_SMTP_P="sbrmzunlgftpqqks"
+          if [ -z "$QA_SMTP_U" ] || [ -z "$QA_SMTP_P" ]; then
+            echo "::error::QA_SMTP_USER and QA_SMTP_PASS secrets must both be set."
+            exit 1
           fi
           QA_SMTP_HOST="${{ secrets.QA_SMTP_HOST }}"
           if [ -z "$QA_SMTP_HOST" ]; then

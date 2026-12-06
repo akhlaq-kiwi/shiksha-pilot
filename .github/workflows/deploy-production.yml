@@ -98,12 +98,13 @@ jobs:
             AWS_ROOT_FOLDER="sp"
           fi
 
-          # Ensure shikshapilot@gmail.com is used for sending emails across all environments
+          # SMTP credentials come only from secrets. Fail fast if they are missing
+          # rather than deploying a backend that cannot send email.
           PROD_SMTP_U="${{ secrets.PROD_SMTP_USER }}"
           PROD_SMTP_P="${{ secrets.PROD_SMTP_PASS }}"
-          if [ -z "$PROD_SMTP_U" ] || [[ "$PROD_SMTP_U" == *"bilalnashi"* ]]; then
-            PROD_SMTP_U="shikshapilot@gmail.com"
-            PROD_SMTP_P="sbrmzunlgftpqqks"
+          if [ -z "$PROD_SMTP_U" ] || [ -z "$PROD_SMTP_P" ]; then
+            echo "::error::PROD_SMTP_USER and PROD_SMTP_PASS secrets must both be set."
+            exit 1
           fi
           PROD_SMTP_HOST="${{ secrets.PROD_SMTP_HOST }}"
           if [ -z "$PROD_SMTP_HOST" ]; then
