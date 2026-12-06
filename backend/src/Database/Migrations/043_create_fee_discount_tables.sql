@@ -1,6 +1,6 @@
 -- Migration: 043_create_fee_discount_tables.sql
 -- Add discount approval toggle to schools table
-ALTER TABLE schools ADD COLUMN IF NOT EXISTS discount_approval_required TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE schools ADD COLUMN discount_approval_required TINYINT(1) NOT NULL DEFAULT 0;
 
 -- Create fee_discount_requests table
 CREATE TABLE IF NOT EXISTS fee_discount_requests (

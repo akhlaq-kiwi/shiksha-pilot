@@ -17,6 +17,16 @@ WHERE e.parent_id IS NULL
   AND e.name IN ('Quarterly Examination', 'Half Yearly Examination', 'Annual Examination')
   AND (e.template_code = '' OR e.template_code = 'modern' OR e.template_code IS NULL)
   AND ep.id IS NULL
+  -- Never delete a parent that still has sub-tests: fk_examinations_parent is
+  -- ON DELETE CASCADE, so it would silently wipe the children and their marks.
+  AND NOT EXISTS (
+      SELECT 1 FROM (
+          SELECT DISTINCT parent_id
+          FROM examinations
+          WHERE parent_id IS NOT NULL
+      ) ch
+      WHERE ch.parent_id = e.id
+  )
   AND EXISTS (
       SELECT 1 FROM (
           SELECT school_id, academic_year_id
