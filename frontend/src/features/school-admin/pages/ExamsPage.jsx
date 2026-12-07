@@ -2452,98 +2452,101 @@ export default function ExamsPage() {
     }
   };
 
+  const buildFinalSessionReportCards = useCallback(async (classId, cachedExamsList = []) => {
+    const allExamsList = (cachedExamsList && cachedExamsList.length > 0)
+      ? cachedExamsList
+      : await schoolService.getExaminations();
+
+    let sessionCards = [];
+    if (isCBSEClassic) {
+      const topExam = allExamsList.find(e => !e.parent_id && e.template_code === 'cbse_classic')
+        || allExamsList.find(e => !e.parent_id && (e.name?.toLowerCase().includes('term') || e.name?.toLowerCase().includes('terminal')))
+        || allExamsList.find(e => !e.parent_id)
+        || allExamsList[0];
+      if (topExam) {
+        const rawCards = await schoolService.getReportCards(topExam.id, classId);
+        const cardsArray = Array.isArray(rawCards) ? rawCards : (rawCards ? [rawCards] : []);
+        sessionCards = cardsArray.map(c => compileReportCardData(c, schoolProfile, currentAcademicYear, topExam, gradeScales));
+      }
+    }
+
+    if (!sessionCards || sessionCards.length === 0) {
+      const allStudentCards = [];
+      for (const ex of allExamsList) {
+        try {
+          const reports = await schoolService.getReportCards(ex.id, classId);
+          if (Array.isArray(reports)) {
+            reports.forEach(r => allStudentCards.push({ ...r, exam_name: ex.name }));
+          }
+        } catch { }
+      }
+
+      if (allStudentCards.length === 0) {
+        return [];
+      }
+
+      const studentMap = {};
+      allStudentCards.forEach(card => {
+        const sId = card.student_id;
+        if (!studentMap[sId]) studentMap[sId] = [];
+        studentMap[sId].push(card);
+      });
+
+      sessionCards = Object.values(studentMap).map(cardsArray =>
+        compileFinalSessionReportCardData(cardsArray, weightagePolicy, schoolProfile, currentAcademicYear)
+      ).filter(Boolean);
+    }
+
+    sessionCards.sort((a, b) => {
+      const pctA = parseFloat(a.summary?.percentage || 0);
+      const pctB = parseFloat(b.summary?.percentage || 0);
+      if (Math.abs(pctB - pctA) > 0.001) {
+        return pctB - pctA;
+      }
+      const attA = parseFloat(a.summary?.attendance?.attendance_rate || 0);
+      const attB = parseFloat(b.summary?.attendance?.attendance_rate || 0);
+      if (Math.abs(attB - attA) > 0.001) {
+        return attB - attA;
+      }
+      return (a.student?.name || '').localeCompare(b.student?.name || '');
+    });
+
+    const totalClassStudents = sessionCards.length;
+    let currentRank = 1;
+    let prevPct = null;
+    let prevAtt = null;
+
+    sessionCards.forEach((card, idx) => {
+      const curPct = parseFloat(card.summary?.percentage || 0);
+      const curAtt = parseFloat(card.summary?.attendance?.attendance_rate || 0);
+
+      if (prevPct !== null) {
+        const isTie = Math.abs(curPct - prevPct) < 0.001 && Math.abs(curAtt - prevAtt) < 0.001;
+        if (!isTie) {
+          currentRank = idx + 1;
+        }
+      }
+      card.summary.class_rank = `${currentRank} of ${totalClassStudents}`;
+      card.summary.section_rank = `${currentRank} of ${totalClassStudents}`;
+      prevPct = curPct;
+      prevAtt = curAtt;
+    });
+
+    return sessionCards;
+  }, [isCBSEClassic, schoolProfile, currentAcademicYear, gradeScales, weightagePolicy]);
+
   const handleOpenFinalSessionReportCards = async (classId) => {
     setError('');
     setSuccess('');
     setLoading(true);
     try {
       setSelectedClassId(classId.toString());
-
-      // Fetch all examinations for school
-      const allExamsList = (exams && exams.length > 0) ? exams : await schoolService.getExaminations();
-
-      let sessionCards = [];
-      if (isCBSEClassic) {
-        const topExam = allExamsList.find(e => !e.parent_id && e.template_code === 'cbse_classic')
-          || allExamsList.find(e => !e.parent_id && (e.name?.toLowerCase().includes('term') || e.name?.toLowerCase().includes('terminal')))
-          || allExamsList.find(e => !e.parent_id)
-          || allExamsList[0];
-        if (topExam) {
-          const rawCards = await schoolService.getReportCards(topExam.id, classId);
-          const cardsArray = Array.isArray(rawCards) ? rawCards : (rawCards ? [rawCards] : []);
-          sessionCards = cardsArray.map(c => compileReportCardData(c, schoolProfile, currentAcademicYear, topExam, gradeScales));
-        }
+      const sessionCards = await buildFinalSessionReportCards(classId, exams);
+      if (sessionCards.length === 0) {
+        setError('No exam report cards found for this class. Make sure marks are entered for session exams first.');
+        setLoading(false);
+        return;
       }
-
-      if (!sessionCards || sessionCards.length === 0) {
-        // Fetch report cards from all exams for this class
-        const allStudentCards = [];
-        for (const ex of allExamsList) {
-          try {
-            const reports = await schoolService.getReportCards(ex.id, classId);
-            if (Array.isArray(reports)) {
-              reports.forEach(r => allStudentCards.push({ ...r, exam_name: ex.name }));
-            }
-          } catch { }
-        }
-
-        if (allStudentCards.length === 0) {
-          setError('No exam report cards found for this class. Make sure marks are entered for session exams first.');
-          setLoading(false);
-          return;
-        }
-
-        // Group cards by student_id
-        const studentMap = {};
-        allStudentCards.forEach(card => {
-          const sId = card.student_id;
-          if (!studentMap[sId]) studentMap[sId] = [];
-          studentMap[sId].push(card);
-        });
-
-        // Compile Final Session Report Cards for each student
-        sessionCards = Object.values(studentMap).map(cardsArray =>
-          compileFinalSessionReportCardData(cardsArray, weightagePolicy, schoolProfile, currentAcademicYear)
-        ).filter(Boolean);
-      }
-
-      // Sort session cards by Percentage DESC (highest cumulative percentage first)
-      sessionCards.sort((a, b) => {
-        const pctA = parseFloat(a.summary?.percentage || 0);
-        const pctB = parseFloat(b.summary?.percentage || 0);
-        if (Math.abs(pctB - pctA) > 0.001) {
-          return pctB - pctA;
-        }
-        const attA = parseFloat(a.summary?.attendance?.attendance_rate || 0);
-        const attB = parseFloat(b.summary?.attendance?.attendance_rate || 0);
-        if (Math.abs(attB - attA) > 0.001) {
-          return attB - attA;
-        }
-        return (a.student?.name || '').localeCompare(b.student?.name || '');
-      });
-
-      // Reassign sequential ranks 1, 2, 3... matching cumulative performance
-      const totalClassStudents = sessionCards.length;
-      let currentRank = 1;
-      let prevPct = null;
-      let prevAtt = null;
-
-      sessionCards.forEach((card, idx) => {
-        const curPct = parseFloat(card.summary?.percentage || 0);
-        const curAtt = parseFloat(card.summary?.attendance?.attendance_rate || 0);
-
-        if (prevPct !== null) {
-          const isTie = Math.abs(curPct - prevPct) < 0.001 && Math.abs(curAtt - prevAtt) < 0.001;
-          if (!isTie) {
-            currentRank = idx + 1;
-          }
-        }
-        card.summary.class_rank = `${currentRank} of ${totalClassStudents}`;
-        card.summary.section_rank = `${currentRank} of ${totalClassStudents}`;
-        prevPct = curPct;
-        prevAtt = curAtt;
-      });
-
       setFinalSessionReportCards(sessionCards);
       setActiveView('final_reports');
     } catch (err) {
@@ -2611,12 +2614,82 @@ export default function ExamsPage() {
     }
   };
 
+  const isRefreshingReportsRef = useRef(false);
+  const refreshOpenReportCardsRef = useRef(null);
+
+  refreshOpenReportCardsRef.current = async () => {
+    if (isRefreshingReportsRef.current) return;
+    const isFinalView = activeView === 'final_reports' || (isReportCardOpen && selectedReportCard?.is_final_session_report);
+    const isSingleReportsView = activeView === 'reports' || (isReportCardOpen && !selectedReportCard?.is_final_session_report);
+
+    if (!isFinalView && !isSingleReportsView) return;
+
+    isRefreshingReportsRef.current = true;
+    try {
+      if (isFinalView && selectedClassId) {
+        const refreshedFinal = await buildFinalSessionReportCards(selectedClassId, exams);
+        if (refreshedFinal.length > 0) {
+          setFinalSessionReportCards(refreshedFinal);
+          setSelectedReportCard((prev) => {
+            if (!prev) return prev;
+            const targetId = prev.student_id || prev.student?.id;
+            const match = refreshedFinal.find((c) => (c.student_id || c.student?.id) === targetId);
+            return match || prev;
+          });
+        }
+      } else if (selectedExam?.id && selectedClassId) {
+        const resReports = await schoolService.getReportCards(selectedExam.id, selectedClassId);
+        const reports = Array.isArray(resReports)
+          ? resReports
+          : (resReports?.report_cards || resReports?.reports || resReports?.data || []);
+        setReportCards(reports);
+        setSelectedReportCard((prev) => {
+          if (!prev) return prev;
+          const targetId = prev.student_id || prev.student?.id;
+          const match = reports.find((c) => (c.student_id || c.student?.id) === targetId);
+          return match || prev;
+        });
+      }
+    } catch (_) {
+      // Silent background sync — keep visible card untouched on transient errors
+    } finally {
+      isRefreshingReportsRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    const isViewingReports = isReportCardOpen || activeView === 'reports' || activeView === 'final_reports';
+    if (!isViewingReports) return;
+
+    const triggerRefresh = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshOpenReportCardsRef.current?.();
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) triggerRefresh();
+    };
+
+    window.addEventListener('focus', triggerRefresh);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('shikshapilot:signature-refresh', triggerRefresh);
+    const pollTimer = window.setInterval(triggerRefresh, 8000);
+
+    return () => {
+      window.removeEventListener('focus', triggerRefresh);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('shikshapilot:signature-refresh', triggerRefresh);
+      window.clearInterval(pollTimer);
+    };
+  }, [isReportCardOpen, activeView]);
+
   const handleOpenSingleReportCard = (card) => {
     try {
       window.history.pushState({ view: 'report_card' }, '');
     } catch { }
     setSelectedReportCard(card);
     setIsReportCardOpen(true);
+    refreshOpenReportCardsRef.current?.();
   };
 
   const handleCloseReportCardView = () => {

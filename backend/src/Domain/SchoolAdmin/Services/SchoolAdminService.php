@@ -15,6 +15,7 @@ use App\Shared\BaseService;
 use App\Shared\Exceptions\ForbiddenException;
 use App\Shared\Exceptions\NotFoundException;
 use App\Shared\Exceptions\ValidationException;
+use App\Shared\Media\SignatureHelper;
 use App\Shared\Notifications\PushDispatcher;
 use App\Shared\Storage\StorageService;
 use PDO;
@@ -9405,7 +9406,12 @@ class SchoolAdminService extends BaseService
         $pdo = $this->classRepo->getPdo();
 
         $sigPath = $this->handleFileUpload($uploadedFile, StorageService::CATEGORY_SIGNATURES);
-        $this->processTransparentSignature($sigPath);
+        try {
+            $this->processTransparentSignature($sigPath);
+        } catch (\Throwable $e) {
+            $this->storage->delete($sigPath);
+            throw $e;
+        }
 
         $stmt = $pdo->prepare("UPDATE schools SET principal_signature_path = :path WHERE id = :id");
         $stmt->execute([
@@ -9421,98 +9427,37 @@ class SchoolAdminService extends BaseService
         $schoolId = $this->getSchoolId($user);
         $pdo = $this->classRepo->getPdo();
 
+        $stmtOld = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :id LIMIT 1");
+        $stmtOld->execute([':id' => $schoolId]);
+        $oldPath = trim((string)($stmtOld->fetchColumn() ?: ''));
+
         $stmt = $pdo->prepare("UPDATE schools SET principal_signature_path = NULL WHERE id = :id");
         $stmt->execute([
             ':id' => $schoolId
         ]);
+
+        // Also clear synced PRINCIPAL user signature so mobile settings stays consistent
+        SignatureHelper::ensureSchema($pdo);
+        $stmtClearPrin = $pdo->prepare("UPDATE users SET signature_path = NULL WHERE school_id = :sid AND UPPER(role) = 'PRINCIPAL'");
+        $stmtClearPrin->execute([':sid' => $schoolId]);
+
+        if ($oldPath !== '') {
+            $this->storage->delete($oldPath);
+        }
 
         return $this->getSchoolProfile($user);
     }
 
     private function processTransparentSignature(string $storedPath): void
     {
-        if (!function_exists('imagecreatefromstring')) {
+        $content = $this->storage->readContents($storedPath);
+        if (!$content) {
             return;
         }
 
-        // Works for both drivers: reads back from S3 or from local disk.
-        $content = $this->storage->readContents($storedPath);
-        if (!$content) return;
-
-        $img = @imagecreatefromstring($content);
-        if (!$img) return;
-
-        $w = imagesx($img);
-        $h = imagesy($img);
-
-        $totalLum = 0;
-        $maxLum = 0;
-        $pixelLum = [];
-
-        for ($x = 0; $x < $w; $x++) {
-            for ($y = 0; $y < $h; $y++) {
-                $rgba = imagecolorat($img, $x, $y);
-                $r = ($rgba >> 16) & 0xFF;
-                $g = ($rgba >> 8) & 0xFF;
-                $b = $rgba & 0xFF;
-                $lum = $r * 0.299 + $g * 0.587 + $b * 0.114;
-                $pixelLum[$x][$y] = ['r' => $r, 'g' => $g, 'b' => $b, 'lum' => $lum];
-                $totalLum += $lum;
-                if ($lum > $maxLum) $maxLum = $lum;
-            }
-        }
-
-        $avgLum = $totalLum / max(1, $w * $h);
-        $paperThreshold = min(240, max($avgLum * 0.88, $maxLum * 0.72));
-
-        $minX = $w; $minY = $h; $maxX = 0; $maxY = 0;
-        $hasInk = false;
-
-        $transparent = imagecreatetruecolor($w, $h);
-        imagealphablending($transparent, false);
-        imagesavealpha($transparent, true);
-
-        for ($x = 0; $x < $w; $x++) {
-            for ($y = 0; $y < $h; $y++) {
-                $p = $pixelLum[$x][$y];
-                $r = $p['r']; $g = $p['g']; $b = $p['b']; $lum = $p['lum'];
-
-                $isPaper = $lum >= $paperThreshold || ($r > 120 && $g > 120 && $b > 120 && abs($r - $g) < 25 && abs($g - $b) < 25 && $lum > 140);
-
-                if ($isPaper) {
-                    $color = imagecolorallocatealpha($transparent, 255, 255, 255, 127);
-                } else {
-                    $hasInk = true;
-                    if ($x < $minX) $minX = $x;
-                    if ($x > $maxX) $maxX = $x;
-                    if ($y < $minY) $minY = $y;
-                    if ($y > $maxY) $maxY = $y;
-
-                    $color = imagecolorallocatealpha($transparent, $r, $g, $b, 0);
-                }
-                imagesetpixel($transparent, $x, $y, $color);
-            }
-        }
-
-        if ($hasInk && $maxX > $minX && $maxY > $minY) {
-            $cropW = $maxX - $minX + 1;
-            $cropH = $maxY - $minY + 1;
-            $cropped = imagecreatetruecolor($cropW, $cropH);
-            imagealphablending($cropped, false);
-            imagesavealpha($cropped, true);
-
-            imagecopyresampled($cropped, $transparent, 0, 0, $minX, $minY, $cropW, $cropH, $cropW, $cropH);
-            $png = $this->capturePng($cropped);
-            imagedestroy($cropped);
-        } else {
-            $png = $this->capturePng($transparent);
-        }
-
-        imagedestroy($img);
-        imagedestroy($transparent);
-
-        if ($png !== '') {
-            $this->storage->replaceContents($storedPath, $png, 'image/png');
+        $extracted = SignatureHelper::extractTransparentSignature($content);
+        if (!empty($extracted['png_bytes'])) {
+            $this->storage->replaceContents($storedPath, $extracted['png_bytes'], 'image/png');
         }
     }
 
@@ -19100,6 +19045,11 @@ Only approve the settlement after reviewing all financial records.
             $school['report_card_remark'] = $school['report_card_remark'] ?? '';
         }
 
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
+        $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
+
         $reportCards = [];
         foreach ($students as $s) {
             $sid = (int)$s['id'];
@@ -19251,6 +19201,10 @@ Only approve the settlement after reviewing all financial records.
                 'academic_year_name' => $exam['academic_year_name'],
                 'school_name' => $school['name'] ?? 'Academic Portal',
                 'school_logo' => $school['logo_path'] ?? null,
+                'class_teacher_signature' => $sigData['class_teacher_signature'],
+                'principal_signature' => $sigData['principal_signature'],
+                'class_teacher_signature_path' => $sigData['class_teacher_signature_path'],
+                'principal_signature_path' => $sigData['principal_signature_path'],
                 'report_card_remark' => $teacherRemark,
                 'teacher_remark' => $teacherRemark,
                 'subjects' => $subjectMarks,
@@ -19452,6 +19406,11 @@ Only approve the settlement after reviewing all financial records.
         $stmtSchool = $pdo->prepare("SELECT name, logo_path, report_card_remark FROM schools WHERE id = :sid LIMIT 1");
         $stmtSchool->execute([':sid' => $schoolId]);
         $school = $stmtSchool->fetch(\PDO::FETCH_ASSOC) ?: [];
+
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
+        $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
 
         // Fetch Attendance
         $stmtAY = $pdo->prepare("SELECT start_date, end_date FROM academic_years WHERE id = :ayid LIMIT 1");
@@ -19674,6 +19633,10 @@ Only approve the settlement after reviewing all financial records.
                 'academic_year_name' => $exam['academic_year_name'] ?? '',
                 'school_name' => $school['name'] ?? 'Academic Portal',
                 'school_logo' => $school['logo_path'] ?? null,
+                'class_teacher_signature' => $sigData['class_teacher_signature'],
+                'principal_signature' => $sigData['principal_signature'],
+                'class_teacher_signature_path' => $sigData['class_teacher_signature_path'],
+                'principal_signature_path' => $sigData['principal_signature_path'],
                 'report_card_remark' => $teacherRemark,
                 'teacher_remark' => $teacherRemark,
                 'terminals' => $terminalsData,

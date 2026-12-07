@@ -31,6 +31,10 @@ return function (App $app) {
     $app->post('/api/auth/app-lock/forgot-pin/request-otp', [AuthController::class, 'requestAppLockForgotPinOtp']);
     $app->post('/api/auth/app-lock/forgot-pin/verify-otp', [AuthController::class, 'verifyAppLockForgotPinOtp']);
     $app->get('/api/auth/profile', [AuthController::class, 'getProfile']);
+    $app->get('/api/auth/signature', [AuthController::class, 'getSignature']);
+    $app->post('/api/auth/signature/extract', [AuthController::class, 'extractSignature']);
+    $app->post('/api/auth/signature', [AuthController::class, 'saveSignature']);
+    $app->delete('/api/auth/signature', [AuthController::class, 'removeSignature']);
     
     // Platform / Super Admin Domain
     $app->get('/api/platform/schools', [PlatformController::class, 'getSchools']);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
@@ -236,6 +237,93 @@ const String _kWifiBaseUrl = 'http://10.83.63.71:8000';
 String? _inMemoryWorkingBase;
 String? get activeLocalBaseUrl => _inMemoryWorkingBase;
 
+bool _isProductionOrQaUri(Uri uri) => uri.origin.contains('shikshapilot.com');
+
+bool _isLocalLanHost(String hostOrUrl) =>
+    hostOrUrl.contains('10.') || hostOrUrl.contains('192.168.') || hostOrUrl.contains('172.');
+
+bool _isLocalDevUri(Uri uri) {
+  if (_isProductionOrQaUri(uri)) return false;
+  final host = uri.host.toLowerCase();
+  return host == '127.0.0.1' ||
+      host == 'localhost' ||
+      _isLocalLanHost(host) ||
+      uri.origin == _kWifiBaseUrl;
+}
+
+Uri _rewriteUriBase(Uri originalUrl, String base) {
+  final pathAndQuery = originalUrl.hasQuery
+      ? '${originalUrl.path}?${originalUrl.query}'
+      : originalUrl.path;
+  return Uri.parse('$base$pathAndQuery');
+}
+
+Future<List<String>> _resolveCandidateBaseUrls(Uri originalUrl) async {
+  final origin = originalUrl.origin;
+  if (_isProductionOrQaUri(originalUrl)) {
+    return [origin];
+  }
+
+  String? savedBase;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    savedBase = prefs.getString('base_url');
+  } catch (_) {}
+
+  final List<String> candidateBaseUrls = [
+    if (_inMemoryWorkingBase != null && _inMemoryWorkingBase!.isNotEmpty)
+      _inMemoryWorkingBase!,
+    _kUsbBaseUrl,
+    _kWifiBaseUrl,
+    origin,
+    if (savedBase != null &&
+        savedBase.isNotEmpty &&
+        !_isLocalLanHost(savedBase))
+      savedBase,
+  ];
+
+  final List<String> uniqueBases = [];
+  for (final b in candidateBaseUrls) {
+    if (!uniqueBases.contains(b) && b.startsWith('http')) {
+      uniqueBases.add(b);
+    }
+  }
+  return uniqueBases;
+}
+
+class _BufferedMultipartFile {
+  final String field;
+  final Uint8List bytes;
+  final String? filename;
+  final dynamic contentType;
+
+  _BufferedMultipartFile({
+    required this.field,
+    required this.bytes,
+    this.filename,
+    this.contentType,
+  });
+
+  static Future<_BufferedMultipartFile> fromMultipartFile(http.MultipartFile f) async {
+    final collected = await f.finalize().toBytes();
+    return _BufferedMultipartFile(
+      field: f.field,
+      bytes: Uint8List.fromList(collected),
+      filename: f.filename,
+      contentType: f.contentType,
+    );
+  }
+
+  http.MultipartFile toMultipartFile() {
+    return http.MultipartFile.fromBytes(
+      field,
+      bytes,
+      filename: filename,
+      contentType: contentType,
+    );
+  }
+}
+
 Future<void> _saveWorkingBaseUrl(String base) async {
   _inMemoryWorkingBase = base;
   try {
@@ -252,59 +340,29 @@ Future<http.Response> _executeWithFallback(
   Map<String, String>? requestHeaders,
   bool retryOnTransientFailure = false,
 }) async {
-  final origin = originalUrl.origin;
-  final bool isProductionOrQa = origin.contains('shikshapilot.com');
-
-  String? savedBase;
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    savedBase = prefs.getString('base_url');
-  } catch (_) {}
-
-  final List<String> candidateBaseUrls = isProductionOrQa
-      ? [origin]
-      : [
-          if (_inMemoryWorkingBase != null && _inMemoryWorkingBase!.isNotEmpty)
-            _inMemoryWorkingBase!,
-          _kUsbBaseUrl,
-          _kWifiBaseUrl,
-          origin,
-          if (savedBase != null &&
-              savedBase.isNotEmpty &&
-              !savedBase.contains('10.') &&
-              !savedBase.contains('192.168.') &&
-              !savedBase.contains('172.'))
-            savedBase,
-        ];
-
-  // Remove duplicates while preserving order
-  final List<String> uniqueBases = [];
-  for (final b in candidateBaseUrls) {
-    if (!uniqueBases.contains(b) && b.startsWith('http')) {
-      uniqueBases.add(b);
-    }
-  }
+  final bool isProductionOrQa = _isProductionOrQaUri(originalUrl);
+  final List<String> uniqueBases = await _resolveCandidateBaseUrls(originalUrl);
 
   Object? lastError;
 
   for (int baseIndex = 0; baseIndex < uniqueBases.length; baseIndex++) {
     final base = uniqueBases[baseIndex];
     final hasMoreCandidates = baseIndex < uniqueBases.length - 1;
-
-    final pathAndQuery = originalUrl.hasQuery ? '${originalUrl.path}?${originalUrl.query}' : originalUrl.path;
-    final targetUri = Uri.parse('$base$pathAndQuery');
+    final targetUri = _rewriteUriBase(originalUrl, base);
 
     final isLoopback = (base.contains('127.0.0.1') || base.contains('localhost'));
-    final isLocalLan = base.contains('10.') || base.contains('192.168.') || base.contains('172.');
+    final isLocalLan = _isLocalLanHost(base);
     final isKnownWorking = (base == _inMemoryWorkingBase);
 
     final timeoutDuration = isLoopback
         ? (isKnownWorking ? const Duration(seconds: 12) : const Duration(seconds: 3))
-        : isKnownWorking
-            ? const Duration(seconds: 15)
-            : isLocalLan
-                ? const Duration(seconds: 3)
-                : const Duration(seconds: 20);
+        : (isLocalLan && hasMoreCandidates)
+            ? const Duration(seconds: 4)
+            : isKnownWorking
+                ? const Duration(seconds: 15)
+                : isLocalLan
+                    ? const Duration(seconds: 4)
+                    : const Duration(seconds: 20);
 
     final bool allowRetryForBase = retryOnTransientFailure &&
         !isLoopback &&
@@ -340,16 +398,25 @@ Future<http.Response> _executeWithFallback(
         debugPrint('HTTP request to $base failed (attempt $attempt/$maxAttempts): $e');
 
         if (!allowRetryForBase || attempt >= maxAttempts) {
+          if (base == _inMemoryWorkingBase && isNetworkError(e)) {
+            _inMemoryWorkingBase = null;
+          }
           break;
         }
 
         final lower = e.toString().toLowerCase();
         if (lower.contains('connection refused') && hasMoreCandidates) {
+          if (base == _inMemoryWorkingBase) {
+            _inMemoryWorkingBase = null;
+          }
           break;
         }
 
         if (e is TimeoutException) {
           if (didRetryTimeout || isLocalLan) {
+            if (base == _inMemoryWorkingBase) {
+              _inMemoryWorkingBase = null;
+            }
             break;
           }
           didRetryTimeout = true;
@@ -370,14 +437,11 @@ Future<http.Response> _executeWithFallback(
   }
 
   // If USB cable was just reconnected and adb reverse took a moment to settle,
-  // give loopback one quick second-chance GET before surfacing a network error.
+  // give loopback one quick second-chance attempt before surfacing a network error.
   if (!isProductionOrQa && retryOnTransientFailure && (_inMemoryWorkingBase == null || _inMemoryWorkingBase == _kUsbBaseUrl)) {
     try {
       await Future.delayed(const Duration(milliseconds: 250));
-      final pathAndQuery = originalUrl.hasQuery
-          ? '${originalUrl.path}?${originalUrl.query}'
-          : originalUrl.path;
-      final retryUri = Uri.parse('$_kUsbBaseUrl$pathAndQuery');
+      final retryUri = _rewriteUriBase(originalUrl, _kUsbBaseUrl);
       final response = await requestFn(retryUri).timeout(const Duration(seconds: 3));
       _checkUnauthorized(response);
       _ensureValidApiResponse(response, retryUri, requestHeaders);
@@ -432,37 +496,63 @@ Future<http.Response> get(Uri url, {Map<String, String>? headers}) async {
   );
 }
 
-/// Direct GET without app-host rewriting (for S3/CDN/external attachment/logo URLs).
+/// Direct GET without rewriting external CDN/S3 hosts, while seamlessly
+/// falling back between local dev USB and Wi-Fi bases when targeting local dev.
 Future<http.Response> getRaw(
   Uri url, {
   Map<String, String>? headers,
   Duration timeout = const Duration(seconds: 25),
 }) async {
-  Object? lastError;
-  bool didRetryTimeout = false;
+  final isLocalTarget = _isLocalDevUri(url);
+  final List<String> candidateBases = isLocalTarget
+      ? await _resolveCandidateBaseUrls(url)
+      : [url.origin];
 
-  for (int attempt = 1; attempt <= 3; attempt++) {
-    try {
-      final response = await _sharedClient.get(url, headers: headers).timeout(timeout);
-      if (attempt < 3 && (response.statusCode == 502 || response.statusCode == 503 || response.statusCode == 504)) {
-        await Future.delayed(const Duration(milliseconds: 350));
-        continue;
+  Object? lastError;
+
+  for (int baseIndex = 0; baseIndex < candidateBases.length; baseIndex++) {
+    final base = candidateBases[baseIndex];
+    final hasMoreCandidates = baseIndex < candidateBases.length - 1;
+    final targetUri = isLocalTarget ? _rewriteUriBase(url, base) : url;
+    final isLocalLan = _isLocalLanHost(base);
+    final attemptTimeout = (isLocalTarget && hasMoreCandidates && isLocalLan && timeout.inSeconds > 4)
+        ? const Duration(seconds: 4)
+        : timeout;
+
+    final int maxAttempts = (isLocalTarget && hasMoreCandidates) ? 1 : 3;
+    bool didRetryTimeout = false;
+
+    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        final response = await _sharedClient.get(targetUri, headers: headers).timeout(attemptTimeout);
+        if (attempt < maxAttempts && (response.statusCode == 502 || response.statusCode == 503 || response.statusCode == 504)) {
+          await Future.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        if (isLocalTarget) {
+          _saveWorkingBaseUrl(base);
+        }
+        return response;
+      } catch (e) {
+        lastError = e;
+        if (attempt >= maxAttempts) {
+          if (isLocalTarget && base == _inMemoryWorkingBase && isNetworkError(e)) {
+            _inMemoryWorkingBase = null;
+          }
+          break;
+        }
+        if (e is TimeoutException) {
+          if (didRetryTimeout) break;
+          didRetryTimeout = true;
+          await Future.delayed(const Duration(milliseconds: 300));
+          continue;
+        }
+        if (_isTransientSocketError(e) || isNetworkError(e)) {
+          await Future.delayed(Duration(milliseconds: attempt == 1 ? 250 : 600));
+          continue;
+        }
+        break;
       }
-      return response;
-    } catch (e) {
-      lastError = e;
-      if (attempt >= 3) break;
-      if (e is TimeoutException) {
-        if (didRetryTimeout) break;
-        didRetryTimeout = true;
-        await Future.delayed(const Duration(milliseconds: 300));
-        continue;
-      }
-      if (_isTransientSocketError(e) || isNetworkError(e)) {
-        await Future.delayed(Duration(milliseconds: attempt == 1 ? 250 : 600));
-        continue;
-      }
-      break;
     }
   }
 
@@ -515,34 +605,87 @@ Future<http.Response> sendMultipart(
   http.MultipartRequest request, {
   Duration timeout = const Duration(seconds: 60),
 }) async {
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    final dynamic ayId = prefs.get('selected_academic_year_id');
-    if (ayId != null) {
-      final strId = ayId.toString().trim();
-      if (strId.isNotEmpty && !request.headers.containsKey('X-Academic-Year-Id')) {
-        request.headers['X-Academic-Year-Id'] = strId;
+  final effectiveHeaders = await _prepareHeaders(request.headers);
+  final List<String> uniqueBases = await _resolveCandidateBaseUrls(request.url);
+
+  if (uniqueBases.length <= 1) {
+    request.headers.addAll(effectiveHeaders);
+    try {
+      final streamedResponse = await _sharedClient.send(request).timeout(timeout);
+      final response = await http.Response.fromStream(streamedResponse).timeout(timeout);
+      _checkUnauthorized(response);
+      _ensureValidApiResponse(response, request.url, effectiveHeaders);
+      return response;
+    } catch (e) {
+      if (e is AppServerException) rethrow;
+      if (isNetworkError(e)) {
+        throw AppNetworkException(
+          kNetworkErrorMessage,
+          isTimeout: e is TimeoutException,
+          cause: e,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  final method = request.method;
+  final fields = Map<String, String>.from(request.fields);
+  final bufferedFiles = <_BufferedMultipartFile>[];
+  for (final f in request.files) {
+    bufferedFiles.add(await _BufferedMultipartFile.fromMultipartFile(f));
+  }
+
+  Object? lastError;
+
+  for (int baseIndex = 0; baseIndex < uniqueBases.length; baseIndex++) {
+    final base = uniqueBases[baseIndex];
+    final hasMoreCandidates = baseIndex < uniqueBases.length - 1;
+    final targetUri = _rewriteUriBase(request.url, base);
+    final isLocalLan = _isLocalLanHost(base);
+    final isKnownWorking = (base == _inMemoryWorkingBase);
+    final attemptTimeout = (!isKnownWorking && hasMoreCandidates && isLocalLan && timeout.inSeconds > 6)
+        ? const Duration(seconds: 6)
+        : timeout;
+
+    final clonedRequest = http.MultipartRequest(method, targetUri)
+      ..headers.addAll(effectiveHeaders)
+      ..fields.addAll(fields);
+    for (final bf in bufferedFiles) {
+      clonedRequest.files.add(bf.toMultipartFile());
+    }
+
+    try {
+      final streamedResponse = await _sharedClient.send(clonedRequest).timeout(attemptTimeout);
+      final response = await http.Response.fromStream(streamedResponse).timeout(timeout);
+      _checkUnauthorized(response);
+      _ensureValidApiResponse(response, targetUri, effectiveHeaders);
+      _saveWorkingBaseUrl(base);
+      return response;
+    } catch (e) {
+      if (e is AppServerException) rethrow;
+      lastError = e;
+      debugPrint('Multipart request to $base failed: $e');
+      if (base == _inMemoryWorkingBase && isNetworkError(e)) {
+        _inMemoryWorkingBase = null;
+      }
+      if (!hasMoreCandidates || !isNetworkError(e)) {
+        break;
       }
     }
-  } catch (_) {}
-
-  try {
-    final streamedResponse = await _sharedClient.send(request).timeout(timeout);
-    final response = await http.Response.fromStream(streamedResponse).timeout(timeout);
-    _checkUnauthorized(response);
-    _ensureValidApiResponse(response, request.url, request.headers);
-    return response;
-  } catch (e) {
-    if (e is AppServerException) rethrow;
-    if (isNetworkError(e)) {
-      throw AppNetworkException(
-        kNetworkErrorMessage,
-        isTimeout: e is TimeoutException,
-        cause: e,
-      );
-    }
-    rethrow;
   }
+
+  if (lastError != null && isNetworkError(lastError)) {
+    throw AppNetworkException(
+      kNetworkErrorMessage,
+      isTimeout: lastError is TimeoutException,
+      cause: lastError,
+    );
+  }
+  if (lastError != null) {
+    throw lastError;
+  }
+  throw const AppNetworkException(kNetworkErrorMessage);
 }
 
 bool _isRedirectingToLogin = false;

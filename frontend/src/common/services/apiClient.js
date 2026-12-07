@@ -56,8 +56,10 @@ async function executeFetch(endpoint, options = {}, attempt = 1) {
     }
   }
 
+  const method = (options.method || 'GET').toUpperCase();
   const config = {
     ...options,
+    ...(method === 'GET' && !options.cache ? { cache: 'no-store' } : {}),
     headers,
   };
 

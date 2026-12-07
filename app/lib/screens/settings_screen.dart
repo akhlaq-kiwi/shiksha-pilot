@@ -16,6 +16,7 @@ import 'penalty_screen.dart';
 import 'restrictions_screen.dart';
 import '../widgets/verify_password_dialog.dart';
 import 'set_app_lock_pin_screen.dart';
+import 'upload_signature_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -193,6 +194,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   bool get _isPrincipalUser => _isPrincipal;
+
+  bool get _canUploadSignature {
+    final role = widget.userRole.toUpperCase();
+    return _isPrincipal ||
+        role == 'TEACHER' ||
+        role == 'PRINCIPAL' ||
+        role == 'STAFF' ||
+        role == 'SCHOOL_ADMIN';
+  }
 
   Future<void> _fetchAcademicYears() async {
     try {
@@ -2452,6 +2462,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     onTap: _handleAppLockTapped,
                   ),
+
+                  if (_canUploadSignature) ...[
+                    Divider(height: 1, thickness: 1, color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9), indent: 64, endIndent: 16),
+                    _buildSettingsTile(
+                      icon: Icons.draw_rounded,
+                      iconColor: const Color(0xFF0284C7),
+                      iconBgColor: const Color(0xFFE0F2FE),
+                      title: 'Upload Signature',
+                      subtitle: 'Manage handwritten report card signature',
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => UploadSignatureScreen(
+                              baseUrl: widget.leaveService.baseUrl,
+                              token: widget.leaveService.token,
+                              isPrincipal: _isPrincipal,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+
                   Divider(height: 1, thickness: 1, color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9), indent: 64, endIndent: 16),
 
                   // 2. Notifications

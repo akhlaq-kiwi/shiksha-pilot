@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:school_hub/services/http_service.dart' as http;
+import 'package:school_hub/services/signature_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -63,6 +65,42 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
 
   // Seating Plan Status ('Open Seating Plan' vs 'Create Seating Plan')
   bool _hasSeatingPlan = false;
+  final Map<String, Future<Uint8List?>> _sigImageFutureCache = {};
+
+  Widget _buildSignatureImageBox(String? rawUrl) {
+    final key = (rawUrl ?? '').trim();
+    if (key.isEmpty) {
+      return const SizedBox(height: 34, width: 110);
+    }
+    final future = _sigImageFutureCache.putIfAbsent(
+      key,
+      () => SignatureService.fetchImageBytes(
+        baseUrl: widget.examService.baseUrl,
+        token: widget.examService.token,
+        rawUrl: key,
+      ),
+    );
+    return SizedBox(
+      height: 34,
+      width: 110,
+      child: FutureBuilder<Uint8List?>(
+        future: future,
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null || bytes.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          return Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   // Timetable view states (Full Web Parity)
   List<dynamic> _timetablePapers = [];
@@ -2770,6 +2808,8 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
     required String schoolAddress,
     required String academicYear,
     required String examName,
+    pw.MemoryImage? teacherSignatureImage,
+    pw.MemoryImage? principalSignatureImage,
   }) {
     final studentName = (card['student_name'] ?? card['name'] ?? 'Student').toString();
     final rollNo = (card['roll_no'] ?? '').toString().trim();
@@ -3094,6 +3134,14 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                     children: [
                       pw.Column(
                         children: [
+                          pw.Container(
+                            width: 135,
+                            height: 34,
+                            alignment: pw.Alignment.bottomCenter,
+                            child: teacherSignatureImage != null
+                                ? pw.Image(teacherSignatureImage, height: 32, width: 125, fit: pw.BoxFit.contain)
+                                : pw.SizedBox(),
+                          ),
                           pw.Container(width: 135, height: 1.0, color: PdfColors.black),
                           pw.SizedBox(height: 4),
                           pw.Text(
@@ -3104,6 +3152,14 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                       ),
                       pw.Column(
                         children: [
+                          pw.Container(
+                            width: 155,
+                            height: 34,
+                            alignment: pw.Alignment.bottomCenter,
+                            child: principalSignatureImage != null
+                                ? pw.Image(principalSignatureImage, height: 32, width: 135, fit: pw.BoxFit.contain)
+                                : pw.SizedBox(),
+                          ),
                           pw.Container(width: 155, height: 1.0, color: PdfColors.black),
                           pw.SizedBox(height: 4),
                           pw.Text(
@@ -7269,9 +7325,13 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
             padding: const EdgeInsets.only(top: 8, bottom: 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Column(
                   children: [
+                    _buildSignatureImageBox(
+                      (rcData['class_teacher_signature'] ?? rcData['class_teacher_signature_path'])?.toString(),
+                    ),
                     Container(width: 110, height: 1, color: Colors.grey.shade500),
                     const SizedBox(height: 4),
                     const Text('CLASS TEACHER SIGNATURE', style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
@@ -7279,6 +7339,9 @@ class _PrincipalExaminationsScreenState extends State<PrincipalExaminationsScree
                 ),
                 Column(
                   children: [
+                    _buildSignatureImageBox(
+                      (rcData['principal_signature'] ?? rcData['principal_signature_path'])?.toString(),
+                    ),
                     Container(width: 110, height: 1, color: Colors.grey.shade500),
                     const SizedBox(height: 4),
                     const Text('PRINCIPAL SIGNATURE & STAMP', style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),

@@ -1,7 +1,54 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { SIGNATURE_GAP, STAMP_SPACE, PAGE_CONTENT_MIN_HEIGHT } from '../reportCardLayout';
 import { sortSubjectsWithGradeAtBottom, isSubjectGradeBased } from '../../../common/services/reportCardEngine';
 import { resolveReportCardTheme } from '../reportCardThemes';
+
+function SignatureSlot({ src, alt, label, theme }) {
+  const [brokenSrc, setBrokenSrc] = useState(null);
+  const showImage = Boolean(src) && brokenSrc !== src;
+
+  return (
+    <div className="inline-flex flex-col items-center">
+      <div style={{ height: STAMP_SPACE }} className="flex items-end justify-center pb-1" aria-hidden="true">
+        {showImage ? (
+          <img
+            key={src}
+            src={src}
+            alt={alt}
+            onError={() => {
+              setBrokenSrc(src);
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('shikshapilot:signature-refresh'));
+              }
+            }}
+            className="max-h-full max-w-[150px] w-auto h-auto object-contain"
+          />
+        ) : null}
+      </div>
+      <div className={`w-full border-b mb-1.5 ${theme.styles.signatureBorder}`} />
+      <span className="uppercase text-[11px] font-bold tracking-wider whitespace-nowrap">{label}</span>
+    </div>
+  );
+}
+
+function SignatureRow({ teacherSig, principalSig, theme }) {
+  return (
+    <div className={`pb-1 font-sans flex justify-between items-end text-xs font-bold px-6 ${theme.styles.signatureText}`} style={{ marginTop: '36px' }}>
+      <SignatureSlot
+        src={teacherSig}
+        alt="Class Teacher Signature"
+        label="Class Teacher Signature"
+        theme={theme}
+      />
+      <SignatureSlot
+        src={principalSig}
+        alt="Principal Signature & Stamp"
+        label="Principal Signature & Stamp"
+        theme={theme}
+      />
+    </div>
+  );
+}
 
 /**
  * Template: Classic CBSE Style Report Card
@@ -322,18 +369,13 @@ export default function ClassicCBSEReportCardTemplate({ data, config = {}, color
       })()}
 
       {/* Dual Signatures locked below 5 summary boxes & remarks */}
-      <div className={`pb-1 font-sans flex justify-between items-end text-xs font-bold px-6 ${theme.styles.signatureText}`} style={{ marginTop: '75px' }}>
-        <div className="inline-flex flex-col items-center">
-          <div style={{ height: STAMP_SPACE }} aria-hidden="true" />
-          <div className={`w-full border-b mb-1.5 ${theme.styles.signatureBorder}`} />
-          <span className="uppercase text-[11px] font-bold tracking-wider whitespace-nowrap">Class Teacher Signature</span>
-        </div>
-        <div className="inline-flex flex-col items-center">
-          <div style={{ height: STAMP_SPACE }} aria-hidden="true" />
-          <div className={`w-full border-b mb-1.5 ${theme.styles.signatureBorder}`} />
-          <span className="uppercase text-[11px] font-bold tracking-wider whitespace-nowrap">Principal Signature & Stamp</span>
-        </div>
-      </div>
+      {(() => {
+        const teacherSig = data?.class_teacher_signature || school?.class_teacher_signature || null;
+        const principalSig = data?.principal_signature || school?.principal_signature_path || null;
+        return (
+          <SignatureRow teacherSig={teacherSig} principalSig={principalSig} theme={theme} />
+        );
+      })()}
     </div>
   );
 }

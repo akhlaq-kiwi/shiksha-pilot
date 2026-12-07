@@ -8,6 +8,8 @@ use App\Domain\SchoolAdmin\Services\SchoolAdminService;
 use App\Shared\BaseController;
 use App\Shared\Auth\TokenService;
 use App\Shared\Http\RequestParser;
+use App\Shared\Media\SignatureHelper;
+use App\Shared\Storage\StorageService;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -698,6 +700,24 @@ class SchoolAdminController extends BaseController
             return $response->withHeader('Content-Type', 'text/html; charset=utf-8');
         }
 
+        $sigStorage = new StorageService();
+        $sigDataUriCache = [];
+        $resolveSigImgTag = function (?string $rawPath, string $alt) use ($sigStorage, &$sigDataUriCache): string {
+            if ($rawPath === null || trim($rawPath) === '') {
+                return '';
+            }
+            $key = trim($rawPath);
+            if (!array_key_exists($key, $sigDataUriCache)) {
+                $dataUri = SignatureHelper::toDataUri($sigStorage, $key);
+                $sigDataUriCache[$key] = $dataUri ?? SignatureHelper::toPublicUrl($key) ?? '';
+            }
+            $src = $sigDataUriCache[$key];
+            if ($src === '') {
+                return '';
+            }
+            return '<img src="' . htmlspecialchars($src, ENT_QUOTES, 'UTF-8') . '" alt="' . htmlspecialchars($alt, ENT_QUOTES, 'UTF-8') . '" style="max-height: 40px; max-width: 150px; width: auto; height: auto; object-fit: contain; display: block;" />';
+        };
+
         $allCardsHtml = '';
         foreach ($cards as $card) {
             $schoolName = strtoupper(htmlspecialchars($card['school_name'] ?? 'SPLENDID PUBLIC SCHOOL'));
@@ -804,6 +824,15 @@ class SchoolAdminController extends BaseController
                     . '</div>';
             }
 
+            $teacherSigHtml = $resolveSigImgTag(
+                $card['class_teacher_signature_path'] ?? $card['class_teacher_signature'] ?? null,
+                'Class Teacher Signature'
+            );
+            $principalSigHtml = $resolveSigImgTag(
+                $card['principal_signature_path'] ?? $card['principal_signature'] ?? null,
+                'Principal Signature'
+            );
+
             $allCardsHtml .= '
 <div class="report-card-root">
   <!-- School Header -->
@@ -898,12 +927,14 @@ class SchoolAdminController extends BaseController
   ' . $remarkSection . '
 
   <!-- Dual Signatures -->
-  <div style="display: flex; justify-content: space-between; align-items: flex-end; padding: 0 24px 2px 24px; margin-top: 22px; font-family: ui-sans-serif, system-ui, sans-serif;">
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; padding: 0 24px 2px 24px; margin-top: 12px; font-family: ui-sans-serif, system-ui, sans-serif;">
     <div style="display: flex; flex-direction: column; align-items: center;">
+      <div style="height: 42px; width: 160px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">' . $teacherSigHtml . '</div>
       <div style="width: 160px; border-bottom: 2px solid #000000; margin-bottom: 6px;"></div>
       <span style="font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #000000;">CLASS TEACHER SIGNATURE</span>
     </div>
     <div style="display: flex; flex-direction: column; align-items: center;">
+      <div style="height: 42px; width: 160px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px;">' . $principalSigHtml . '</div>
       <div style="width: 160px; border-bottom: 2px solid #000000; margin-bottom: 6px;"></div>
       <span style="font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #000000;">PRINCIPAL SIGNATURE &amp; STAMP</span>
     </div>

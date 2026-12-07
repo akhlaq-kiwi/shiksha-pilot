@@ -36,7 +36,8 @@ String resolveBaseUrlFrom(SharedPreferences prefs) {
   if (kDebugMode) {
     final saved = prefs.getString(kBaseUrlPrefKey);
     if (saved != null && saved.isNotEmpty && saved != kProductionBaseUrl && saved != kQaBaseUrl) {
-      if (saved.contains('10.') && !saved.contains('10.144.32.71')) {
+      if ((saved.contains('10.') || saved.contains('192.168.') || saved.contains('172.')) &&
+          saved != kWifiBaseUrl) {
         return kUsbBaseUrl;
       }
       return saved;

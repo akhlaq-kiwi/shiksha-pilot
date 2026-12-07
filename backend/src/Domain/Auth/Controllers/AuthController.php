@@ -284,4 +284,86 @@ class AuthController extends BaseController
 
         return $this->success($response, null, 'Deletion request withdrawn.');
     }
+
+    // ---------------------------------------------------------------------
+    // Handwritten signature management (Settings -> Upload Signature)
+    // ---------------------------------------------------------------------
+
+    public function getSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $data = $this->authService->getSignature((int)$claims['id']);
+        return $this->success($response, $data, 'Signature fetched successfully.');
+    }
+
+    public function extractSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $uploadedFiles = $request->getUploadedFiles();
+        if (empty($uploadedFiles)) {
+            return $this->error($response, 'Please select a signature image to extract.', 400);
+        }
+
+        $fileKey = isset($uploadedFiles['signature']) ? 'signature' : array_key_first($uploadedFiles);
+        $uploadedFile = $uploadedFiles[$fileKey];
+
+        if ($uploadedFile->getError() !== UPLOAD_ERR_OK) {
+            return $this->error($response, 'Failed to read uploaded image file.', 400);
+        }
+
+        if ($uploadedFile->getSize() > 10 * 1024 * 1024) {
+            return $this->error($response, 'Signature image must be smaller than 10MB.', 400);
+        }
+
+        $filename = (string)$uploadedFile->getClientFilename();
+        $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        if ($ext !== '' && !in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true)) {
+            return $this->error($response, 'Only PNG, JPG, JPEG, and WEBP signature photos are accepted.', 400);
+        }
+
+        $stream = $uploadedFile->getStream();
+        $stream->rewind();
+        $bytes = (string)$stream->getContents();
+
+        $result = $this->authService->extractSignaturePreview((int)$claims['id'], $bytes);
+        return $this->success($response, $result, 'Signature extracted cleanly. Please review before saving.');
+    }
+
+    public function saveSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $uploadedFiles = $request->getUploadedFiles();
+
+        if (!empty($uploadedFiles)) {
+            $fileKey = isset($uploadedFiles['signature']) ? 'signature' : array_key_first($uploadedFiles);
+            $uploadedFile = $uploadedFiles[$fileKey];
+            if ($uploadedFile->getError() !== UPLOAD_ERR_OK) {
+                return $this->error($response, 'Failed to read uploaded image file.', 400);
+            }
+            if ($uploadedFile->getSize() > 10 * 1024 * 1024) {
+                return $this->error($response, 'Signature image must be smaller than 10MB.', 400);
+            }
+            $stream = $uploadedFile->getStream();
+            $stream->rewind();
+            $bytes = (string)$stream->getContents();
+            $data = $this->authService->saveSignature((int)$claims['id'], $bytes, false);
+            return $this->success($response, $data, 'Signature saved successfully.');
+        }
+
+        $body = RequestParser::body($request);
+        $dataUrl = (string)($body['signature_data_url'] ?? $body['signature_base64'] ?? '');
+        if (trim($dataUrl) === '') {
+            return $this->error($response, 'No extracted signature provided to save.', 400);
+        }
+
+        $data = $this->authService->saveSignature((int)$claims['id'], $dataUrl, true);
+        return $this->success($response, $data, 'Signature saved successfully.');
+    }
+
+    public function removeSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $data = $this->authService->removeSignature((int)$claims['id']);
+        return $this->success($response, $data, 'Signature removed successfully.');
+    }
 }

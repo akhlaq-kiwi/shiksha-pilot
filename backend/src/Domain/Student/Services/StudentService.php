@@ -7,6 +7,7 @@ namespace App\Domain\Student\Services;
 use App\Domain\Student\Repositories\StudentDataRepository;
 use App\Shared\BaseService;
 use App\Shared\Exceptions\NotFoundException;
+use App\Shared\Media\SignatureHelper;
 use App\Shared\Pdf\SimplePdf;
 use Psr\Log\LoggerInterface;
 use PDO;
@@ -508,6 +509,7 @@ class StudentService extends BaseService
         $schoolLogoUrl = !empty($logoPath) 
             ? (str_starts_with($logoPath, 'http') ? $logoPath : $baseUrl . '/' . ltrim($logoPath, '/')) 
             : null;
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $baseUrl);
 
         // Resolve academic year's assigned report card template code
         $tplCode = null;
@@ -788,6 +790,10 @@ class StudentService extends BaseService
                 'school_name' => $school['name'] ?? 'Academic Portal',
                 'school_address' => $schoolAddress,
                 'school_logo' => $schoolLogoUrl,
+                'class_teacher_signature' => $sigData['class_teacher_signature'],
+                'principal_signature' => $sigData['principal_signature'],
+                'class_teacher_signature_path' => $sigData['class_teacher_signature_path'],
+                'principal_signature_path' => $sigData['principal_signature_path'],
                 'report_card_remark' => $resolveTeacherRemark($percentage),
                 'teacher_remark' => $resolveTeacherRemark($percentage),
                 'template_code' => $tplCode,
@@ -827,6 +833,10 @@ class StudentService extends BaseService
         $classId = (int)$student['class_id'];
         $schoolId = (int)($user['school_id'] ?? 0);
         $pdo = $this->repo->getPdo();
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
+        $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
 
         // 1. Collect published exam names & IDs for this academic year
         $sessionExams = [];
@@ -1035,6 +1045,10 @@ class StudentService extends BaseService
             'school_name' => $school['name'] ?? 'Academic Portal',
             'school_address' => $schoolAddress,
             'school_logo' => $schoolLogoUrl,
+            'class_teacher_signature' => $sigData['class_teacher_signature'],
+            'principal_signature' => $sigData['principal_signature'],
+            'class_teacher_signature_path' => $sigData['class_teacher_signature_path'],
+            'principal_signature_path' => $sigData['principal_signature_path'],
             'report_card_remark' => $teacherRemark,
             'teacher_remark' => $teacherRemark,
             'template_code' => $tplCode,
@@ -1319,6 +1333,10 @@ class StudentService extends BaseService
         $studentId = (int)$student['id'];
         $schoolId = (int)($user['school_id'] ?? 0);
         $pdo = $this->repo->getPdo();
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
+        $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
 
         if ($isAdditional) {
             $targetReceiptNo = !empty($receiptNo) ? trim($receiptNo) : null;

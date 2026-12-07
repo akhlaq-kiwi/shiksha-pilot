@@ -10,8 +10,10 @@ use App\Shared\BaseService;
 use App\Shared\Exceptions\ForbiddenException;
 use App\Shared\Exceptions\NotFoundException;
 use App\Shared\Exceptions\ValidationException;
+use App\Shared\Media\SignatureHelper;
 use App\Shared\Notifications\NotificationCatalog;
 use App\Shared\Notifications\PushDispatcher;
+use App\Shared\Storage\StorageService;
 
 class AuthService extends BaseService
 {
@@ -897,6 +899,188 @@ class AuthService extends BaseService
     public function cancelDeletionRequest(int $userId, int $requestId): bool
     {
         return $this->repo->cancelDeletionRequest($userId, $requestId);
+    }
+
+    // ---------------------------------------------------------------------
+    // User handwritten signature (Teacher & Principal)
+    // ---------------------------------------------------------------------
+
+    private function assertSignatureRole(array $user): void
+    {
+        $role = strtoupper(trim((string)($user['role'] ?? '')));
+        if (!in_array($role, ['TEACHER', 'PRINCIPAL', 'STAFF', 'SCHOOL_ADMIN'], true)) {
+            throw new ForbiddenException('Only teachers and principals can manage signatures.');
+        }
+    }
+
+    private function buildSignaturePayload(array $user, bool $isPrincipal, ?string $signaturePath, StorageService $storage): array
+    {
+        $dataUrl = null;
+        $sigUrl = null;
+        if ($signaturePath !== null && $signaturePath !== '') {
+            $dataUrl = SignatureHelper::toDataUri($storage, $signaturePath);
+            $sigUrl = SignatureHelper::toPublicUrl($signaturePath);
+        }
+
+        return [
+            'signature_path' => ($signaturePath !== null && $signaturePath !== '') ? $signaturePath : null,
+            'signature_url' => $sigUrl,
+            'data_url' => $dataUrl,
+            'has_signature' => ($signaturePath !== null && $signaturePath !== ''),
+            'is_principal' => $isPrincipal,
+            'role' => strtoupper((string)($user['role'] ?? '')),
+        ];
+    }
+
+    public function getSignature(int $userId): array
+    {
+        $pdo = $this->repo->getPdo();
+        SignatureHelper::ensureSchema($pdo);
+
+        $user = $this->repo->findById($userId);
+        if ($user === null) {
+            throw new NotFoundException('User not found.');
+        }
+        $this->assertSignatureRole($user);
+
+        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user);
+        $sigPath = trim((string)($user['signature_path'] ?? ''));
+
+        // If Principal has a school signature on schools table (e.g., uploaded from web) and no user path yet, reflect it.
+        if ($sigPath === '' && $isPrincipal && !empty($user['school_id'])) {
+            $stmtSchoolSig = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :sid LIMIT 1");
+            $stmtSchoolSig->execute([':sid' => (int)$user['school_id']]);
+            $schoolSig = trim((string)($stmtSchoolSig->fetchColumn() ?: ''));
+            if ($schoolSig !== '') {
+                $sigPath = $schoolSig;
+            }
+        }
+
+        return $this->buildSignaturePayload($user, $isPrincipal, $sigPath ?: null, new StorageService());
+    }
+
+    public function extractSignaturePreview(int $userId, string $rawBytes): array
+    {
+        $pdo = $this->repo->getPdo();
+        SignatureHelper::ensureSchema($pdo);
+
+        $user = $this->repo->findById($userId);
+        if ($user === null) {
+            throw new NotFoundException('User not found.');
+        }
+        $this->assertSignatureRole($user);
+
+        $extracted = SignatureHelper::extractTransparentSignature($rawBytes);
+
+        return [
+            'preview_data_url' => 'data:image/png;base64,' . base64_encode($extracted['png_bytes']),
+            'width' => $extracted['width'],
+            'height' => $extracted['height'],
+            'is_principal' => SignatureHelper::isPrincipalUser($pdo, $user),
+        ];
+    }
+
+    public function saveSignature(int $userId, string $payload, bool $isApprovedPng = false): array
+    {
+        $pdo = $this->repo->getPdo();
+        SignatureHelper::ensureSchema($pdo);
+
+        $user = $this->repo->findById($userId);
+        if ($user === null) {
+            throw new NotFoundException('User not found.');
+        }
+        $this->assertSignatureRole($user);
+
+        $processed = $isApprovedPng
+            ? SignatureHelper::decodeApprovedTransparentPng($payload)
+            : SignatureHelper::extractTransparentSignature($payload);
+
+        $storage = new StorageService();
+        $filename = 'sig_' . $userId . '_' . bin2hex(random_bytes(5)) . '.png';
+        $storedPath = $storage->storeContents(
+            $processed['png_bytes'],
+            StorageService::CATEGORY_SIGNATURES,
+            $filename,
+            'image/png'
+        );
+
+        $oldPath = trim((string)($user['signature_path'] ?? ''));
+        $stmtUpd = $pdo->prepare("UPDATE users SET signature_path = :path WHERE id = :uid");
+        $stmtUpd->execute([':path' => $storedPath, ':uid' => $userId]);
+
+        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user);
+        if ($isPrincipal && !empty($user['school_id'])) {
+            $schoolId = (int)$user['school_id'];
+            $stmtOldSchool = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :sid LIMIT 1");
+            $stmtOldSchool->execute([':sid' => $schoolId]);
+            $oldSchoolPath = trim((string)($stmtOldSchool->fetchColumn() ?: ''));
+
+            $stmtUpdSchool = $pdo->prepare("UPDATE schools SET principal_signature_path = :path WHERE id = :sid");
+            $stmtUpdSchool->execute([':path' => $storedPath, ':sid' => $schoolId]);
+
+            if ($oldSchoolPath !== '' && $oldSchoolPath !== $storedPath && $oldSchoolPath !== $oldPath) {
+                $storage->delete($oldSchoolPath);
+            }
+        }
+
+        if ($oldPath !== '' && $oldPath !== $storedPath) {
+            $storage->delete($oldPath);
+        }
+
+        $this->logAuditDirect(
+            $user,
+            'Profile',
+            'Signature Uploaded',
+            ($isPrincipal ? 'Principal' : 'Teacher') . ' uploaded handwritten signature'
+        );
+
+        return $this->buildSignaturePayload($user, $isPrincipal, $storedPath, $storage);
+    }
+
+    public function removeSignature(int $userId): array
+    {
+        $pdo = $this->repo->getPdo();
+        SignatureHelper::ensureSchema($pdo);
+
+        $user = $this->repo->findById($userId);
+        if ($user === null) {
+            throw new NotFoundException('User not found.');
+        }
+        $this->assertSignatureRole($user);
+
+        $storage = new StorageService();
+        $oldPath = trim((string)($user['signature_path'] ?? ''));
+
+        $stmtUpd = $pdo->prepare("UPDATE users SET signature_path = NULL WHERE id = :uid");
+        $stmtUpd->execute([':uid' => $userId]);
+
+        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user);
+        if ($isPrincipal && !empty($user['school_id'])) {
+            $schoolId = (int)$user['school_id'];
+            $stmtOldSchool = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :sid LIMIT 1");
+            $stmtOldSchool->execute([':sid' => $schoolId]);
+            $oldSchoolPath = trim((string)($stmtOldSchool->fetchColumn() ?: ''));
+
+            $stmtClrSchool = $pdo->prepare("UPDATE schools SET principal_signature_path = NULL WHERE id = :sid");
+            $stmtClrSchool->execute([':sid' => $schoolId]);
+
+            if ($oldSchoolPath !== '' && $oldSchoolPath !== $oldPath) {
+                $storage->delete($oldSchoolPath);
+            }
+        }
+
+        if ($oldPath !== '') {
+            $storage->delete($oldPath);
+        }
+
+        $this->logAuditDirect(
+            $user,
+            'Profile',
+            'Signature Removed',
+            ($isPrincipal ? 'Principal' : 'Teacher') . ' removed saved signature'
+        );
+
+        return $this->buildSignaturePayload($user, $isPrincipal, null, $storage);
     }
 
     /**

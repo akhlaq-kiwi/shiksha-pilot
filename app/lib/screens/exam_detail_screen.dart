@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:school_hub/services/http_service.dart' as http_svc;
 import 'package:school_hub/services/exam_service.dart';
 import 'package:school_hub/services/notification_helper.dart';
+import 'package:school_hub/services/signature_service.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -42,6 +43,42 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
   bool _isLoading = true;
   bool _isDownloading = false;
   String? _errorMessage;
+  final Map<String, Future<Uint8List?>> _sigImageFutureCache = {};
+
+  Widget _buildSignatureImageBox(String? rawUrl) {
+    final key = (rawUrl ?? '').trim();
+    if (key.isEmpty) {
+      return const SizedBox(height: 34, width: 120);
+    }
+    final future = _sigImageFutureCache.putIfAbsent(
+      key,
+      () => SignatureService.fetchImageBytes(
+        baseUrl: widget.examService.baseUrl,
+        token: widget.examService.token,
+        rawUrl: key,
+      ),
+    );
+    return SizedBox(
+      height: 34,
+      width: 120,
+      child: FutureBuilder<Uint8List?>(
+        future: future,
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null || bytes.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          return Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -2347,9 +2384,13 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                          // Footer Signatures Box
                                          Row(
                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                           crossAxisAlignment: CrossAxisAlignment.end,
                                            children: [
                                              Column(
                                                children: [
+                                                 _buildSignatureImageBox(
+                                                   (rcData['class_teacher_signature'] ?? rcData['class_teacher_signature_path'])?.toString(),
+                                                 ),
                                                  Container(width: 120, height: 1, color: Colors.grey.shade500),
                                                  const SizedBox(height: 4),
                                                  const Text('CLASS TEACHER SIGNATURE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.black87)),
@@ -2357,6 +2398,9 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                              ),
                                              Column(
                                                children: [
+                                                 _buildSignatureImageBox(
+                                                   (rcData['principal_signature'] ?? rcData['principal_signature_path'])?.toString(),
+                                                 ),
                                                  Container(width: 120, height: 1, color: Colors.grey.shade500),
                                                  const SizedBox(height: 4),
                                                  const Text('PRINCIPAL SIGNATURE & STAMP', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.black87)),
@@ -2835,6 +2879,32 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
         } catch (_) {}
       }
 
+      pw.MemoryImage? teacherSignatureImage;
+      final String? rawTeacherSig = (reportCard['class_teacher_signature'] ?? reportCard['class_teacher_signature_path'])?.toString();
+      if (rawTeacherSig != null && rawTeacherSig.trim().isNotEmpty) {
+        final tBytes = await SignatureService.fetchImageBytes(
+          baseUrl: widget.examService.baseUrl,
+          token: widget.examService.token,
+          rawUrl: rawTeacherSig,
+        );
+        if (tBytes != null && tBytes.isNotEmpty) {
+          teacherSignatureImage = pw.MemoryImage(tBytes);
+        }
+      }
+
+      pw.MemoryImage? principalSignatureImage;
+      final String? rawPrincipalSig = (reportCard['principal_signature'] ?? reportCard['principal_signature_path'])?.toString();
+      if (rawPrincipalSig != null && rawPrincipalSig.trim().isNotEmpty) {
+        final pBytes = await SignatureService.fetchImageBytes(
+          baseUrl: widget.examService.baseUrl,
+          token: widget.examService.token,
+          rawUrl: rawPrincipalSig,
+        );
+        if (pBytes != null && pBytes.isNotEmpty) {
+          principalSignatureImage = pw.MemoryImage(pBytes);
+        }
+      }
+
       final int subCount = subjects.length;
 
       // Dynamic layout density scaling matching Web Report Card
@@ -3209,10 +3279,18 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                   // Signatures Footer
                   pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
                     children: [
                       pw.Column(
                         children: [
-                          pw.SizedBox(height: 38), // Increased blank space by 35% for physical stamp & signature
+                          pw.Container(
+                            width: 140,
+                            height: 36,
+                            alignment: pw.Alignment.bottomCenter,
+                            child: teacherSignatureImage != null
+                                ? pw.Image(teacherSignatureImage, height: 34, width: 130, fit: pw.BoxFit.contain)
+                                : pw.SizedBox(),
+                          ),
                           pw.Container(width: 140, height: 1, color: PdfColors.black),
                           pw.SizedBox(height: 4),
                           pw.Text('CLASS TEACHER SIGNATURE', style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700)),
@@ -3220,7 +3298,14 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                       ),
                       pw.Column(
                         children: [
-                          pw.SizedBox(height: 38), // Increased blank space by 35% for physical stamp & signature
+                          pw.Container(
+                            width: 140,
+                            height: 36,
+                            alignment: pw.Alignment.bottomCenter,
+                            child: principalSignatureImage != null
+                                ? pw.Image(principalSignatureImage, height: 34, width: 130, fit: pw.BoxFit.contain)
+                                : pw.SizedBox(),
+                          ),
                           pw.Container(width: 140, height: 1, color: PdfColors.black),
                           pw.SizedBox(height: 4),
                           pw.Text('PRINCIPAL SIGNATURE & STAMP', style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700)),
