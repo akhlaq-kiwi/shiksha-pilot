@@ -30,10 +30,115 @@ final class SignatureHelper
             if ($stmtSchool !== false && $stmtSchool->rowCount() === 0) {
                 $pdo->exec("ALTER TABLE schools ADD COLUMN principal_signature_path VARCHAR(500) NULL DEFAULT NULL");
             }
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `user_signatures` (
+                  `id` int NOT NULL AUTO_INCREMENT,
+                  `school_id` int NOT NULL,
+                  `academic_year_id` int NOT NULL,
+                  `user_id` int DEFAULT NULL,
+                  `staff_id` int DEFAULT NULL,
+                  `role_scope` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'TEACHER',
+                  `signature_path` varchar(500) COLLATE utf8mb4_unicode_ci NOT NULL,
+                  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+                  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                  PRIMARY KEY (`id`),
+                  KEY `idx_user_sig_school_ay_role` (`school_id`, `academic_year_id`, `role_scope`),
+                  KEY `idx_user_sig_user_ay` (`user_id`, `academic_year_id`),
+                  KEY `idx_user_sig_staff_ay` (`staff_id`, `academic_year_id`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+            self::backfillLegacySignaturesOnce($pdo);
         } catch (\Throwable $e) {
             // Ignore in restricted environments
         }
         self::$schemaEnsured = true;
+    }
+
+    /**
+     * One-time backfill when user_signatures is initially empty:
+     * preserves existing legacy user/school signatures strictly into each school's
+     * current active academic year so archived years never inherit them retroactively.
+     */
+    private static function backfillLegacySignaturesOnce(PDO $pdo): void
+    {
+        $existingCount = (int)$pdo->query("SELECT COUNT(*) FROM user_signatures")->fetchColumn();
+        if ($existingCount > 0) {
+            return;
+        }
+
+        $schools = $pdo->query("SELECT id, principal_signature_path FROM schools")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $stmtActiveAy = $pdo->prepare("
+            SELECT id FROM academic_years
+            WHERE school_id = :sid
+            ORDER BY is_current DESC, (UPPER(COALESCE(status, '')) = 'ACTIVE') DESC, id DESC
+            LIMIT 1
+        ");
+        $stmtInsert = $pdo->prepare("
+            INSERT INTO user_signatures (school_id, academic_year_id, user_id, staff_id, role_scope, signature_path)
+            VALUES (:sid, :ayid, :uid, :stid, :role, :path)
+        ");
+
+        $schoolActiveAy = [];
+        foreach ($schools as $sch) {
+            $sid = (int)$sch['id'];
+            $stmtActiveAy->execute([':sid' => $sid]);
+            $ayId = (int)($stmtActiveAy->fetchColumn() ?: 0);
+            if ($ayId <= 0) {
+                continue;
+            }
+            $schoolActiveAy[$sid] = $ayId;
+        }
+
+        $stmtUsers = $pdo->query("
+            SELECT id, school_id, role, phone, email, signature_path
+            FROM users
+            WHERE signature_path IS NOT NULL AND signature_path != ''
+        ");
+        $usersWithSig = $stmtUsers ? ($stmtUsers->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
+
+        $schoolsWithPrincipalBackfill = [];
+        foreach ($usersWithSig as $u) {
+            $sid = (int)($u['school_id'] ?? 0);
+            $ayId = $schoolActiveAy[$sid] ?? 0;
+            $sigPath = trim((string)($u['signature_path'] ?? ''));
+            if ($sid <= 0 || $ayId <= 0 || $sigPath === '') {
+                continue;
+            }
+
+            $isPrincipal = self::isPrincipalUser($pdo, $u, $ayId);
+            $staffRow = self::resolveStaffForUser($pdo, $sid, $ayId, $u);
+            $staffId = $staffRow ? (int)$staffRow['id'] : null;
+            $roleScope = $isPrincipal ? 'PRINCIPAL' : 'TEACHER';
+
+            $stmtInsert->execute([
+                ':sid' => $sid,
+                ':ayid' => $ayId,
+                ':uid' => (int)$u['id'],
+                ':stid' => $staffId,
+                ':role' => $roleScope,
+                ':path' => $sigPath,
+            ]);
+            if ($isPrincipal) {
+                $schoolsWithPrincipalBackfill[$sid] = true;
+            }
+        }
+
+        foreach ($schools as $sch) {
+            $sid = (int)$sch['id'];
+            $ayId = $schoolActiveAy[$sid] ?? 0;
+            $schoolPrinPath = trim((string)($sch['principal_signature_path'] ?? ''));
+            if ($sid <= 0 || $ayId <= 0 || $schoolPrinPath === '' || isset($schoolsWithPrincipalBackfill[$sid])) {
+                continue;
+            }
+            $stmtInsert->execute([
+                ':sid' => $sid,
+                ':ayid' => $ayId,
+                ':uid' => null,
+                ':stid' => null,
+                ':role' => 'PRINCIPAL',
+                ':path' => $schoolPrinPath,
+            ]);
+        }
     }
 
     /**
@@ -732,9 +837,115 @@ final class SignatureHelper
     }
 
     /**
+     * Resolve the effective academic_year_id from explicit param, X-Academic-Year-Id header,
+     * or the school's currently active academic year.
+     */
+    public static function resolveEffectiveAcademicYearId(PDO $pdo, int $schoolId, ?int $explicitYearId = null): int
+    {
+        if ($schoolId <= 0) {
+            return 0;
+        }
+
+        $candidate = $explicitYearId;
+        if ($candidate === null || $candidate <= 0) {
+            $headerVal = $_SERVER['HTTP_X_ACADEMIC_YEAR_ID'] ?? $_SERVER['X_ACADEMIC_YEAR_ID'] ?? null;
+            if ($headerVal !== null && is_numeric($headerVal) && (int)$headerVal > 0) {
+                $candidate = (int)$headerVal;
+            }
+        }
+
+        if ($candidate !== null && $candidate > 0) {
+            $stmtCheck = $pdo->prepare("SELECT id FROM academic_years WHERE id = :ayid AND school_id = :sid LIMIT 1");
+            $stmtCheck->execute([':ayid' => $candidate, ':sid' => $schoolId]);
+            $found = (int)($stmtCheck->fetchColumn() ?: 0);
+            if ($found > 0) {
+                return $found;
+            }
+        }
+
+        $stmtActive = $pdo->prepare("
+            SELECT id FROM academic_years
+            WHERE school_id = :sid
+            ORDER BY is_current DESC, (UPPER(COALESCE(status, '')) = 'ACTIVE') DESC, id DESC
+            LIMIT 1
+        ");
+        $stmtActive->execute([':sid' => $schoolId]);
+        return (int)($stmtActive->fetchColumn() ?: 0);
+    }
+
+    /**
+     * True when the target academic year is currently active (not archived/past).
+     */
+    public static function isAcademicYearActive(PDO $pdo, int $schoolId, int $academicYearId): bool
+    {
+        if ($schoolId <= 0 || $academicYearId <= 0) {
+            return true;
+        }
+        $stmt = $pdo->prepare("SELECT is_current, status FROM academic_years WHERE id = :ayid AND school_id = :sid LIMIT 1");
+        $stmt->execute([':ayid' => $academicYearId, ':sid' => $schoolId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return false;
+        }
+        $status = strtoupper(trim((string)($row['status'] ?? '')));
+        if ($status === 'ARCHIVED') {
+            return false;
+        }
+        return !empty($row['is_current']) || $status === 'ACTIVE';
+    }
+
+    /**
+     * Find the staff record matching a user inside the given academic year (or global staff fallback).
+     */
+    public static function resolveStaffForUser(PDO $pdo, int $schoolId, int $academicYearId, array $user): ?array
+    {
+        $phone = trim((string)($user['phone'] ?? ''));
+        $email = strtolower(trim((string)($user['email'] ?? '')));
+        if ($schoolId <= 0 || ($phone === '' && $email === '')) {
+            return null;
+        }
+
+        $conds = [];
+        $params = [':sid' => $schoolId];
+        if ($phone !== '') {
+            $digits = preg_replace('/[^0-9]/', '', $phone);
+            $phone10 = strlen($digits) >= 10 ? substr($digits, -10) : '';
+            if ($phone10 !== '') {
+                $conds[] = '(phone = :phone OR RIGHT(phone, 10) = :p10)';
+                $params[':phone'] = $phone;
+                $params[':p10'] = $phone10;
+            } else {
+                $conds[] = 'phone = :phone';
+                $params[':phone'] = $phone;
+            }
+        }
+        if ($email !== '') {
+            $conds[] = 'LOWER(email) = :email';
+            $params[':email'] = $email;
+        }
+
+        $orderAy = $academicYearId > 0 ? '(academic_year_id = :ayid) DESC, ' : '';
+        if ($academicYearId > 0) {
+            $params[':ayid'] = $academicYearId;
+        }
+
+        $stmt = $pdo->prepare("
+            SELECT id, status, is_principal, role, academic_year_id
+            FROM staff
+            WHERE school_id = :sid
+              AND (" . implode(' OR ', $conds) . ")
+            ORDER BY {$orderAy} (UPPER(COALESCE(status, '')) = 'ACTIVE') DESC, id DESC
+            LIMIT 1
+        ");
+        $stmt->execute($params);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    /**
      * Determine whether an authenticated user acts as Principal for their school.
      */
-    public static function isPrincipalUser(PDO $pdo, array $user): bool
+    public static function isPrincipalUser(PDO $pdo, array $user, ?int $academicYearId = null): bool
     {
         $role = strtoupper(trim((string)($user['role'] ?? '')));
         if ($role === 'PRINCIPAL') {
@@ -757,10 +968,17 @@ final class SignatureHelper
             $params[':p10'] = $phone10;
         }
 
+        $ayFilter = '';
+        if ($academicYearId !== null && $academicYearId > 0) {
+            $ayFilter = ' AND (academic_year_id = :ayid OR academic_year_id IS NULL)';
+            $params[':ayid'] = $academicYearId;
+        }
+
         $stmt = $pdo->prepare("
             SELECT 1 FROM staff
             WHERE school_id = :sid
               AND ($cond)
+              {$ayFilter}
               AND (status IS NULL OR status = '' OR UPPER(status) = 'ACTIVE')
               AND (is_principal = 1 OR UPPER(role) = 'PRINCIPAL')
             LIMIT 1
@@ -769,9 +987,270 @@ final class SignatureHelper
         return (bool)$stmt->fetchColumn();
     }
 
+    public static function getPrincipalSignaturePath(PDO $pdo, int $schoolId, int $academicYearId): ?string
+    {
+        self::ensureSchema($pdo);
+        if ($schoolId <= 0 || $academicYearId <= 0) {
+            return null;
+        }
+        $stmt = $pdo->prepare("
+            SELECT signature_path
+            FROM user_signatures
+            WHERE school_id = :sid
+              AND academic_year_id = :ayid
+              AND role_scope = 'PRINCIPAL'
+              AND signature_path != ''
+            ORDER BY id DESC
+            LIMIT 1
+        ");
+        $stmt->execute([':sid' => $schoolId, ':ayid' => $academicYearId]);
+        $path = $stmt->fetchColumn();
+        $clean = $path !== false ? trim((string)$path) : '';
+        return $clean !== '' ? $clean : null;
+    }
+
+    public static function getScopedSignaturePath(
+        PDO $pdo,
+        int $schoolId,
+        int $academicYearId,
+        int $userId,
+        bool $isPrincipal,
+        ?int $staffId = null
+    ): ?string {
+        self::ensureSchema($pdo);
+        if ($schoolId <= 0 || $academicYearId <= 0) {
+            return null;
+        }
+        if ($isPrincipal) {
+            return self::getPrincipalSignaturePath($pdo, $schoolId, $academicYearId);
+        }
+
+        $params = [':sid' => $schoolId, ':ayid' => $academicYearId, ':uid' => $userId];
+        $ownerCond = 'user_id = :uid';
+        if ($staffId !== null && $staffId > 0) {
+            $ownerCond = '(user_id = :uid OR staff_id = :stid)';
+            $params[':stid'] = $staffId;
+        }
+
+        $stmt = $pdo->prepare("
+            SELECT signature_path
+            FROM user_signatures
+            WHERE school_id = :sid
+              AND academic_year_id = :ayid
+              AND {$ownerCond}
+              AND signature_path != ''
+            ORDER BY (role_scope = 'TEACHER') DESC, id DESC
+            LIMIT 1
+        ");
+        $stmt->execute($params);
+        $path = $stmt->fetchColumn();
+        $clean = $path !== false ? trim((string)$path) : '';
+        return $clean !== '' ? $clean : null;
+    }
+
+    public static function saveScopedSignaturePath(
+        PDO $pdo,
+        int $schoolId,
+        int $academicYearId,
+        ?int $userId,
+        ?int $staffId,
+        bool $isPrincipal,
+        string $storedPath,
+        StorageService $storage
+    ): void {
+        self::ensureSchema($pdo);
+        if ($schoolId <= 0 || $academicYearId <= 0) {
+            return;
+        }
+
+        $roleScope = $isPrincipal ? 'PRINCIPAL' : 'TEACHER';
+        $oldPaths = [];
+
+        if ($isPrincipal) {
+            $stmtFind = $pdo->prepare("
+                SELECT id, signature_path FROM user_signatures
+                WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'PRINCIPAL'
+            ");
+            $stmtFind->execute([':sid' => $schoolId, ':ayid' => $academicYearId]);
+            foreach ($stmtFind->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $p = trim((string)($row['signature_path'] ?? ''));
+                if ($p !== '' && $p !== $storedPath) {
+                    $oldPaths[] = $p;
+                }
+            }
+            $pdo->prepare("
+                DELETE FROM user_signatures
+                WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'PRINCIPAL'
+            ")->execute([':sid' => $schoolId, ':ayid' => $academicYearId]);
+        } else {
+            $conds = [];
+            $params = [':sid' => $schoolId, ':ayid' => $academicYearId];
+            if ($userId !== null && $userId > 0) {
+                $conds[] = 'user_id = :uid';
+                $params[':uid'] = $userId;
+            }
+            if ($staffId !== null && $staffId > 0) {
+                $conds[] = 'staff_id = :stid';
+                $params[':stid'] = $staffId;
+            }
+            if (!empty($conds)) {
+                $whereOwner = '(' . implode(' OR ', $conds) . ')';
+                $stmtFind = $pdo->prepare("
+                    SELECT id, signature_path FROM user_signatures
+                    WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'TEACHER' AND {$whereOwner}
+                ");
+                $stmtFind->execute($params);
+                foreach ($stmtFind->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                    $p = trim((string)($row['signature_path'] ?? ''));
+                    if ($p !== '' && $p !== $storedPath) {
+                        $oldPaths[] = $p;
+                    }
+                }
+                $pdo->prepare("
+                    DELETE FROM user_signatures
+                    WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'TEACHER' AND {$whereOwner}
+                ")->execute($params);
+            }
+        }
+
+        $pdo->prepare("
+            INSERT INTO user_signatures (school_id, academic_year_id, user_id, staff_id, role_scope, signature_path)
+            VALUES (:sid, :ayid, :uid, :stid, :role, :path)
+        ")->execute([
+            ':sid' => $schoolId,
+            ':ayid' => $academicYearId,
+            ':uid' => ($userId !== null && $userId > 0) ? $userId : null,
+            ':stid' => ($staffId !== null && $staffId > 0) ? $staffId : null,
+            ':role' => $roleScope,
+            ':path' => $storedPath,
+        ]);
+
+        // Keep legacy compatibility columns synced ONLY for the currently active academic year.
+        if (self::isAcademicYearActive($pdo, $schoolId, $academicYearId)) {
+            if ($userId !== null && $userId > 0) {
+                $pdo->prepare("UPDATE users SET signature_path = :path WHERE id = :uid")
+                    ->execute([':path' => $storedPath, ':uid' => $userId]);
+            }
+            if ($isPrincipal) {
+                $pdo->prepare("UPDATE schools SET principal_signature_path = :path WHERE id = :sid")
+                    ->execute([':path' => $storedPath, ':sid' => $schoolId]);
+            }
+        }
+
+        foreach (array_unique($oldPaths) as $oldPath) {
+            self::deleteFileIfUnreferenced($pdo, $oldPath, $storage);
+        }
+    }
+
+    public static function removeScopedSignaturePath(
+        PDO $pdo,
+        int $schoolId,
+        int $academicYearId,
+        ?int $userId,
+        ?int $staffId,
+        bool $isPrincipal,
+        StorageService $storage
+    ): void {
+        self::ensureSchema($pdo);
+        if ($schoolId <= 0 || $academicYearId <= 0) {
+            return;
+        }
+
+        $oldPaths = [];
+        if ($isPrincipal) {
+            $stmtFind = $pdo->prepare("
+                SELECT signature_path FROM user_signatures
+                WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'PRINCIPAL'
+            ");
+            $stmtFind->execute([':sid' => $schoolId, ':ayid' => $academicYearId]);
+            foreach ($stmtFind->fetchAll(PDO::FETCH_COLUMN) ?: [] as $p) {
+                $clean = trim((string)$p);
+                if ($clean !== '') {
+                    $oldPaths[] = $clean;
+                }
+            }
+            $pdo->prepare("
+                DELETE FROM user_signatures
+                WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'PRINCIPAL'
+            ")->execute([':sid' => $schoolId, ':ayid' => $academicYearId]);
+        } else {
+            $conds = [];
+            $params = [':sid' => $schoolId, ':ayid' => $academicYearId];
+            if ($userId !== null && $userId > 0) {
+                $conds[] = 'user_id = :uid';
+                $params[':uid'] = $userId;
+            }
+            if ($staffId !== null && $staffId > 0) {
+                $conds[] = 'staff_id = :stid';
+                $params[':stid'] = $staffId;
+            }
+            if (!empty($conds)) {
+                $whereOwner = '(' . implode(' OR ', $conds) . ')';
+                $stmtFind = $pdo->prepare("
+                    SELECT signature_path FROM user_signatures
+                    WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'TEACHER' AND {$whereOwner}
+                ");
+                $stmtFind->execute($params);
+                foreach ($stmtFind->fetchAll(PDO::FETCH_COLUMN) ?: [] as $p) {
+                    $clean = trim((string)$p);
+                    if ($clean !== '') {
+                        $oldPaths[] = $clean;
+                    }
+                }
+                $pdo->prepare("
+                    DELETE FROM user_signatures
+                    WHERE school_id = :sid AND academic_year_id = :ayid AND role_scope = 'TEACHER' AND {$whereOwner}
+                ")->execute($params);
+            }
+        }
+
+        if (self::isAcademicYearActive($pdo, $schoolId, $academicYearId)) {
+            if ($userId !== null && $userId > 0) {
+                $pdo->prepare("UPDATE users SET signature_path = NULL WHERE id = :uid")
+                    ->execute([':uid' => $userId]);
+            }
+            if ($isPrincipal) {
+                $pdo->prepare("UPDATE schools SET principal_signature_path = NULL WHERE id = :sid")
+                    ->execute([':sid' => $schoolId]);
+                $pdo->prepare("UPDATE users SET signature_path = NULL WHERE school_id = :sid AND UPPER(role) = 'PRINCIPAL'")
+                    ->execute([':sid' => $schoolId]);
+            }
+        }
+
+        foreach (array_unique($oldPaths) as $oldPath) {
+            self::deleteFileIfUnreferenced($pdo, $oldPath, $storage);
+        }
+    }
+
+    private static function deleteFileIfUnreferenced(PDO $pdo, string $path, StorageService $storage): void
+    {
+        if ($path === '') {
+            return;
+        }
+        $stmtRef = $pdo->prepare("SELECT COUNT(*) FROM user_signatures WHERE signature_path = :p");
+        $stmtRef->execute([':p' => $path]);
+        if ((int)$stmtRef->fetchColumn() > 0) {
+            return;
+        }
+        $stmtUserRef = $pdo->prepare("SELECT COUNT(*) FROM users WHERE signature_path = :p");
+        $stmtUserRef->execute([':p' => $path]);
+        if ((int)$stmtUserRef->fetchColumn() > 0) {
+            return;
+        }
+        $stmtSchoolRef = $pdo->prepare("SELECT COUNT(*) FROM schools WHERE principal_signature_path = :p");
+        $stmtSchoolRef->execute([':p' => $path]);
+        if ((int)$stmtSchoolRef->fetchColumn() > 0) {
+            return;
+        }
+        $storage->delete($path);
+    }
+
     /**
      * Dynamically resolve both Class Teacher and Principal signature paths & URLs
-     * for a given school and class. Never falls back to an unassigned teacher.
+     * strictly for a given school, class, and academic year.
+     * For archived/past academic years, signatures uploaded in that year remain intact
+     * even if the teacher/principal later becomes inactive or replaces/removes their
+     * signature in a subsequent year.
      *
      * @return array{
      *   class_teacher_signature_path: ?string,
@@ -780,62 +1259,72 @@ final class SignatureHelper
      *   principal_signature: ?string
      * }
      */
-    public static function resolveReportCardSignatures(PDO $pdo, int $schoolId, int $classId, string $baseUrl = ''): array
-    {
+    public static function resolveReportCardSignatures(
+        PDO $pdo,
+        int $schoolId,
+        int $classId,
+        string $baseUrl = '',
+        ?int $academicYearId = null
+    ): array {
         self::ensureSchema($pdo);
 
+        $resolvedYearId = $academicYearId !== null && $academicYearId > 0 ? $academicYearId : 0;
+        if ($resolvedYearId <= 0 && $schoolId > 0 && $classId > 0) {
+            $stmtClsAy = $pdo->prepare("SELECT academic_year_id FROM classes WHERE id = :cid AND school_id = :sid LIMIT 1");
+            $stmtClsAy->execute([':cid' => $classId, ':sid' => $schoolId]);
+            $resolvedYearId = (int)($stmtClsAy->fetchColumn() ?: 0);
+        }
+        if ($resolvedYearId <= 0 && $schoolId > 0) {
+            $resolvedYearId = self::resolveEffectiveAcademicYearId($pdo, $schoolId);
+        }
+
+        $isActiveYear = $resolvedYearId > 0
+            ? self::isAcademicYearActive($pdo, $schoolId, $resolvedYearId)
+            : true;
+
         $teacherSigPath = null;
-        if ($schoolId > 0 && $classId > 0) {
+        if ($schoolId > 0 && $classId > 0 && $resolvedYearId > 0) {
+            $activeStaffFilter = $isActiveYear
+                ? "AND (st.status IS NULL OR st.status = '' OR UPPER(st.status) = 'ACTIVE')"
+                : '';
             $stmtTeacher = $pdo->prepare("
-                SELECT u.signature_path
+                SELECT us.signature_path
                 FROM class_teacher_assignments cta
                 JOIN staff st ON cta.teacher_id = st.id
-                JOIN users u ON u.school_id = st.school_id
+                LEFT JOIN users u ON u.school_id = st.school_id
                   AND u.phone IS NOT NULL AND u.phone != ''
                   AND st.phone IS NOT NULL AND st.phone != ''
                   AND (u.phone = st.phone OR RIGHT(u.phone, 10) = RIGHT(st.phone, 10))
                   AND UPPER(u.role) IN ('TEACHER', 'STAFF', 'PRINCIPAL')
-                WHERE cta.school_id = :sid
+                JOIN user_signatures us ON us.school_id = :sid
+                  AND us.academic_year_id = :ayid
+                  AND (
+                    us.staff_id = st.id
+                    OR (u.id IS NOT NULL AND us.user_id = u.id)
+                  )
+                WHERE cta.school_id = :sid2
                   AND cta.class_id = :cid
-                  AND (st.status IS NULL OR st.status = '' OR UPPER(st.status) = 'ACTIVE')
-                  AND u.signature_path IS NOT NULL
-                  AND u.signature_path != ''
-                ORDER BY cta.id DESC, u.id DESC
+                  {$activeStaffFilter}
+                  AND us.signature_path IS NOT NULL
+                  AND us.signature_path != ''
+                ORDER BY cta.id DESC, (us.role_scope = 'TEACHER') DESC, (us.staff_id = st.id) DESC, us.id DESC
                 LIMIT 1
             ");
-            $stmtTeacher->execute([':sid' => $schoolId, ':cid' => $classId]);
+            $stmtTeacher->execute([
+                ':sid' => $schoolId,
+                ':ayid' => $resolvedYearId,
+                ':sid2' => $schoolId,
+                ':cid' => $classId,
+            ]);
             $foundTeacherSig = $stmtTeacher->fetchColumn();
             if ($foundTeacherSig !== false && trim((string)$foundTeacherSig) !== '') {
                 $teacherSigPath = trim((string)$foundTeacherSig);
             }
         }
 
-        $principalSigPath = null;
-        if ($schoolId > 0) {
-            $stmtPrincipal = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :sid LIMIT 1");
-            $stmtPrincipal->execute([':sid' => $schoolId]);
-            $foundPrincipalSig = $stmtPrincipal->fetchColumn();
-            if ($foundPrincipalSig !== false && trim((string)$foundPrincipalSig) !== '') {
-                $principalSigPath = trim((string)$foundPrincipalSig);
-            } else {
-                // Fallback to authenticated Principal user's stored signature for the school
-                $stmtPrinUser = $pdo->prepare("
-                    SELECT u.signature_path
-                    FROM users u
-                    WHERE u.school_id = :sid
-                      AND UPPER(u.role) = 'PRINCIPAL'
-                      AND u.signature_path IS NOT NULL
-                      AND u.signature_path != ''
-                    ORDER BY u.id DESC
-                    LIMIT 1
-                ");
-                $stmtPrinUser->execute([':sid' => $schoolId]);
-                $prinUserSig = $stmtPrinUser->fetchColumn();
-                if ($prinUserSig !== false && trim((string)$prinUserSig) !== '') {
-                    $principalSigPath = trim((string)$prinUserSig);
-                }
-            }
-        }
+        $principalSigPath = ($schoolId > 0 && $resolvedYearId > 0)
+            ? self::getPrincipalSignaturePath($pdo, $schoolId, $resolvedYearId)
+            : null;
 
         return [
             'class_teacher_signature_path' => $teacherSigPath,

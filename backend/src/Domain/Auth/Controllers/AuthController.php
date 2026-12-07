@@ -289,10 +289,23 @@ class AuthController extends BaseController
     // Handwritten signature management (Settings -> Upload Signature)
     // ---------------------------------------------------------------------
 
+    private function resolveRequestedAcademicYearId(Request $request, array $body = []): ?int
+    {
+        $raw = $request->getHeaderLine('X-Academic-Year-Id');
+        if ($raw === '' || !is_numeric($raw)) {
+            $q = $request->getQueryParams()['academic_year_id'] ?? $body['academic_year_id'] ?? null;
+            if ($q !== null && is_numeric($q)) {
+                $raw = (string)$q;
+            }
+        }
+        return ($raw !== '' && is_numeric($raw) && (int)$raw > 0) ? (int)$raw : null;
+    }
+
     public function getSignature(Request $request, Response $response): Response
     {
         $claims = $this->authenticate($request);
-        $data = $this->authService->getSignature((int)$claims['id']);
+        $ayId = $this->resolveRequestedAcademicYearId($request);
+        $data = $this->authService->getSignature((int)$claims['id'], $ayId);
         return $this->success($response, $data, 'Signature fetched successfully.');
     }
 
@@ -325,7 +338,8 @@ class AuthController extends BaseController
         $stream->rewind();
         $bytes = (string)$stream->getContents();
 
-        $result = $this->authService->extractSignaturePreview((int)$claims['id'], $bytes);
+        $ayId = $this->resolveRequestedAcademicYearId($request);
+        $result = $this->authService->extractSignaturePreview((int)$claims['id'], $bytes, $ayId);
         return $this->success($response, $result, 'Signature extracted cleanly. Please review before saving.');
     }
 
@@ -346,7 +360,8 @@ class AuthController extends BaseController
             $stream = $uploadedFile->getStream();
             $stream->rewind();
             $bytes = (string)$stream->getContents();
-            $data = $this->authService->saveSignature((int)$claims['id'], $bytes, false);
+            $ayId = $this->resolveRequestedAcademicYearId($request);
+            $data = $this->authService->saveSignature((int)$claims['id'], $bytes, false, $ayId);
             return $this->success($response, $data, 'Signature saved successfully.');
         }
 
@@ -356,14 +371,16 @@ class AuthController extends BaseController
             return $this->error($response, 'No extracted signature provided to save.', 400);
         }
 
-        $data = $this->authService->saveSignature((int)$claims['id'], $dataUrl, true);
+        $ayId = $this->resolveRequestedAcademicYearId($request, $body);
+        $data = $this->authService->saveSignature((int)$claims['id'], $dataUrl, true, $ayId);
         return $this->success($response, $data, 'Signature saved successfully.');
     }
 
     public function removeSignature(Request $request, Response $response): Response
     {
         $claims = $this->authenticate($request);
-        $data = $this->authService->removeSignature((int)$claims['id']);
+        $ayId = $this->resolveRequestedAcademicYearId($request);
+        $data = $this->authService->removeSignature((int)$claims['id'], $ayId);
         return $this->success($response, $data, 'Signature removed successfully.');
     }
 }

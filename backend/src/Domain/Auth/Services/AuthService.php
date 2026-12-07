@@ -913,8 +913,13 @@ class AuthService extends BaseService
         }
     }
 
-    private function buildSignaturePayload(array $user, bool $isPrincipal, ?string $signaturePath, StorageService $storage): array
-    {
+    private function buildSignaturePayload(
+        array $user,
+        bool $isPrincipal,
+        ?string $signaturePath,
+        StorageService $storage,
+        int $academicYearId = 0
+    ): array {
         $dataUrl = null;
         $sigUrl = null;
         if ($signaturePath !== null && $signaturePath !== '') {
@@ -929,10 +934,11 @@ class AuthService extends BaseService
             'has_signature' => ($signaturePath !== null && $signaturePath !== ''),
             'is_principal' => $isPrincipal,
             'role' => strtoupper((string)($user['role'] ?? '')),
+            'academic_year_id' => $academicYearId > 0 ? $academicYearId : null,
         ];
     }
 
-    public function getSignature(int $userId): array
+    public function getSignature(int $userId, ?int $explicitYearId = null): array
     {
         $pdo = $this->repo->getPdo();
         SignatureHelper::ensureSchema($pdo);
@@ -943,23 +949,17 @@ class AuthService extends BaseService
         }
         $this->assertSignatureRole($user);
 
-        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user);
-        $sigPath = trim((string)($user['signature_path'] ?? ''));
+        $schoolId = (int)($user['school_id'] ?? 0);
+        $academicYearId = SignatureHelper::resolveEffectiveAcademicYearId($pdo, $schoolId, $explicitYearId);
+        $staffRow = SignatureHelper::resolveStaffForUser($pdo, $schoolId, $academicYearId, $user);
+        $staffId = $staffRow ? (int)$staffRow['id'] : null;
+        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user, $academicYearId);
+        $sigPath = SignatureHelper::getScopedSignaturePath($pdo, $schoolId, $academicYearId, $userId, $isPrincipal, $staffId);
 
-        // If Principal has a school signature on schools table (e.g., uploaded from web) and no user path yet, reflect it.
-        if ($sigPath === '' && $isPrincipal && !empty($user['school_id'])) {
-            $stmtSchoolSig = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :sid LIMIT 1");
-            $stmtSchoolSig->execute([':sid' => (int)$user['school_id']]);
-            $schoolSig = trim((string)($stmtSchoolSig->fetchColumn() ?: ''));
-            if ($schoolSig !== '') {
-                $sigPath = $schoolSig;
-            }
-        }
-
-        return $this->buildSignaturePayload($user, $isPrincipal, $sigPath ?: null, new StorageService());
+        return $this->buildSignaturePayload($user, $isPrincipal, $sigPath, new StorageService(), $academicYearId);
     }
 
-    public function extractSignaturePreview(int $userId, string $rawBytes): array
+    public function extractSignaturePreview(int $userId, string $rawBytes, ?int $explicitYearId = null): array
     {
         $pdo = $this->repo->getPdo();
         SignatureHelper::ensureSchema($pdo);
@@ -970,17 +970,20 @@ class AuthService extends BaseService
         }
         $this->assertSignatureRole($user);
 
+        $schoolId = (int)($user['school_id'] ?? 0);
+        $academicYearId = SignatureHelper::resolveEffectiveAcademicYearId($pdo, $schoolId, $explicitYearId);
         $extracted = SignatureHelper::extractTransparentSignature($rawBytes);
 
         return [
             'preview_data_url' => 'data:image/png;base64,' . base64_encode($extracted['png_bytes']),
             'width' => $extracted['width'],
             'height' => $extracted['height'],
-            'is_principal' => SignatureHelper::isPrincipalUser($pdo, $user),
+            'is_principal' => SignatureHelper::isPrincipalUser($pdo, $user, $academicYearId),
+            'academic_year_id' => $academicYearId > 0 ? $academicYearId : null,
         ];
     }
 
-    public function saveSignature(int $userId, string $payload, bool $isApprovedPng = false): array
+    public function saveSignature(int $userId, string $payload, bool $isApprovedPng = false, ?int $explicitYearId = null): array
     {
         $pdo = $this->repo->getPdo();
         SignatureHelper::ensureSchema($pdo);
@@ -991,12 +994,18 @@ class AuthService extends BaseService
         }
         $this->assertSignatureRole($user);
 
+        $schoolId = (int)($user['school_id'] ?? 0);
+        $academicYearId = SignatureHelper::resolveEffectiveAcademicYearId($pdo, $schoolId, $explicitYearId);
+        $staffRow = SignatureHelper::resolveStaffForUser($pdo, $schoolId, $academicYearId, $user);
+        $staffId = $staffRow ? (int)$staffRow['id'] : null;
+        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user, $academicYearId);
+
         $processed = $isApprovedPng
             ? SignatureHelper::decodeApprovedTransparentPng($payload)
             : SignatureHelper::extractTransparentSignature($payload);
 
         $storage = new StorageService();
-        $filename = 'sig_' . $userId . '_' . bin2hex(random_bytes(5)) . '.png';
+        $filename = 'sig_' . $userId . '_ay' . $academicYearId . '_' . bin2hex(random_bytes(5)) . '.png';
         $storedPath = $storage->storeContents(
             $processed['png_bytes'],
             StorageService::CATEGORY_SIGNATURES,
@@ -1004,40 +1013,28 @@ class AuthService extends BaseService
             'image/png'
         );
 
-        $oldPath = trim((string)($user['signature_path'] ?? ''));
-        $stmtUpd = $pdo->prepare("UPDATE users SET signature_path = :path WHERE id = :uid");
-        $stmtUpd->execute([':path' => $storedPath, ':uid' => $userId]);
-
-        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user);
-        if ($isPrincipal && !empty($user['school_id'])) {
-            $schoolId = (int)$user['school_id'];
-            $stmtOldSchool = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :sid LIMIT 1");
-            $stmtOldSchool->execute([':sid' => $schoolId]);
-            $oldSchoolPath = trim((string)($stmtOldSchool->fetchColumn() ?: ''));
-
-            $stmtUpdSchool = $pdo->prepare("UPDATE schools SET principal_signature_path = :path WHERE id = :sid");
-            $stmtUpdSchool->execute([':path' => $storedPath, ':sid' => $schoolId]);
-
-            if ($oldSchoolPath !== '' && $oldSchoolPath !== $storedPath && $oldSchoolPath !== $oldPath) {
-                $storage->delete($oldSchoolPath);
-            }
-        }
-
-        if ($oldPath !== '' && $oldPath !== $storedPath) {
-            $storage->delete($oldPath);
-        }
+        SignatureHelper::saveScopedSignaturePath(
+            $pdo,
+            $schoolId,
+            $academicYearId,
+            $userId,
+            $staffId,
+            $isPrincipal,
+            $storedPath,
+            $storage
+        );
 
         $this->logAuditDirect(
             $user,
             'Profile',
             'Signature Uploaded',
-            ($isPrincipal ? 'Principal' : 'Teacher') . ' uploaded handwritten signature'
+            ($isPrincipal ? 'Principal' : 'Teacher') . " uploaded handwritten signature (AY #{$academicYearId})"
         );
 
-        return $this->buildSignaturePayload($user, $isPrincipal, $storedPath, $storage);
+        return $this->buildSignaturePayload($user, $isPrincipal, $storedPath, $storage, $academicYearId);
     }
 
-    public function removeSignature(int $userId): array
+    public function removeSignature(int $userId, ?int $explicitYearId = null): array
     {
         $pdo = $this->repo->getPdo();
         SignatureHelper::ensureSchema($pdo);
@@ -1048,39 +1045,31 @@ class AuthService extends BaseService
         }
         $this->assertSignatureRole($user);
 
+        $schoolId = (int)($user['school_id'] ?? 0);
+        $academicYearId = SignatureHelper::resolveEffectiveAcademicYearId($pdo, $schoolId, $explicitYearId);
+        $staffRow = SignatureHelper::resolveStaffForUser($pdo, $schoolId, $academicYearId, $user);
+        $staffId = $staffRow ? (int)$staffRow['id'] : null;
+        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user, $academicYearId);
+
         $storage = new StorageService();
-        $oldPath = trim((string)($user['signature_path'] ?? ''));
-
-        $stmtUpd = $pdo->prepare("UPDATE users SET signature_path = NULL WHERE id = :uid");
-        $stmtUpd->execute([':uid' => $userId]);
-
-        $isPrincipal = SignatureHelper::isPrincipalUser($pdo, $user);
-        if ($isPrincipal && !empty($user['school_id'])) {
-            $schoolId = (int)$user['school_id'];
-            $stmtOldSchool = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :sid LIMIT 1");
-            $stmtOldSchool->execute([':sid' => $schoolId]);
-            $oldSchoolPath = trim((string)($stmtOldSchool->fetchColumn() ?: ''));
-
-            $stmtClrSchool = $pdo->prepare("UPDATE schools SET principal_signature_path = NULL WHERE id = :sid");
-            $stmtClrSchool->execute([':sid' => $schoolId]);
-
-            if ($oldSchoolPath !== '' && $oldSchoolPath !== $oldPath) {
-                $storage->delete($oldSchoolPath);
-            }
-        }
-
-        if ($oldPath !== '') {
-            $storage->delete($oldPath);
-        }
+        SignatureHelper::removeScopedSignaturePath(
+            $pdo,
+            $schoolId,
+            $academicYearId,
+            $userId,
+            $staffId,
+            $isPrincipal,
+            $storage
+        );
 
         $this->logAuditDirect(
             $user,
             'Profile',
             'Signature Removed',
-            ($isPrincipal ? 'Principal' : 'Teacher') . ' removed saved signature'
+            ($isPrincipal ? 'Principal' : 'Teacher') . " removed saved signature (AY #{$academicYearId})"
         );
 
-        return $this->buildSignaturePayload($user, $isPrincipal, null, $storage);
+        return $this->buildSignaturePayload($user, $isPrincipal, null, $storage, $academicYearId);
     }
 
     /**

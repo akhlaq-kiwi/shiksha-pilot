@@ -509,7 +509,7 @@ class StudentService extends BaseService
         $schoolLogoUrl = !empty($logoPath) 
             ? (str_starts_with($logoPath, 'http') ? $logoPath : $baseUrl . '/' . ltrim($logoPath, '/')) 
             : null;
-        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $baseUrl);
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $baseUrl, $academicYearId);
 
         // Resolve academic year's assigned report card template code
         $tplCode = null;
@@ -836,7 +836,8 @@ class StudentService extends BaseService
         $host = $_SERVER['HTTP_HOST'] ?? '';
         $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
         $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
-        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
+        $sigAcademicYearId = (int)($annualExam['academic_year_id'] ?? $student['academic_year_id'] ?? 0);
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl, $sigAcademicYearId);
 
         // 1. Collect published exam names & IDs for this academic year
         $sessionExams = [];
@@ -1336,7 +1337,9 @@ class StudentService extends BaseService
         $host = $_SERVER['HTTP_HOST'] ?? '';
         $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
         $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
-        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
+        $receiptClassId = (int)($student['class_id'] ?? 0);
+        $receiptAyId = (int)($student['academic_year_id'] ?? 0);
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $receiptClassId, $reqBaseUrl, $receiptAyId);
 
         if ($isAdditional) {
             $targetReceiptNo = !empty($receiptNo) ? trim($receiptNo) : null;

@@ -9236,6 +9236,12 @@ class SchoolAdminService extends BaseService
             $school['subscription_duration_unit'] = null;
         }
 
+        $workingYear = $this->getWorkingAcademicYear($pdo, $schoolId);
+        $workingYearId = $workingYear ? (int)$workingYear['id'] : SignatureHelper::resolveEffectiveAcademicYearId($pdo, $schoolId);
+        $school['principal_signature_path'] = $workingYearId > 0
+            ? SignatureHelper::getPrincipalSignaturePath($pdo, $schoolId, $workingYearId)
+            : null;
+
         $tpl = $this->getWorkingAcademicYearReportCardTemplate($pdo, $schoolId);
         if ($tpl) {
             $school['report_card_template_id'] = $tpl['id'];
@@ -9413,11 +9419,20 @@ class SchoolAdminService extends BaseService
             throw $e;
         }
 
-        $stmt = $pdo->prepare("UPDATE schools SET principal_signature_path = :path WHERE id = :id");
-        $stmt->execute([
-            ':path' => $sigPath,
-            ':id'   => $schoolId
-        ]);
+        $workingYear = $this->getWorkingAcademicYear($pdo, $schoolId);
+        $academicYearId = $workingYear
+            ? (int)$workingYear['id']
+            : SignatureHelper::resolveEffectiveAcademicYearId($pdo, $schoolId);
+        SignatureHelper::saveScopedSignaturePath(
+            $pdo,
+            $schoolId,
+            $academicYearId,
+            isset($user['id']) ? (int)$user['id'] : null,
+            null,
+            true,
+            $sigPath,
+            $this->storage
+        );
 
         return $this->getSchoolProfile($user);
     }
@@ -9427,23 +9442,19 @@ class SchoolAdminService extends BaseService
         $schoolId = $this->getSchoolId($user);
         $pdo = $this->classRepo->getPdo();
 
-        $stmtOld = $pdo->prepare("SELECT principal_signature_path FROM schools WHERE id = :id LIMIT 1");
-        $stmtOld->execute([':id' => $schoolId]);
-        $oldPath = trim((string)($stmtOld->fetchColumn() ?: ''));
-
-        $stmt = $pdo->prepare("UPDATE schools SET principal_signature_path = NULL WHERE id = :id");
-        $stmt->execute([
-            ':id' => $schoolId
-        ]);
-
-        // Also clear synced PRINCIPAL user signature so mobile settings stays consistent
-        SignatureHelper::ensureSchema($pdo);
-        $stmtClearPrin = $pdo->prepare("UPDATE users SET signature_path = NULL WHERE school_id = :sid AND UPPER(role) = 'PRINCIPAL'");
-        $stmtClearPrin->execute([':sid' => $schoolId]);
-
-        if ($oldPath !== '') {
-            $this->storage->delete($oldPath);
-        }
+        $workingYear = $this->getWorkingAcademicYear($pdo, $schoolId);
+        $academicYearId = $workingYear
+            ? (int)$workingYear['id']
+            : SignatureHelper::resolveEffectiveAcademicYearId($pdo, $schoolId);
+        SignatureHelper::removeScopedSignaturePath(
+            $pdo,
+            $schoolId,
+            $academicYearId,
+            isset($user['id']) ? (int)$user['id'] : null,
+            null,
+            true,
+            $this->storage
+        );
 
         return $this->getSchoolProfile($user);
     }
@@ -19048,7 +19059,7 @@ Only approve the settlement after reviewing all financial records.
         $host = $_SERVER['HTTP_HOST'] ?? '';
         $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
         $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
-        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl, $academicYearId);
 
         $reportCards = [];
         foreach ($students as $s) {
@@ -19410,7 +19421,7 @@ Only approve the settlement after reviewing all financial records.
         $host = $_SERVER['HTTP_HOST'] ?? '';
         $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
         $reqBaseUrl = $host !== '' ? "{$scheme}://{$host}" : '';
-        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl);
+        $sigData = SignatureHelper::resolveReportCardSignatures($pdo, $schoolId, $classId, $reqBaseUrl, $academicYearId);
 
         // Fetch Attendance
         $stmtAY = $pdo->prepare("SELECT start_date, end_date FROM academic_years WHERE id = :ayid LIMIT 1");

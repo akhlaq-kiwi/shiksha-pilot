@@ -251,7 +251,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         String savedAyStatus = prefs.getString('selected_academic_year_status') ?? '';
 
         dynamic matched;
-        if (savedAyId != null) {
+        if (savedAyId != null && _canSwitchAcademicYear) {
           matched = years.firstWhere(
             (y) => (y['id'] is int ? y['id'] : int.tryParse(y['id'].toString())) == savedAyId,
             orElse: () => null,
