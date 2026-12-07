@@ -86,6 +86,14 @@ jobs:
             AWS_ROOT_FOLDER="sp-qa"
           fi
 
+          # Session tokens are HMAC-signed with JWT_SECRET; the backend refuses
+          # to start without a strong one, so fail the deploy here instead.
+          QA_JWT="${{ secrets.QA_JWT_SECRET }}"
+          if [ ${#QA_JWT} -lt 32 ]; then
+            echo "::error::QA_JWT_SECRET must be set and at least 32 characters (e.g. openssl rand -hex 32)."
+            exit 1
+          fi
+
           # SMTP credentials come only from secrets. Fail fast if they are missing
           # rather than deploying a backend that cannot send email.
           QA_SMTP_U="${{ secrets.QA_SMTP_USER }}"

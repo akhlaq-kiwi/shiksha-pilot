@@ -29,19 +29,37 @@ abstract class BaseController
         $user = $this->tokenService->fromRequest($request);
 
         if ($user === null) {
-            throw new UnauthorizedException();
+            // No token, or one that is unsigned, tampered with or expired.
+            throw new UnauthorizedException(
+                $request->getHeaderLine('Authorization') !== ''
+                    ? 'Your session has expired. Please log in again.'
+                    : 'Unauthorized. Please log in.'
+            );
         }
 
-        // Verify active account status and handle token invalidation if password changed or account inactivated
-        if (isset($user['id']) && isset($user['pwd'])) {
+        // Every request is checked against the live user row. The token only
+        // identifies the user; role/school/phone always come from the database,
+        // so a role change or deactivation takes effect immediately.
+        if (empty($user['id']) || !isset($user['pwd'])) {
+            throw new UnauthorizedException('Your session has expired. Please log in again.');
+        }
+
+        {
             $pdo = $this->tokenService->getPdo();
-            $stmt = $pdo->prepare("SELECT id, role, phone, school_id, password, status FROM users WHERE id = :id LIMIT 1");
+            $stmt = $pdo->prepare("SELECT id, role, phone, email, school_id, password, status FROM users WHERE id = :id LIMIT 1");
             $stmt->execute(['id' => $user['id']]);
             $dbUser = $stmt->fetch(\PDO::FETCH_ASSOC);
 
-            if (!$dbUser || substr($dbUser['password'], 0, 10) !== $user['pwd']) {
+            // pwd = hash prefix at login: changing the password invalidates old sessions.
+            if (!$dbUser || !hash_equals(substr((string)$dbUser['password'], 0, 10), (string)$user['pwd'])) {
                 throw new UnauthorizedException("Session invalid or password changed. Please login again.");
             }
+
+            $user['id']        = (int)$dbUser['id'];
+            $user['role']      = $dbUser['role'];
+            $user['phone']     = $dbUser['phone'];
+            $user['email']     = $dbUser['email'];
+            $user['school_id'] = $dbUser['school_id'] !== null ? (int)$dbUser['school_id'] : null;
 
             $isInactive = ($dbUser['status'] !== 'ACTIVE');
             $userRole = strtoupper((string)($dbUser['role'] ?? ''));
