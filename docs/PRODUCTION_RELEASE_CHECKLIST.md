@@ -54,6 +54,35 @@ Mark each item `[x]` when done and note the commit hash.
 
 ---
 
+### [~] B5. CRITICAL: anyone could log in as Super Admin with a forged token — fixed in code, deploy pending
+- **Was:** tokens were unsigned base64 JSON, and `authenticate()` skipped all DB checks when `id`/`pwd` were absent, taking `role` from the token. A hand-written `{"role":"SUPER_ADMIN"}` token got full access. In production since `5f76c5a` (2026-06-26).
+- **Fix (done):**
+  - [x] `TokenService`: tokens are now HS256 JWTs signed with `JWT_SECRET`. Algorithm pinned (no `alg:none`), constant-time signature check, expiry enforced. Refuses to start on qa/production without a 32+ char secret.
+  - [x] `BaseController::authenticate()`: `id` + `pwd` required; user always loaded from DB; `role`, `school_id`, `phone`, `email` taken from DB, not the token.
+  - [x] Deploy workflows fail if `PROD_JWT_SECRET` / `QA_JWT_SECRET` is missing or < 32 chars. `docker-compose.yml` + `backend/.env.example` pass `JWT_SECRET` for local dev.
+- **Tested locally:** a real login works (web, browser). Rejected with 401: edited payload, `alg:none`, legacy unsigned token, other secret, expired, deactivated account, changed password. A correctly signed token claiming SUPER_ADMIN for a School Admin gets 403 (role comes from the DB). A forged token in the browser bounces to /login.
+- **You:**
+  - [ ] Make sure `PROD_JWT_SECRET` and `QA_JWT_SECRET` exist and are 32+ random chars (`openssl rand -hex 32`); use different values.
+  - [ ] Expect everyone (web + mobile) to be logged out once after deploy.
+- **Commit:**
+
+---
+
+## 🆕 New feature: Super Admin → Backups
+
+### [ ] N1. Database backup to S3 from the Super Admin UI (built, uncommitted)
+- **What:** Super Admin → **Backups** page with a "Create backup now" button and history (status, size, tables/rows, who, duration, download).
+- **How:** pure-PHP consistent-snapshot dump (no `mysqldump`/`exec`), gzip, streamed to `<AWS_ROOT_FOLDER>/db-backups/YYYY/MM/` with a random, unguessable file name. Downloads use 15-minute presigned URLs. Backup keys are blocked from the media proxy. One backup at a time (MySQL `GET_LOCK`).
+- **Files:** migration `058_create_database_backups.sql`, `DatabaseBackupService.php`, `DatabaseBackupController.php`, `S3Client::putLargeFile()`, `StorageService` backup methods, `BackupsPage.jsx`, routes, DI.
+- **Tested locally:**
+  - Backup, then restore into a scratch DB: all 89 data tables byte-identical (CHECKSUM TABLE).
+  - S3 path against a SigV4-validating S3 gateway: 60 MB streamed with flat memory; presigned download hash matches; object private.
+  - HTTP: 409 on concurrent run, 403 for non-Super-Admin.
+  - Browser: list, confirm, run, toast and new row, no console errors.
+- **Before prod:** check the bucket policy doesn't make `<root>/db-backups/*` public-read. Optionally add an S3 lifecycle rule to expire old backups.
+- **Blocked by:** B5.
+- **Commit:**
+
 ## 🟡 Should fix / be aware
 
 ### [x] W1. Cron scripts used server timezone, not IST
@@ -123,6 +152,7 @@ SELECT COUNT(*) FROM fee_payments WHERE LENGTH(receipt_no) = 15;
 Results: P1 ____ | P2 ____ | P3 ____ | P4 ____ | P5 ____ | P6 ____
 
 ### [ ] D3. Backup
+- [ ] Super Admin → Backups → **Create backup now** (once N1 is deployed), and download a copy
 - [ ] Full DB dump of production
 - [ ] Copy of `$PROD_REMOTE_PATH` (incl. `api/.env`, `api/config/firebase-service-account.json`, `api/public/uploads`)
 

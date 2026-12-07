@@ -105,6 +105,33 @@ export const platformService = {
     return apiClient.post(`/api/platform/schools/${id}/upgrade`, { plan_id: planId });
   },
 
+  // Database backups (Super Admin)
+  async getBackups() {
+    return apiClient.get('/api/platform/backups');
+  },
+
+  async createBackup() {
+    return apiClient.post('/api/platform/backups', {});
+  },
+
+  async getBackupDownload(id) {
+    return apiClient.get(`/api/platform/backups/${id}/download`);
+  },
+
+  /** Local-storage backups (dev): stream the file with the auth header and return a Blob. */
+  async fetchBackupFile(id) {
+    const token = localStorage.getItem('shiksha_pilot_token') || '';
+    const res = await fetch(`/api/platform/backups/${id}/file`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      let msg = 'Failed to download backup.';
+      try { msg = (await res.json())?.message || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    return res.blob();
+  },
+
   async getWebsiteLeads() {
     return apiClient.get('/api/platform/website-leads');
   },

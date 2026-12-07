@@ -34,6 +34,13 @@ class StorageService
     public const CATEGORY_FINANCE       = 'finance';
     public const CATEGORY_TEST_SERIES   = 'test-series';
 
+    /**
+     * Folder for full database backups. Deliberately NOT in CATEGORIES: these
+     * are private artefacts, never served through the media proxy, and are
+     * only reachable via short-lived presigned URLs handed to Super Admins.
+     */
+    public const DB_BACKUP_FOLDER = 'db-backups';
+
     public const CATEGORIES = [
         self::CATEGORY_DOCUMENTS,
         self::CATEGORY_HOMEWORK,
@@ -297,7 +304,9 @@ class StorageService
 
         if ($this->isRemoteUrl($value)) {
             // keyFromUrl() returns null for any host that is not our bucket.
-            return $this->keyFromUrl($value) !== null;
+            $key = $this->keyFromUrl($value);
+            // Database backups share the bucket but must never be proxied.
+            return $key !== null && !$this->isDatabaseBackupKey($key);
         }
 
         // Local driver / pre-S3 records: only the uploads tree, no traversal.
@@ -307,6 +316,84 @@ class StorageService
         }
 
         return str_starts_with($relative, 'uploads/');
+    }
+
+    // -------------------------------------------------------------------------
+    // Database backups
+    // -------------------------------------------------------------------------
+
+    /**
+     * Upload a finished backup file (streamed, so size is not bounded by
+     * memory). S3 key: <root>/db-backups/<YYYY>/<MM>/<fileName>. With the
+     * local driver it goes to backend/storage/db-backups, outside the web root.
+     *
+     * @return array{key:string,driver:string}
+     * @throws StorageException
+     */
+    public function storeDatabaseBackup(string $localPath, string $fileName): array
+    {
+        $fileName = basename($fileName);
+
+        if ($this->usesS3()) {
+            $key = implode('/', array_filter([
+                $this->rootFolder,
+                self::DB_BACKUP_FOLDER,
+                date('Y'),
+                date('m'),
+                $fileName,
+            ], static fn($p) => $p !== ''));
+            $this->s3->putLargeFile($key, $localPath, 'application/gzip');
+
+            return ['key' => $key, 'driver' => 's3'];
+        }
+
+        $directory = $this->localBackupDirectory();
+        if (!@copy($localPath, $directory . '/' . $fileName)) {
+            throw new StorageException('Unable to write the backup file to disk.');
+        }
+
+        return ['key' => self::DB_BACKUP_FOLDER . '/' . $fileName, 'driver' => 'local'];
+    }
+
+    /** Short-lived presigned download URL for a backup stored on S3. */
+    public function databaseBackupUrl(string $key, int $expiresInSeconds = 900): ?string
+    {
+        if ($this->s3 === null || !$this->isDatabaseBackupKey($key)) {
+            return null;
+        }
+
+        return $this->s3->presignedUrl($key, $expiresInSeconds);
+    }
+
+    /** Absolute path of a backup stored with the local driver, or null. */
+    public function localDatabaseBackupPath(string $key): ?string
+    {
+        $fileName = basename($key);
+        if ($fileName === '' || $key !== self::DB_BACKUP_FOLDER . '/' . $fileName) {
+            return null;
+        }
+        $path = dirname(__DIR__, 3) . '/storage/' . self::DB_BACKUP_FOLDER . '/' . $fileName;
+
+        return is_file($path) ? $path : null;
+    }
+
+    private function isDatabaseBackupKey(string $key): bool
+    {
+        // Any key with a db-backups segment, whatever the root folder.
+        return str_contains('/' . ltrim($key, '/'), '/' . self::DB_BACKUP_FOLDER . '/');
+    }
+
+    private function localBackupDirectory(): string
+    {
+        $directory = dirname(__DIR__, 3) . '/storage/' . self::DB_BACKUP_FOLDER;
+        if (!is_dir($directory)) {
+            @mkdir($directory, 0770, true);
+        }
+        if (!is_dir($directory) || !is_writable($directory)) {
+            throw new StorageException('Unable to create the local backup directory.');
+        }
+
+        return $directory;
     }
 
     /**

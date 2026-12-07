@@ -16,6 +16,7 @@ use App\Domain\Teacher\Controllers\HomeworkController;
 use App\Domain\TestSeries\Controllers\TestSeriesController;
 
 use App\Domain\Platform\Controllers\ReportCardTemplateController;
+use App\Domain\Platform\Controllers\DatabaseBackupController;
 use App\Shared\Notifications\DeviceTokenController;
 
 return function (App $app) {
@@ -66,6 +67,12 @@ return function (App $app) {
     $app->post('/api/platform/admins', [PlatformController::class, 'createAdmin']);
 
     // Super Admin Report Card Templates
+    // Database backups (Super Admin)
+    $app->get('/api/platform/backups', [DatabaseBackupController::class, 'listBackups']);
+    $app->post('/api/platform/backups', [DatabaseBackupController::class, 'createBackup']);
+    $app->get('/api/platform/backups/{id}/download', [DatabaseBackupController::class, 'getDownloadUrl']);
+    $app->get('/api/platform/backups/{id}/file', [DatabaseBackupController::class, 'downloadFile']);
+
     $app->get('/api/platform/report-card-templates', [ReportCardTemplateController::class, 'listTemplates']);
     $app->get('/api/platform/report-card-templates/{id}/schools', [ReportCardTemplateController::class, 'getAssignedSchools']);
     $app->post('/api/platform/report-card-templates', [ReportCardTemplateController::class, 'createTemplate']);

@@ -61,6 +61,8 @@ use App\Domain\Student\Controllers\VocabularyController;
 
 // ── Shared: Push notifications ────────────────────────────────────────────────
 use App\Shared\Storage\StorageService;
+use App\Domain\Platform\Services\DatabaseBackupService;
+use App\Domain\Platform\Controllers\DatabaseBackupController;
 use App\Shared\Notifications\FcmClient;
 use App\Shared\Notifications\PushDispatcher;
 use App\Shared\Notifications\DeviceTokenService;
@@ -215,6 +217,21 @@ class App
             PlatformController::class => function ($c) {
                 return new PlatformController(
                     $c->get(PlatformService::class),
+                    $c->get(TokenService::class),
+                );
+            },
+
+            DatabaseBackupService::class => function ($c) {
+                return new DatabaseBackupService(
+                    $c->get(Connection::class)->getPdo(),
+                    $c->get(StorageService::class),
+                    $c->get('settings')['db'],
+                );
+            },
+
+            DatabaseBackupController::class => function ($c) {
+                return new DatabaseBackupController(
+                    $c->get(DatabaseBackupService::class),
                     $c->get(TokenService::class),
                 );
             },
