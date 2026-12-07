@@ -64,13 +64,13 @@ Mark each item `[x]` when done and note the commit hash.
 - **You:**
   - [ ] Make sure `PROD_JWT_SECRET` and `QA_JWT_SECRET` exist and are 32+ random chars (`openssl rand -hex 32`); use different values.
   - [ ] Expect everyone (web + mobile) to be logged out once after deploy.
-- **Commit:**
+- **Commit:** `b6f0f90`
 
 ---
 
 ## 🆕 New feature: Super Admin → Backups
 
-### [ ] N1. Database backup to S3 from the Super Admin UI (built, uncommitted)
+### [ ] N1. Database backup to S3 from the Super Admin UI (built)
 - **What:** Super Admin → **Backups** page with a "Create backup now" button and history (status, size, tables/rows, who, duration, download).
 - **How:** pure-PHP consistent-snapshot dump (no `mysqldump`/`exec`), gzip, streamed to `<AWS_ROOT_FOLDER>/db-backups/YYYY/MM/` with a random, unguessable file name. Downloads use 15-minute presigned URLs. Backup keys are blocked from the media proxy. One backup at a time (MySQL `GET_LOCK`).
 - **Files:** migration `058_create_database_backups.sql`, `DatabaseBackupService.php`, `DatabaseBackupController.php`, `S3Client::putLargeFile()`, `StorageService` backup methods, `BackupsPage.jsx`, routes, DI.
@@ -81,7 +81,7 @@ Mark each item `[x]` when done and note the commit hash.
   - Browser: list, confirm, run, toast and new row, no console errors.
 - **Before prod:** check the bucket policy doesn't make `<root>/db-backups/*` public-read. Optionally add an S3 lifecycle rule to expire old backups.
 - **Blocked by:** B5.
-- **Commit:**
+- **Commit:** `c3bb210`
 
 ## 🟡 Should fix / be aware
 
