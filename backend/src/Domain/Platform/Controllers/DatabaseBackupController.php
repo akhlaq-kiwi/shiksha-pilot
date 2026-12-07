@@ -11,7 +11,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 use Slim\Psr7\Stream;
 
-/** Super Admin: full database backups to object storage. */
+/** Super Admin: full backups (database + code) to object storage. */
 class DatabaseBackupController extends BaseController
 {
     public function __construct(
@@ -41,10 +41,38 @@ class DatabaseBackupController extends BaseController
 
         $backup = $this->service->createBackup(
             isset($actor['id']) ? (int)$actor['id'] : null,
-            'MANUAL'
+            'MANUAL',
+            $this->clientIp($request)
         );
 
         return $this->success($response, $backup, 'Backup completed and uploaded.', 201);
+    }
+
+    public function deleteBackup(Request $request, Response $response, array $args): Response
+    {
+        $actor = $this->authenticate($request);
+        $this->requireRole($actor, ['SUPER_ADMIN']);
+
+        $this->service->deleteBackup(
+            (int)($args['id'] ?? 0),
+            isset($actor['id']) ? (int)$actor['id'] : null,
+            $this->clientIp($request)
+        );
+
+        return $this->success($response, null, 'Backup deleted.');
+    }
+
+    /** ?part=database (default) or ?part=code */
+    private function part(Request $request): string
+    {
+        return (($request->getQueryParams()['part'] ?? '') === 'code') ? 'code' : 'database';
+    }
+
+    private function clientIp(Request $request): string
+    {
+        $server = $request->getServerParams();
+
+        return (string)($server['HTTP_X_FORWARDED_FOR'] ?? $server['REMOTE_ADDR'] ?? '');
     }
 
     /** Returns a short-lived download URL (S3), or a URL to the streaming endpoint (local driver). */
@@ -54,7 +82,7 @@ class DatabaseBackupController extends BaseController
         $this->requireRole($actor, ['SUPER_ADMIN']);
 
         $id       = (int)($args['id'] ?? 0);
-        $download = $this->service->getDownload($id);
+        $download = $this->service->getDownload($id, $this->part($request));
 
         return $this->success($response, [
             'type'       => $download['type'],
@@ -70,7 +98,7 @@ class DatabaseBackupController extends BaseController
         $actor = $this->authenticate($request);
         $this->requireRole($actor, ['SUPER_ADMIN']);
 
-        $download = $this->service->getDownload((int)($args['id'] ?? 0));
+        $download = $this->service->getDownload((int)($args['id'] ?? 0), $this->part($request));
         if ($download['type'] !== 'file') {
             return $this->error($response, 'This backup is stored on S3; use the download URL.', 400);
         }

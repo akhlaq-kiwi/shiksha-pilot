@@ -114,14 +114,19 @@ export const platformService = {
     return apiClient.post('/api/platform/backups', {});
   },
 
-  async getBackupDownload(id) {
-    return apiClient.get(`/api/platform/backups/${id}/download`);
+  /** part: 'database' | 'code' */
+  async getBackupDownload(id, part = 'database') {
+    return apiClient.get(`/api/platform/backups/${id}/download?part=${encodeURIComponent(part)}`);
+  },
+
+  async deleteBackup(id) {
+    return apiClient.delete(`/api/platform/backups/${id}`);
   },
 
   /** Local-storage backups (dev): stream the file with the auth header and return a Blob. */
-  async fetchBackupFile(id) {
+  async fetchBackupFile(id, part = 'database') {
     const token = localStorage.getItem('shiksha_pilot_token') || '';
-    const res = await fetch(`/api/platform/backups/${id}/file`, {
+    const res = await fetch(`/api/platform/backups/${id}/file?part=${encodeURIComponent(part)}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {

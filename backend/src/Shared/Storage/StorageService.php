@@ -35,11 +35,14 @@ class StorageService
     public const CATEGORY_TEST_SERIES   = 'test-series';
 
     /**
-     * Folder for full database backups. Deliberately NOT in CATEGORIES: these
-     * are private artefacts, never served through the media proxy, and are
-     * only reachable via short-lived presigned URLs handed to Super Admins.
+     * Folder for backups (database dump + code archive). Deliberately NOT in
+     * CATEGORIES: these are private artefacts, never served through the media
+     * proxy, and only reachable via short-lived presigned URLs for Super Admins.
      */
-    public const DB_BACKUP_FOLDER = 'db-backups';
+    public const BACKUP_FOLDER = 'backups';
+
+    /** Folder used by the first, database-only version of backups. */
+    public const LEGACY_DB_BACKUP_FOLDER = 'db-backups';
 
     public const CATEGORIES = [
         self::CATEGORY_DOCUMENTS,
@@ -306,7 +309,7 @@ class StorageService
             // keyFromUrl() returns null for any host that is not our bucket.
             $key = $this->keyFromUrl($value);
             // Database backups share the bucket but must never be proxied.
-            return $key !== null && !$this->isDatabaseBackupKey($key);
+            return $key !== null && !$this->isBackupKey($key);
         }
 
         // Local driver / pre-S3 records: only the uploads tree, no traversal.
@@ -319,81 +322,117 @@ class StorageService
     }
 
     // -------------------------------------------------------------------------
-    // Database backups
+    // Backups (database dump + code archive)
     // -------------------------------------------------------------------------
 
     /**
-     * Upload a finished backup file (streamed, so size is not bounded by
-     * memory). S3 key: <root>/db-backups/<YYYY>/<MM>/<fileName>. With the
-     * local driver it goes to backend/storage/db-backups, outside the web root.
+     * Upload one backup artefact (streamed, so size is not bounded by memory).
+     * $relativePath is e.g. "2026/12/20261207-153012-ab12/database/x.sql.gz".
+     * S3 key: <root>/backups/<relativePath>. With the local driver the file goes
+     * to backend/storage/backups/<relativePath>, outside the web root.
      *
      * @return array{key:string,driver:string}
      * @throws StorageException
      */
-    public function storeDatabaseBackup(string $localPath, string $fileName): array
+    public function storeBackupFile(string $localPath, string $relativePath, string $contentType): array
     {
-        $fileName = basename($fileName);
+        $relativePath = $this->cleanBackupPath($relativePath);
 
         if ($this->usesS3()) {
-            $key = implode('/', array_filter([
-                $this->rootFolder,
-                self::DB_BACKUP_FOLDER,
-                date('Y'),
-                date('m'),
-                $fileName,
-            ], static fn($p) => $p !== ''));
-            $this->s3->putLargeFile($key, $localPath, 'application/gzip');
+            $key = ($this->rootFolder !== '' ? $this->rootFolder . '/' : '') . self::BACKUP_FOLDER . '/' . $relativePath;
+            $this->s3->putLargeFile($key, $localPath, $contentType);
 
             return ['key' => $key, 'driver' => 's3'];
         }
 
-        $directory = $this->localBackupDirectory();
-        if (!@copy($localPath, $directory . '/' . $fileName)) {
-            throw new StorageException('Unable to write the backup file to disk.');
+        $key    = self::BACKUP_FOLDER . '/' . $relativePath;
+        $target = $this->localStorageRoot() . '/' . $key;
+        $dir    = dirname($target);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0770, true);
+        }
+        if (!is_dir($dir) || !is_writable($dir) || !@copy($localPath, $target)) {
+            throw new StorageException('Unable to write the backup file to local storage.');
         }
 
-        return ['key' => self::DB_BACKUP_FOLDER . '/' . $fileName, 'driver' => 'local'];
+        return ['key' => $key, 'driver' => 'local'];
     }
 
-    /** Short-lived presigned download URL for a backup stored on S3. */
-    public function databaseBackupUrl(string $key, int $expiresInSeconds = 900): ?string
+    /** Short-lived presigned download URL for a backup artefact on S3. */
+    public function backupFileUrl(string $key, int $expiresInSeconds = 900): ?string
     {
-        if ($this->s3 === null || !$this->isDatabaseBackupKey($key)) {
+        if ($this->s3 === null || !$this->isBackupKey($key)) {
             return null;
         }
 
         return $this->s3->presignedUrl($key, $expiresInSeconds);
     }
 
-    /** Absolute path of a backup stored with the local driver, or null. */
-    public function localDatabaseBackupPath(string $key): ?string
+    /** Absolute path of a backup artefact stored with the local driver, or null. */
+    public function localBackupFilePath(string $key): ?string
     {
-        $fileName = basename($key);
-        if ($fileName === '' || $key !== self::DB_BACKUP_FOLDER . '/' . $fileName) {
+        if (!$this->isBackupKey($key) || str_contains($key, '..') || str_starts_with($key, '/')) {
             return null;
         }
-        $path = dirname(__DIR__, 3) . '/storage/' . self::DB_BACKUP_FOLDER . '/' . $fileName;
+        $path = $this->localStorageRoot() . '/' . $key;
 
         return is_file($path) ? $path : null;
     }
 
-    private function isDatabaseBackupKey(string $key): bool
+    /**
+     * Delete a backup artefact. Returns true when it is gone (including when it
+     * was already missing), false when the storage refused.
+     */
+    public function deleteBackupFile(string $key, string $driver): bool
     {
-        // Any key with a db-backups segment, whatever the root folder.
-        return str_contains('/' . ltrim($key, '/'), '/' . self::DB_BACKUP_FOLDER . '/');
+        if (!$this->isBackupKey($key)) {
+            return false;
+        }
+
+        if ($driver === 's3') {
+            return $this->s3 !== null && $this->s3->deleteObject($key);
+        }
+
+        $path = $this->localBackupFilePath($key);
+        if ($path === null) {
+            return true;
+        }
+        $ok = @unlink($path);
+        // Tidy now-empty parent folders up to storage/backups.
+        $stop = $this->localStorageRoot() . '/' . self::BACKUP_FOLDER;
+        for ($dir = dirname($path); $ok && str_starts_with($dir, $stop . '/'); $dir = dirname($dir)) {
+            if (!@rmdir($dir)) {
+                break;
+            }
+        }
+
+        return $ok;
     }
 
-    private function localBackupDirectory(): string
+    private function isBackupKey(string $key): bool
     {
-        $directory = dirname(__DIR__, 3) . '/storage/' . self::DB_BACKUP_FOLDER;
-        if (!is_dir($directory)) {
-            @mkdir($directory, 0770, true);
-        }
-        if (!is_dir($directory) || !is_writable($directory)) {
-            throw new StorageException('Unable to create the local backup directory.');
+        // Any key with a backups segment, whatever the root folder
+        // (db-backups is the layout used before code archives were added).
+        $k = '/' . ltrim($key, '/');
+
+        return str_contains($k, '/' . self::BACKUP_FOLDER . '/')
+            || str_contains($k, '/' . self::LEGACY_DB_BACKUP_FOLDER . '/');
+    }
+
+    private function cleanBackupPath(string $relativePath): string
+    {
+        $relativePath = trim(str_replace('\\', '/', $relativePath), '/');
+        if ($relativePath === '' || str_contains($relativePath, '..') || preg_match('#[^A-Za-z0-9._/-]#', $relativePath)) {
+            throw new StorageException('Invalid backup path.');
         }
 
-        return $directory;
+        return $relativePath;
+    }
+
+    /** backend/storage: private (not web-served) local storage root. */
+    private function localStorageRoot(): string
+    {
+        return dirname(__DIR__, 3) . '/storage';
     }
 
     /**

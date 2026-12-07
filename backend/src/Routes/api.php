@@ -72,6 +72,7 @@ return function (App $app) {
     $app->post('/api/platform/backups', [DatabaseBackupController::class, 'createBackup']);
     $app->get('/api/platform/backups/{id}/download', [DatabaseBackupController::class, 'getDownloadUrl']);
     $app->get('/api/platform/backups/{id}/file', [DatabaseBackupController::class, 'downloadFile']);
+    $app->delete('/api/platform/backups/{id}', [DatabaseBackupController::class, 'deleteBackup']);
 
     $app->get('/api/platform/report-card-templates', [ReportCardTemplateController::class, 'listTemplates']);
     $app->get('/api/platform/report-card-templates/{id}/schools', [ReportCardTemplateController::class, 'getAssignedSchools']);

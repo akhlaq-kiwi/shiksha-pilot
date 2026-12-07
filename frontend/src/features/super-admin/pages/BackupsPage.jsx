@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { DatabaseBackup, Download, RefreshCw, CheckCircle2, XCircle, Loader2, ShieldCheck, Cloud, HardDrive } from 'lucide-react';
+import { DatabaseBackup, Database, FileCode2, Trash2, RefreshCw, CheckCircle2, XCircle, Loader2, ShieldCheck, Cloud, HardDrive } from 'lucide-react';
 import { Card, CardContent } from '../../../common/ui/card';
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '../../../common/ui/table';
 import { Button } from '../../../common/ui/button';
@@ -53,7 +53,9 @@ export default function BackupsPage() {
   const [backups, setBackups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [downloadingId, setDownloadingId] = useState(null);
+  // `${id}:${part}` of the download in flight, and id of a delete in flight
+  const [downloading, setDownloading] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
   const pollRef = useRef(null);
 
   const loadBackups = useCallback(async ({ silent = false } = {}) => {
@@ -82,10 +84,10 @@ export default function BackupsPage() {
 
   const handleCreate = async () => {
     const ok = await confirm({
-      title: 'Take a full database backup?',
+      title: 'Take a full backup?',
       message:
-        'This exports the entire database (all schools) and uploads it to secure S3 storage. ' +
-        'It can take a few minutes on a large database. The app stays usable while it runs.',
+        'This creates one backup folder on secure S3 storage with two parts: the entire database (all schools) ' +
+        'and the deployed code including the server .env file. It can take a few minutes. The app stays usable while it runs.',
       confirmLabel: 'Start backup',
     });
     if (!ok) return;
@@ -96,7 +98,7 @@ export default function BackupsPage() {
     try {
       const backup = await platformService.createBackup();
       toast.success(
-        `Backup completed (${formatBytes(backup?.size_bytes)}, ${formatNumber(backup?.row_count || 0)} rows).`,
+        `Database ${formatBytes(backup?.size_bytes)} (${formatNumber(backup?.row_count || 0)} rows), code ${formatBytes(backup?.code_size_bytes)} (${formatNumber(backup?.code_file_count || 0)} files).`,
         'Backup uploaded'
       );
     } catch (err) {
@@ -116,19 +118,19 @@ export default function BackupsPage() {
     }
   };
 
-  const handleDownload = async (backup) => {
-    setDownloadingId(backup.id);
+  const handleDownload = async (backup, part) => {
+    setDownloading(`${backup.id}:${part}`);
     try {
-      const info = await platformService.getBackupDownload(backup.id);
+      const info = await platformService.getBackupDownload(backup.id, part);
       if (info?.type === 'url' && info.url) {
         // Presigned S3 URL, valid for 15 minutes.
         window.location.href = info.url;
       } else {
-        const blob = await platformService.fetchBackupFile(backup.id);
+        const blob = await platformService.fetchBackupFile(backup.id, part);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = info?.file_name || backup.file_name;
+        a.download = info?.file_name || (part === 'code' ? backup.code_file_name : backup.file_name);
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -137,7 +139,30 @@ export default function BackupsPage() {
     } catch (err) {
       toast.error(err.message || 'Failed to download backup.');
     }
-    setDownloadingId(null);
+    setDownloading(null);
+  };
+
+  const handleDelete = async (backup) => {
+    const ok = await confirm({
+      title: `Delete backup #${backup.id}?`,
+      message:
+        `This permanently deletes the backup from ${formatDateTime(backup.started_at)} ` +
+        '(database and code files) from storage, and removes it from this list. This cannot be undone.',
+      confirmLabel: 'Delete backup',
+      danger: true,
+    });
+    if (!ok) return;
+
+    setDeletingId(backup.id);
+    try {
+      await platformService.deleteBackup(backup.id);
+      setBackups((prev) => prev.filter((b) => b.id !== backup.id));
+      toast.success(`Backup #${backup.id} deleted.`);
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete backup.');
+      loadBackups({ silent: true });
+    }
+    setDeletingId(null);
   };
 
   const lastGood = backups.find((b) => b.status === 'COMPLETED');
@@ -147,12 +172,12 @@ export default function BackupsPage() {
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="flex flex-col gap-4 border-b border-border/60 pb-6 md:flex-row md:items-center md:justify-between">
         <div>
-          <h2 className="text-3xl font-bold text-text-primary tracking-tight font-display">Database Backups</h2>
+          <h2 className="text-3xl font-bold text-text-primary tracking-tight font-display">Backups</h2>
           <p className="text-text-secondary text-sm mt-1">
-            Full backups of the platform database, stored privately on S3. Take one before every production deployment.
+            Each backup is one private folder on S3 with the full database and the deployed code (including .env). Take one before every production deployment.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
           <Button variant="outline" onClick={() => loadBackups()} disabled={loading}>
             <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </Button>
@@ -184,7 +209,9 @@ export default function BackupsPage() {
             </div>
             <div>
               <p className="text-text-muted text-[11px] font-bold uppercase tracking-wider">Last backup size</p>
-              <p className="text-3xl font-bold text-text-primary mt-1 font-display">{lastGood ? formatBytes(lastGood.size_bytes) : '—'}</p>
+              <p className="text-3xl font-bold text-text-primary mt-1 font-display">
+                {lastGood ? formatBytes(Number(lastGood.size_bytes || 0) + Number(lastGood.code_size_bytes || 0)) : '—'}
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -217,8 +244,8 @@ export default function BackupsPage() {
                   <TableHead>#</TableHead>
                   <TableHead>Started</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Size</TableHead>
-                  <TableHead>Contents</TableHead>
+                  <TableHead>Database</TableHead>
+                  <TableHead className="whitespace-nowrap">Code + .env</TableHead>
                   <TableHead>Duration</TableHead>
                   <TableHead>Taken by</TableHead>
                   <TableHead numeric>Action</TableHead>
@@ -239,12 +266,24 @@ export default function BackupsPage() {
                         )}
                       </div>
                     </TableCell>
-                    <TableCell className="text-xs">{formatBytes(b.size_bytes)}</TableCell>
-                    <TableCell className="text-xs text-text-secondary whitespace-nowrap">
-                      {b.table_count ? `${b.table_count} tables · ${formatNumber(b.row_count || 0)} rows` : '—'}
+                    <TableCell className="text-xs whitespace-nowrap">
+                      {b.has_database ? (
+                        <div className="flex flex-col">
+                          <span className="font-semibold text-text-primary">{formatBytes(b.size_bytes)}</span>
+                          <span className="text-text-muted">{b.table_count} tables · {formatNumber(b.row_count || 0)} rows</span>
+                        </div>
+                      ) : '—'}
+                    </TableCell>
+                    <TableCell className="text-xs whitespace-nowrap">
+                      {b.has_code ? (
+                        <div className="flex flex-col">
+                          <span className="font-semibold text-text-primary">{formatBytes(b.code_size_bytes)}</span>
+                          <span className="text-text-muted">{formatNumber(b.code_file_count || 0)} files</span>
+                        </div>
+                      ) : b.status === 'COMPLETED' ? <span className="text-text-muted" title="Taken before code backups were added">Not included</span> : '—'}
                     </TableCell>
                     <TableCell className="text-xs">{formatDuration(b.started_at, b.completed_at)}</TableCell>
-                    <TableCell className="text-xs">
+                    <TableCell className="text-xs whitespace-nowrap">
                       {b.triggered_by_name || (b.trigger_source === 'CRON' ? 'Scheduled' : '—')}
                       {b.storage_driver === 'local' && (
                         <span className="ml-2 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-bold text-text-muted" title="Stored on server disk (S3 not configured)">
@@ -253,17 +292,41 @@ export default function BackupsPage() {
                       )}
                     </TableCell>
                     <TableCell numeric>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={b.status !== 'COMPLETED'}
-                        loading={downloadingId === b.id}
-                        onClick={() => handleDownload(b)}
-                        title={b.status === 'COMPLETED' ? `Download ${b.file_name}` : 'Not available'}
-                      >
-                        {downloadingId !== b.id && <Download className="h-3.5 w-3.5 mr-1.5" />}
-                        Download
-                      </Button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={b.status !== 'COMPLETED' || !b.has_database}
+                          loading={downloading === `${b.id}:database`}
+                          onClick={() => handleDownload(b, 'database')}
+                          title={b.has_database ? `Download ${b.file_name}` : 'Not available'}
+                        >
+                          {downloading !== `${b.id}:database` && <Database className="h-3.5 w-3.5 mr-1.5" />}
+                          Database
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={b.status !== 'COMPLETED' || !b.has_code}
+                          loading={downloading === `${b.id}:code`}
+                          onClick={() => handleDownload(b, 'code')}
+                          title={b.has_code ? `Download ${b.code_file_name}` : 'Not available'}
+                        >
+                          {downloading !== `${b.id}:code` && <FileCode2 className="h-3.5 w-3.5 mr-1.5" />}
+                          Code
+                        </Button>
+                        <Button
+                          variant="destructive-outline"
+                          size="sm"
+                          disabled={b.status === 'RUNNING'}
+                          loading={deletingId === b.id}
+                          onClick={() => handleDelete(b)}
+                          title="Delete backup"
+                          aria-label={`Delete backup ${b.id}`}
+                        >
+                          {deletingId !== b.id && <Trash2 className="h-3.5 w-3.5" />}
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -274,9 +337,11 @@ export default function BackupsPage() {
       </Card>
 
       <p className="text-xs text-text-muted">
-        Restore a backup with:{' '}
-        <code className="rounded bg-secondary px-1.5 py-0.5">gunzip &lt; backup.sql.gz | mysql -u USER -p DBNAME</code>
-        . Download links expire after 15 minutes.
+        Restore: database with{' '}
+        <code className="rounded bg-secondary px-1.5 py-0.5">gunzip &lt; database.sql.gz | mysql -u USER -p DBNAME</code>
+        , code with{' '}
+        <code className="rounded bg-secondary px-1.5 py-0.5">tar -xzf code.tar.gz -C &lt;webroot&gt;</code>
+        . The code archive contains live credentials (.env); keep it private. Download links expire after 15 minutes.
       </p>
     </div>
   );

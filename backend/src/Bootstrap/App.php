@@ -226,6 +226,7 @@ class App
                     $c->get(Connection::class)->getPdo(),
                     $c->get(StorageService::class),
                     $c->get('settings')['db'],
+                    $c->get(AuditLogRepository::class),
                 );
             },
 

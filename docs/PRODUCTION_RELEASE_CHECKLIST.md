@@ -70,18 +70,26 @@ Mark each item `[x]` when done and note the commit hash.
 
 ## 🆕 New feature: Super Admin → Backups
 
-### [ ] N1. Database backup to S3 from the Super Admin UI (built)
-- **What:** Super Admin → **Backups** page with a "Create backup now" button and history (status, size, tables/rows, who, duration, download).
-- **How:** pure-PHP consistent-snapshot dump (no `mysqldump`/`exec`), gzip, streamed to `<AWS_ROOT_FOLDER>/db-backups/YYYY/MM/` with a random, unguessable file name. Downloads use 15-minute presigned URLs. Backup keys are blocked from the media proxy. One backup at a time (MySQL `GET_LOCK`).
-- **Files:** migration `058_create_database_backups.sql`, `DatabaseBackupService.php`, `DatabaseBackupController.php`, `S3Client::putLargeFile()`, `StorageService` backup methods, `BackupsPage.jsx`, routes, DI.
+### [ ] N1. Backups (database + code) to S3 from the Super Admin UI
+- **What:** Super Admin → **Backups**. "Create backup now" makes one private S3 folder per backup with two parts. Each part is downloadable separately, and a backup can be deleted (removes both files and its history row; recorded in the platform audit log).
+  ```
+  <AWS_ROOT_FOLDER>/backups/YYYY/MM/<stamp>-<random>/database/shikshapilot-database-*.sql.gz
+  <AWS_ROOT_FOLDER>/backups/YYYY/MM/<stamp>-<random>/code/shikshapilot-code-*.tar.gz
+  ```
+- **database part:** pure-PHP consistent-snapshot dump (no `mysqldump`/`exec`), gzip.
+- **code part:** `api/` (src, vendor, config incl. Firebase JSON, public incl. on-disk uploads, **.env**) and, on the Hostinger layout, the built frontend (`index.html`, `assets/`, `.htaccess`). Laid out to extract straight into the web root. Includes `_RESTORE_README.txt`. `.tar.gz` via a pure-PHP writer (no ZipArchive needed).
+- **Restore:** `gunzip < database.sql.gz | mysql -u USER -p DBNAME` and `tar -xzf code.tar.gz -C <webroot>`.
+- **Security:** downloads use 15-minute presigned URLs; backup keys are refused by the media proxy; Super Admin only; one backup at a time (`GET_LOCK`). **The code archive contains live credentials (.env).**
 - **Tested locally:**
-  - Backup, then restore into a scratch DB: all 89 data tables byte-identical (CHECKSUM TABLE).
-  - S3 path against a SigV4-validating S3 gateway: 60 MB streamed with flat memory; presigned download hash matches; object private.
-  - HTTP: 409 on concurrent run, 403 for non-Super-Admin.
-  - Browser: list, confirm, run, toast and new row, no console errors.
-- **Before prod:** check the bucket policy doesn't make `<root>/db-backups/*` public-read. Optionally add an S3 lifecycle rule to expire old backups.
-- **Blocked by:** B5.
-- **Commit:** `c3bb210`
+  - DB restore byte-identical (89 tables).
+  - Code archive extracts with GNU tar; `.env` keeps `600` permissions; long paths OK.
+  - Hostinger layout simulated (frontend + .env captured).
+  - S3 create/download/delete against a SigV4-validating gateway.
+  - Delete removes both objects and the row.
+  - 403 for non-Super-Admin.
+  - Browser flow with no console errors.
+- **Before prod:** check the bucket policy doesn't make `<root>/backups/*` or `<root>/db-backups/*` public. Optionally add an S3 lifecycle rule to expire old backups.
+- **Commits:** `c3bb210` (database backups)
 
 ## 🟡 Should fix / be aware
 
