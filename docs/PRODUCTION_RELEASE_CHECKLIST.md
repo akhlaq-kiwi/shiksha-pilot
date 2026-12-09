@@ -142,9 +142,14 @@ Covered by deployment step D3 (backup).
 ## ✅ Deployment steps
 
 ### [ ] D1. Fix blockers B1–B4, redeploy QA, smoke-test
+- [x] QA deployed at `dd55d88` (run 48303057195, success).
+- [x] Server checks (2026-12-09): `APP_ENV=qa`, JWT_SECRET 63 chars, SMTP user/pass set, migrations through `061_*` applied, a backup completed.
+- [x] Security checks: forged unsigned token → 401, `alg:none` token → 401, Super Admin endpoints without a token → 401, `/api/.env` → 403.
+- [ ] Manual (you): login for every role, the feature list below, and one email (B1).
+- ℹ️ QA `app_versions` is set to 1.0.0 build 8 **forced** (from your testing). Harmless for build 8; set it back to optional when done.
 Actions → **Deploy to QA**. Test: fees portal / fee collector role, report cards (template preview, color themes, remarks), timetable, test series, leave notifications (principal only), app lock / PIN reset OTP, Principal delegated web menus & classes access.
 
-### [ ] D2. Pre-flight queries on the PRODUCTION DB
+### [x] D2. Pre-flight queries on the PRODUCTION DB
 ```sql
 -- P1: engine/version
 SELECT VERSION();
@@ -169,7 +174,8 @@ WHERE e.parent_id IS NULL AND ep.id IS NULL
 -- P6: rows that 040 will change
 SELECT COUNT(*) FROM fee_payments WHERE LENGTH(receipt_no) = 15;
 ```
-Results: P1 ____ | P2 ____ | P3 ____ | P4 ____ | P5 ____ | P6 ____
+Results (2026-12-09): P1 `12.3.4-MariaDB` | P2 up to `039_*` ✓ | P3 id 2 = `cbse_classic` ✓ | P4 present ✓ | P5 `0` ✓ | P6 `2` rows (040 reformats 2 receipt numbers)
+- Prod `.env` today: `APP_ENV=production`, JWT_SECRET 64 chars, SMTP set (the deploy rewrites `.env` from the `PROD_*` secrets).
 
 ### [ ] D3. Backup
 - [ ] Super Admin → Backups → **Create backup now** (once N1 is deployed), and download a copy
