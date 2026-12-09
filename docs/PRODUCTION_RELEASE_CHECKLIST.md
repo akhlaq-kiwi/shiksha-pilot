@@ -89,7 +89,19 @@ Mark each item `[x]` when done and note the commit hash.
   - 403 for non-Super-Admin.
   - Browser flow with no console errors.
 - **Before prod:** check the bucket policy doesn't make `<root>/backups/*` or `<root>/db-backups/*` public. Optionally add an S3 lifecycle rule to expire old backups.
+- **FOUND 2026-12-07 (open):** the bucket policy allows anonymous `GetObject` on backup objects (an unsigned HEAD on a prod backup returned 200). Anonymous listing is denied (403), so the 96-bit random folder name is the only protection. Fix: add a Deny statement for `<root>/backups/*` and `<root>/db-backups/*` (see the backup notes). Applies to the manual `~/domains/prod-backup.sh` backups and the Backups page.
 - **Commits:** `c3bb210` (database backups)
+
+### [ ] N2. Super Admin → App Version (update popup / force update)
+- Super Admin sets the latest Android version (name + build number), force on/off, the store link, and a popup message. Each change is kept as history and written to the audit log.
+- The app checks `GET /api/app/version` (public, no login) on launch and on every resume (at most every 15 min; always while a forced update is showing).
+  - Optional update: popup with **Later** / **Update now**. "Later" hides it for 24 h for that build.
+  - Forced update: popup cannot be closed; the back button is swallowed; it stays until the new build is installed.
+  - Offline or older server: no popup (fails silently).
+- Migration `061_create_app_versions.sql` seeds Android **1.0.0 build 8** (optional), so nobody is prompted on deploy.
+- ⚠️ Only builds that include this code show the popup. The build currently on Play (1.0.0+8) never will, so ship one release with it (D9) before relying on it.
+- ⚠️ Publish a new version in the admin only **after** that build is live on Play, especially with force on, or users are blocked with nothing to install.
+- **Tested locally:** public check (older / same / newer build, bad platform), 401 without login, 403 for School Admin, validation errors, publish + history, frontend production build. Flutter 3.44: `flutter analyze` clean, widget tests `app/test/app_update_gate_test.dart` (optional + Later, forced: no Later, survives navigation, taps blocked, back swallowed). Not run on a device yet.
 
 ## 🟡 Should fix / be aware
 
@@ -191,6 +203,7 @@ Both scripts skip if already sent today, so running every 15 min is safe. (Timez
 
 ### [ ] D9. Mobile release (after B3)
 Actions → **Build Android**, build number **> last uploaded to Play** (pubspec is `1.0.0+8`). Update Play Console permission declaration for `RECORD_AUDIO` (W5).
+- This is the first build with the update popup (N2). After it is live on Play, set Super Admin → App Version to its version/build (optional, or force to move everyone over).
 
 ---
 

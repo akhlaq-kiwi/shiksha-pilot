@@ -63,6 +63,8 @@ use App\Domain\Student\Controllers\VocabularyController;
 use App\Shared\Storage\StorageService;
 use App\Domain\Platform\Services\DatabaseBackupService;
 use App\Domain\Platform\Controllers\DatabaseBackupController;
+use App\Domain\Platform\Services\AppVersionService;
+use App\Domain\Platform\Controllers\AppVersionController;
 use App\Shared\Notifications\FcmClient;
 use App\Shared\Notifications\PushDispatcher;
 use App\Shared\Notifications\DeviceTokenService;
@@ -233,6 +235,20 @@ class App
             DatabaseBackupController::class => function ($c) {
                 return new DatabaseBackupController(
                     $c->get(DatabaseBackupService::class),
+                    $c->get(TokenService::class),
+                );
+            },
+
+            AppVersionService::class => function ($c) {
+                return new AppVersionService(
+                    $c->get(Connection::class)->getPdo(),
+                    $c->get(AuditLogRepository::class),
+                );
+            },
+
+            AppVersionController::class => function ($c) {
+                return new AppVersionController(
+                    $c->get(AppVersionService::class),
                     $c->get(TokenService::class),
                 );
             },

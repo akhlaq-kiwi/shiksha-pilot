@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Building2, CreditCard, Settings, AlertCircle, Inbox, Smartphone, DatabaseBackup } from 'lucide-react';
+import { LayoutDashboard, Building2, CreditCard, Settings, AlertCircle, Inbox, Smartphone, DatabaseBackup, TabletSmartphone } from 'lucide-react';
 import { platformService } from '../../common/services/platformService';
 import AppSidebar from '../../common/components/AppSidebar';
 import { useToast } from '../../common/components/Toast';
@@ -16,6 +16,7 @@ import ReportCardTemplatesPage from './pages/ReportCardTemplatesPage';
 import WebsiteLeadsPage from './pages/WebsiteLeadsPage';
 import EarlyAccessPage from './pages/EarlyAccessPage';
 import BackupsPage from './pages/BackupsPage';
+import AppVersionPage from './pages/AppVersionPage';
 import CreateSchoolDialog from './components/CreateSchoolDialog';
 
 const NAV = [
@@ -26,6 +27,7 @@ const NAV = [
   { path: '/super-admin/website-leads', label: 'Website Leads', icon: Inbox },
   { path: '/super-admin/early-access', label: 'Early Access', icon: Smartphone },
   { path: '/super-admin/backups', label: 'Backups', icon: DatabaseBackup },
+  { path: '/super-admin/app-version', label: 'App Version', icon: TabletSmartphone },
 ];
 
 export default function SuperAdminPortal() {
@@ -257,6 +259,7 @@ export default function SuperAdminPortal() {
             <EarlyAccessPage />
           } />
           <Route path="backups" element={<BackupsPage />} />
+          <Route path="app-version" element={<AppVersionPage />} />
           <Route path="*" element={<Navigate to="/super-admin" replace />} />
         </Routes>
       </div>

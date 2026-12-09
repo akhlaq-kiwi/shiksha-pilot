@@ -16,6 +16,8 @@ import 'services/notification_helper.dart';
 import 'services/push_notification_service.dart';
 import 'services/student_session_helper.dart';
 import 'config.dart';
+import 'widgets/app_update_gate.dart';
+import 'services/app_update_service.dart';
 
 const String fetchNotificationsTask = "com.shikshapilot.schoolhub.fetchNotifications";
 
@@ -180,6 +182,8 @@ void main() async {
     frequency: const Duration(minutes: 15),
     existingWorkPolicy: ExistingPeriodicWorkPolicy.replace,
   );
+  // Before runApp: a forced-update popup must get the back button first.
+  AppUpdateService.installBackGuard();
   runApp(const MyApp());
 }
 
@@ -260,7 +264,8 @@ class MyApp extends StatelessWidget {
                   }
                   return false;
                 },
-                child: child ?? const SizedBox.shrink(),
+                // Update popup (Super Admin > App Version) above every screen.
+                child: AppUpdateGate(child: child ?? const SizedBox.shrink()),
               ),
             );
           },

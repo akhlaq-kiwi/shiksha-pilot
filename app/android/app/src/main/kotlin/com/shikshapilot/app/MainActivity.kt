@@ -235,6 +235,31 @@ class MainActivity : FlutterActivity() {
                         result.error("SHARE_ERROR", t.message ?: t.toString(), null)
                     }
                 }
+                "openUrl" -> {
+                    // Update prompt: open the Play Store listing (or any https link).
+                    val url = call.argument<String>("url")
+                    if (url.isNullOrBlank()) {
+                        result.error("INVALID_ARGUMENTS", "url is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        // Prefer the Play Store app for Play links.
+                        if (url.contains("play.google.com/store/apps")) {
+                            intent.setPackage("com.android.vending")
+                        }
+                        try {
+                            startActivity(intent)
+                        } catch (e: android.content.ActivityNotFoundException) {
+                            intent.setPackage(null)
+                            startActivity(intent)
+                        }
+                        result.success(true)
+                    } catch (t: Throwable) {
+                        result.error("OPEN_URL_ERROR", t.message ?: t.toString(), null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

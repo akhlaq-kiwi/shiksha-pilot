@@ -17,6 +17,7 @@ use App\Domain\TestSeries\Controllers\TestSeriesController;
 
 use App\Domain\Platform\Controllers\ReportCardTemplateController;
 use App\Domain\Platform\Controllers\DatabaseBackupController;
+use App\Domain\Platform\Controllers\AppVersionController;
 use App\Shared\Notifications\DeviceTokenController;
 
 return function (App $app) {
@@ -77,6 +78,11 @@ return function (App $app) {
     $app->get('/api/platform/backups/{id}/download', [DatabaseBackupController::class, 'getDownloadUrl']);
     $app->get('/api/platform/backups/{id}/file', [DatabaseBackupController::class, 'downloadFile']);
     $app->delete('/api/platform/backups/{id}', [DatabaseBackupController::class, 'deleteBackup']);
+
+    // Mobile app version control: Super Admin sets it, the app checks it (public).
+    $app->get('/api/platform/app-version', [AppVersionController::class, 'getSettings']);
+    $app->post('/api/platform/app-version', [AppVersionController::class, 'publish']);
+    $app->get('/api/app/version', [AppVersionController::class, 'check']);
 
     $app->get('/api/platform/report-card-templates', [ReportCardTemplateController::class, 'listTemplates']);
     $app->get('/api/platform/report-card-templates/{id}/schools', [ReportCardTemplateController::class, 'getAssignedSchools']);

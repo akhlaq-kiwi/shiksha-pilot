@@ -105,6 +105,15 @@ export const platformService = {
     return apiClient.post(`/api/platform/schools/${id}/upgrade`, { plan_id: planId });
   },
 
+  // Mobile app version control (Super Admin)
+  async getAppVersion(platform = 'android') {
+    return apiClient.get(`/api/platform/app-version?platform=${encodeURIComponent(platform)}`);
+  },
+
+  async publishAppVersion(payload) {
+    return apiClient.post('/api/platform/app-version', payload);
+  },
+
   // Database backups (Super Admin)
   async getBackups() {
     return apiClient.get('/api/platform/backups');
