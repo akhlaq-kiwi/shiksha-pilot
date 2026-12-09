@@ -36,13 +36,13 @@ define('PAGE_BASE', $currentHost);
 
 define('CONTACT_EMAIL', 'hello@shikshapilot.com');
 
-// Play Store opt-in link for the Android app. This is currently an *internal
-// testing* track: it only opens for Google accounts on the tester list, and
-// everyone else sees "not available". Swap this for the public listing URL
-// once the app is live, and the copy around the buttons can lose the
-// early-access wording at the same time.
-define('PLAY_APP_URL', 'https://play.google.com/apps/internaltest/4701142568490055991');
-define('PLAY_APP_IS_TESTING', true);
+// Public Google Play listing for the Android app (live since Dec 2026).
+// PLAY_APP_IS_TESTING switches the store buttons back to "early access"
+// wording if the app ever has to go back to a closed testing track.
+define('PLAY_APP_URL', 'https://play.google.com/store/apps/details?id=com.shikshapilot.app');
+define('PLAY_APP_IS_TESTING', false);
+// minSdk 24 (Flutter default, not overridden in app/android/app/build.gradle.kts).
+define('PLAY_APP_MIN_ANDROID', '7.0');
 
 /**
  * Database credentials. Local/Docker gets DB_HOST etc. directly from

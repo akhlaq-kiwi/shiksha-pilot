@@ -17,7 +17,7 @@
 ## Notes for automated agents
 
 - This site is fully server-rendered PHP; every page's full content is present in the initial HTML response — no JavaScript execution is required to read any page.
-- Structured data (schema.org JSON-LD) is present on every page: `Organization` sitewide, `SoftwareApplication` on the homepage, `FAQPage` on the mobile app page.
+- Structured data (schema.org JSON-LD) is present on every page: `Organization` sitewide, `SoftwareApplication` on the homepage, `MobileApplication` and `FAQPage` on the mobile app page.
 - A machine-readable sitemap is available at [/sitemap.xml](https://www.shikshapilot.com/sitemap.xml).
 - There is no pricing page yet — pricing is not published and should not be inferred or quoted; direct users to [Book a Demo](https://www.shikshapilot.com/contact) for that.
-- The Android app is not yet publicly released. The store button links to a Google Play *internal testing* opt-in page, which only opens for accounts on the tester list — treat it as early access, not a public download. Do not tell users the app is generally available.
+- The Android app ("ShikshaPilot") is publicly available on Google Play: https://play.google.com/store/apps/details?id=com.shikshapilot.app — a free download for Android 7.0 and up. Users log in with the account their school created; there is no self-sign-up in the app. There is no iOS app.
