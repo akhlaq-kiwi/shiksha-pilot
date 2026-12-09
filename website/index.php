@@ -15,6 +15,7 @@ $pageJsonLd = [[
     'operatingSystem' => 'Web, Android',
     'description' => $pageDescription,
     'offers' => ['@type' => 'Offer', 'availability' => 'https://schema.org/InStock'],
+    'downloadUrl' => PLAY_APP_URL,
 ]];
 
 require_once __DIR__ . '/includes/head.php';
@@ -183,14 +184,14 @@ require_once __DIR__ . '/includes/header.php';
         <li><span class="a-dot">&#10003;</span> Download report cards and salary slips as PDFs</li>
       </ul>
       <div class="store-row">
-        <a class="store-btn" href="<?php echo PLAY_APP_URL; ?>" rel="nofollow noopener" target="_blank">
+        <a class="store-btn" href="<?php echo PLAY_APP_URL; ?>" rel="noopener" target="_blank">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 3.5v17l12-8.5-12-8.5z" fill="#fff"/><path d="M4 3.5l12 8.5-4 2.9L4 3.5z" fill="#4fc3ff"/><path d="M4 20.5l8-5.6 4 2.9-12 2.7z" fill="#ff6b4a"/><path d="M12 12l4-2.9 3.4 2.9-3.4 2.9z" fill="#ffc531"/></svg>
           <span class="s-txt"><span class="s-small"><?php echo PLAY_APP_IS_TESTING ? 'Early access on' : 'Get it on'; ?></span><span class="s-big">Google Play</span></span>
         </a>
         <?php if (PLAY_APP_IS_TESTING): ?>
           <a class="store-link" href="<?php echo PAGE_BASE; ?>/mobile-app#early-access">Request early access &rarr;</a>
         <?php else: ?>
-          <span class="store-note">free download &middot; works on Android 8 and up</span>
+          <span class="store-note">free download &middot; works on Android <?php echo PLAY_APP_MIN_ANDROID; ?> and up</span>
         <?php endif; ?>
       </div>
     </div>

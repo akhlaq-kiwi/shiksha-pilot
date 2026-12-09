@@ -1,58 +1,5 @@
 <?php
-session_start();
 require_once __DIR__ . '/includes/config.php';
-
-// --- Early-access sign-up -------------------------------------------------
-// Play internal testing has no self-serve join: a person can only install
-// once their Google account is on the tester list, which is a manual step in
-// the Play Console. This form is the queue for that step.
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
-$eaErrors  = [];
-$eaSuccess = false;
-$eaValues  = ['email' => '', 'phone' => '', 'name' => '', 'school' => ''];
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form'] ?? '') === 'early_access') {
-    $eaValues['email']  = trim($_POST['email'] ?? '');
-    $eaValues['phone']  = trim($_POST['phone'] ?? '');
-    $eaValues['name']   = trim($_POST['name'] ?? '');
-    $eaValues['school'] = trim($_POST['school'] ?? '');
-    $honeypot           = trim($_POST['website'] ?? ''); // hidden — real users never fill this in
-    $submittedToken     = $_POST['csrf_token'] ?? '';
-
-    if (!hash_equals($_SESSION['csrf_token'], $submittedToken)) {
-        $eaErrors['form'] = 'Your session expired — please try again.';
-    } elseif ($honeypot !== '') {
-        // Silently succeed without storing anything — don't tip off bots.
-        $eaSuccess = true;
-    } else {
-        if ($eaValues['email'] === '' || !filter_var($eaValues['email'], FILTER_VALIDATE_EMAIL)) {
-            $eaErrors['email'] = 'Please enter a valid email address.';
-        }
-        $eaPhone = normalise_phone($eaValues['phone']);
-        if ($eaValues['phone'] === '') {
-            $eaErrors['phone'] = 'Please enter your phone number.';
-        } elseif ($eaPhone === null) {
-            $eaErrors['phone'] = 'Please enter a 10-digit mobile number.';
-        } else {
-            // Store the normalised digits, not whatever spelling was typed.
-            $eaValues['phone'] = $eaPhone;
-        }
-    }
-
-    if (!$eaSuccess && empty($eaErrors)) {
-        try {
-            save_early_access_request($eaValues);
-            $eaSuccess = true;
-            unset($_SESSION['csrf_token']);
-        } catch (PDOException $e) {
-            error_log('early_access_requests insert failed: ' . $e->getMessage());
-            $eaErrors['form'] = 'Something went wrong saving your request — please try again, or email us at ' . CONTACT_EMAIL . '.';
-        }
-    }
-}
 
 $pageTitle       = 'Android App — Attendance, Fees & Report Cards on the Go';
 $pageDescription = 'The Shiksha Pilot Android app lets teachers mark attendance from the classroom and parents track fees, leave requests and report cards from their phone.';
@@ -60,12 +7,24 @@ $pagePath        = '/mobile-app';
 
 $faqs = [
     ['q' => 'Is the app free to download?', 'a' => 'Yes — the Android app is a free download. Your school\'s existing Shiksha Pilot login works on both the app and the web portal.'],
+    ['q' => 'Where do I download it?', 'a' => 'From the Google Play Store — search for "ShikshaPilot" or use the Get it on Google Play button on this page. It works on Android ' . PLAY_APP_MIN_ANDROID . ' and up.'],
+    ['q' => 'How do I log in?', 'a' => 'Use the same login your school gave you for the Shiksha Pilot web portal. The app does not have a separate sign-up: if you don\'t have a login yet, ask your school office.'],
     ['q' => 'Is there an iOS version?', 'a' => 'Not yet. The app is currently Android-only; get in touch if iOS availability would change your decision.'],
     ['q' => 'What can I do in the app that I can\'t do on the web?', 'a' => 'The app is built for on-the-go moments — marking attendance between periods, getting a push-style alert the moment a fee reminder or leave request needs attention, and downloading a report card or salary slip as a PDF straight to your phone.'],
     ['q' => 'Does it work without an internet connection?', 'a' => 'You need a connection to sync attendance, marks and fee data with the school\'s records — the app is not designed for fully offline use.'],
 ];
 
 $pageJsonLd = [[
+    '@context' => 'https://schema.org',
+    '@type' => 'MobileApplication',
+    'name' => 'ShikshaPilot',
+    'operatingSystem' => 'Android ' . PLAY_APP_MIN_ANDROID . '+',
+    'applicationCategory' => 'EducationalApplication',
+    'downloadUrl' => PLAY_APP_URL,
+    'installUrl' => PLAY_APP_URL,
+    'offers' => ['@type' => 'Offer', 'price' => '0', 'priceCurrency' => 'INR'],
+    'publisher' => ['@type' => 'Organization', 'name' => SITE_NAME],
+], [
     '@context' => 'https://schema.org',
     '@type' => 'FAQPage',
     'mainEntity' => array_map(function ($f) {
@@ -88,14 +47,14 @@ require_once __DIR__ . '/includes/header.php';
       <h1>School, in your pocket.</h1>
       <p class="hero-sub">Mark attendance from the classroom, not the staffroom. Check fee dues and report cards from home, not from a phone call to the office.</p>
       <div class="store-row">
-        <a class="store-btn" href="<?php echo PLAY_APP_URL; ?>" rel="nofollow noopener" target="_blank">
+        <a class="store-btn" href="<?php echo PLAY_APP_URL; ?>" rel="noopener" target="_blank">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 3.5v17l12-8.5-12-8.5z" fill="#fff"/><path d="M4 3.5l12 8.5-4 2.9L4 3.5z" fill="#4fc3ff"/><path d="M4 20.5l8-5.6 4 2.9-12 2.7z" fill="#ff6b4a"/><path d="M12 12l4-2.9 3.4 2.9-3.4 2.9z" fill="#ffc531"/></svg>
           <span class="s-txt"><span class="s-small"><?php echo PLAY_APP_IS_TESTING ? 'Early access on' : 'Get it on'; ?></span><span class="s-big">Google Play</span></span>
         </a>
         <?php if (PLAY_APP_IS_TESTING): ?>
-          <a class="store-link" href="#early-access">Request early access &darr;</a>
+          <a class="store-link" href="#get-started">How to get access &darr;</a>
         <?php else: ?>
-          <span class="store-note">free download &middot; Android 8 and up</span>
+          <span class="store-note">free download &middot; Android <?php echo PLAY_APP_MIN_ANDROID; ?> and up</span>
         <?php endif; ?>
       </div>
     </div>
@@ -164,58 +123,18 @@ require_once __DIR__ . '/includes/header.php';
   </div>
 </section>
 
-<section id="early-access">
+<section id="get-started">
+  <!-- Old early-access emails link to #early-access; keep the anchor working. -->
+  <span id="early-access"></span>
   <div class="wrap content-block">
-    <span class="tag">early access</span>
-    <h2>Want to try the app now?</h2>
-    <p>The Android app is in <strong>invite-only testing</strong> while we finish it off. Leave your email and we'll add you to the tester list &mdash; you'll get a Play Store link once you're in.</p>
-
-    <?php if ($eaSuccess): ?>
-      <div class="form-card" role="status">
-        <h3 style="margin-top:0">You're on the list.</h3>
-        <p style="margin-bottom:0">We'll add you to the tester list and email you the Play Store link. It usually takes a day or two &mdash; there's a manual step on our side.</p>
-      </div>
-    <?php else: ?>
-      <form class="form-card" method="post" action="<?php echo PAGE_BASE; ?>/mobile-app#early-access" novalidate>
-        <input type="hidden" name="form" value="early_access">
-        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES); ?>">
-
-        <?php if (!empty($eaErrors['form'])): ?>
-          <p class="form-error" role="alert"><?php echo htmlspecialchars($eaErrors['form'], ENT_QUOTES); ?></p>
-        <?php endif; ?>
-
-        <div style="position:absolute; left:-9999px;" aria-hidden="true">
-          <label for="ea-website">Leave this field blank</label>
-          <input type="text" id="ea-website" name="website" tabindex="-1" autocomplete="off">
-        </div>
-
-        <div class="form-row">
-          <label for="ea-email">Google account email</label>
-          <input type="email" id="ea-email" name="email" value="<?php echo htmlspecialchars($eaValues['email'], ENT_QUOTES); ?>" required autocomplete="email" placeholder="you@gmail.com" aria-describedby="ea-email-hint ea-email-err">
-          <p id="ea-email-hint" style="font-size:.85rem; opacity:.75; margin:.4rem 0 0;">Play testing only works with a Google account &mdash; give us the one you use on your Android phone, or we won't be able to add you.</p>
-          <?php if (!empty($eaErrors['email'])): ?><p class="form-error" id="ea-email-err"><?php echo htmlspecialchars($eaErrors['email'], ENT_QUOTES); ?></p><?php endif; ?>
-        </div>
-
-        <div class="form-row">
-          <label for="ea-phone">Phone number</label>
-          <input type="tel" id="ea-phone" name="phone" value="<?php echo htmlspecialchars($eaValues['phone'], ENT_QUOTES); ?>" required autocomplete="tel" inputmode="numeric" maxlength="18" placeholder="98765 43210" aria-describedby="ea-phone-hint ea-phone-err">
-          <p id="ea-phone-hint" style="font-size:.85rem; opacity:.75; margin:.4rem 0 0;">10-digit mobile number. So we can reach you if the email above turns out not to be a Google account &mdash; we can't add it to the tester list if it isn't.</p>
-          <?php if (!empty($eaErrors['phone'])): ?><p class="form-error" id="ea-phone-err"><?php echo htmlspecialchars($eaErrors['phone'], ENT_QUOTES); ?></p><?php endif; ?>
-        </div>
-
-        <div class="form-row">
-          <label for="ea-name">Your name <span style="font-weight:400;">(optional)</span></label>
-          <input type="text" id="ea-name" name="name" value="<?php echo htmlspecialchars($eaValues['name'], ENT_QUOTES); ?>" autocomplete="name">
-        </div>
-
-        <div class="form-row">
-          <label for="ea-school">Your school <span style="font-weight:400;">(optional)</span></label>
-          <input type="text" id="ea-school" name="school" value="<?php echo htmlspecialchars($eaValues['school'], ENT_QUOTES); ?>" autocomplete="organization">
-        </div>
-
-        <button class="btn btn-coral" type="submit">Request early access</button>
-      </form>
-    <?php endif; ?>
+    <span class="tag">now on Google Play</span>
+    <h2>Get started in three steps.</h2>
+    <ol>
+      <li><strong>Install</strong> ShikshaPilot from the <a href="<?php echo PLAY_APP_URL; ?>" rel="noopener" target="_blank">Google Play Store</a> &mdash; it's free.</li>
+      <li><strong>Log in</strong> with the same login your school gave you for the Shiksha Pilot web portal.</li>
+      <li><strong>That's it.</strong> Teachers see their classes and attendance; parents see their child's fees, leave requests and report cards.</li>
+    </ol>
+    <p>No login yet? Ask your school office &mdash; accounts are created by the school, not in the app. If your school isn't on Shiksha Pilot yet, <a href="<?php echo PAGE_BASE; ?>/contact">book a demo</a>.</p>
   </div>
 </section>
 
