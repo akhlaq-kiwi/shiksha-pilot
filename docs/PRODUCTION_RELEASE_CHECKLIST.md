@@ -126,9 +126,10 @@ Covered by deployment step D3 (backup).
 - These won't re-run in prod. The only one that matters is the `additional_fee_payment_history.academic_year_id` column added to 023. Prod code already uses it, and `SchoolAdminService` self-heals it at runtime. Confirm with pre-flight query P4.
 - **Follow-up (optional):** stop editing applied migrations; add new numbered ones instead.
 
-### [ ] W4. No automatic rollback in the deploy workflow
-- The workflow deletes `api_old` **before** running migrations. A migration failure leaves new code running on a half-migrated DB.
-- **Optional fix:** run `migrate.php` from staging before the swap, or keep `api_old` until migrations succeed.
+### [x] W4. No automatic rollback in the deploy workflow
+- Was: the workflow deleted `api_old` **before** running migrations, so a migration failure left nothing to roll back to.
+- Fixed (production only): the previous backend is kept in `api_old/` until the next deploy, with a deny-all `.htaccess` so the old (forgeable-token) code is not reachable from the web. Deny rule tested on Hostinger: 403 for files, folder and API paths.
+- Decided 2026-12-09: no side-by-side `api_v1`. Installed apps keep using `/api` (no routes removed: 296 old routes all present, 70 added); they only have to log in again once (B5).
 
 ### [ ] W5. Android: new `RECORD_AUDIO` permission + lint disabled
 - Play Console may need an updated permissions / data-safety declaration.
@@ -214,6 +215,11 @@ Actions → **Build Android**, build number **> last uploaded to Play** (pubspec
 ---
 
 ## ↩️ Rollback plan
-1. Re-run **Deploy to Production** from previous master commit `19bbf5d`.
+1. Fast code rollback (seconds), on the server:
+   ```bash
+   cd ~/domains/app.shikshapilot.com/public_html
+   mv api api_failed && mv api_old api && mv api/.htaccess.orig api/.htaccess
+   ```
+   (`api_old/.htaccess` is the deploy's deny-all file; the real one is kept as `.htaccess.orig`.) Or re-run **Deploy to Production** from previous master commit `19bbf5d`.
 2. Restore the D3 DB dump. The migrations can't be undone, so the old code alone isn't enough.
 3. Restore `api/public/uploads` if affected.
