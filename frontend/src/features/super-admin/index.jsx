@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Building2, CreditCard, Settings, AlertCircle, Inbox, Smartphone } from 'lucide-react';
+import { LayoutDashboard, Building2, CreditCard, Settings, AlertCircle, Inbox, Smartphone, DatabaseBackup, TabletSmartphone } from 'lucide-react';
 import { platformService } from '../../common/services/platformService';
 import AppSidebar from '../../common/components/AppSidebar';
 import { useToast } from '../../common/components/Toast';
@@ -15,6 +15,8 @@ import SchoolHistoryPage from './pages/SchoolHistoryPage';
 import ReportCardTemplatesPage from './pages/ReportCardTemplatesPage';
 import WebsiteLeadsPage from './pages/WebsiteLeadsPage';
 import EarlyAccessPage from './pages/EarlyAccessPage';
+import BackupsPage from './pages/BackupsPage';
+import AppVersionPage from './pages/AppVersionPage';
 import CreateSchoolDialog from './components/CreateSchoolDialog';
 
 const NAV = [
@@ -24,6 +26,8 @@ const NAV = [
   { path: '/super-admin/report-card-templates', label: 'Report Cards', icon: Settings },
   { path: '/super-admin/website-leads', label: 'Website Leads', icon: Inbox },
   { path: '/super-admin/early-access', label: 'Early Access', icon: Smartphone },
+  { path: '/super-admin/backups', label: 'Backups', icon: DatabaseBackup },
+  { path: '/super-admin/app-version', label: 'App Version', icon: TabletSmartphone },
 ];
 
 export default function SuperAdminPortal() {
@@ -204,7 +208,7 @@ export default function SuperAdminPortal() {
       />
 
       {/* Main content */}
-      <div className="flex-1 min-w-0 p-6 md:p-8 max-w-7xl mx-auto w-full">
+      <div className="flex-1 min-w-0 p-3.5 sm:p-6 md:p-8 max-w-7xl mx-auto w-full">
         {error && (
           <div className="mb-6 p-4 bg-red-500/10 border border-red-500/20 text-red-600 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-2">
             <AlertCircle className="h-4 w-4 flex-shrink-0" />
@@ -254,6 +258,8 @@ export default function SuperAdminPortal() {
           <Route path="early-access" element={
             <EarlyAccessPage />
           } />
+          <Route path="backups" element={<BackupsPage />} />
+          <Route path="app-version" element={<AppVersionPage />} />
           <Route path="*" element={<Navigate to="/super-admin" replace />} />
         </Routes>
       </div>

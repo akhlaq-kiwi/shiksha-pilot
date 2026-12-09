@@ -9,14 +9,54 @@ use App\Shared\BaseRepository;
 class AuthRepository extends BaseRepository
 {
     protected string $table = 'users';
+    private bool $appLockSchemaEnsured = false;
+
+    /**
+     * Ensure account-level App Lock columns exist on the users table.
+     */
+    public function ensureAppLockSchema(): void
+    {
+        if ($this->appLockSchemaEnsured) {
+            return;
+        }
+        try {
+            $stmtEnabled = $this->pdo->query("SHOW COLUMNS FROM users LIKE 'app_lock_enabled'");
+            if ($stmtEnabled !== false && $stmtEnabled->rowCount() === 0) {
+                $this->pdo->exec("ALTER TABLE users ADD COLUMN app_lock_enabled TINYINT(1) NOT NULL DEFAULT 0");
+            }
+            $stmtHash = $this->pdo->query("SHOW COLUMNS FROM users LIKE 'app_lock_pin_hash'");
+            if ($stmtHash !== false && $stmtHash->rowCount() === 0) {
+                $this->pdo->exec("ALTER TABLE users ADD COLUMN app_lock_pin_hash VARCHAR(255) NULL DEFAULT NULL");
+            }
+            $this->pdo->exec("
+                CREATE TABLE IF NOT EXISTS `app_lock_otps` (
+                    `id` INT AUTO_INCREMENT PRIMARY KEY,
+                    `school_id` INT NULL,
+                    `user_id` INT NOT NULL,
+                    `email` VARCHAR(255) NOT NULL,
+                    `otp_code` VARCHAR(10) NOT NULL,
+                    `attempts` INT DEFAULT 0,
+                    `is_used` TINYINT(1) DEFAULT 0,
+                    `expires_at` DATETIME NOT NULL,
+                    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX `idx_alo_user` (`user_id`, `otp_code`, `is_used`, `expires_at`),
+                    INDEX `idx_alo_email` (`email`, `otp_code`, `is_used`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            ");
+        } catch (\Throwable $e) {
+            // Ignore if columns already exist or schema cannot be inspected in restricted mode
+        }
+        $this->appLockSchemaEnsured = true;
+    }
 
     /**
      * Find a user row by phone number, or return null when not found.
      */
     public function findByPhone(string $phone): ?array
     {
+        $this->ensureAppLockSchema();
         $stmt = $this->pdo->prepare(
-            "SELECT u.*, s.portal_theme AS school_portal_theme, s.status AS school_status, s.name AS school_name, st.photo_path AS staff_photo_path
+            "SELECT u.*, s.portal_theme AS school_portal_theme, s.status AS school_status, s.name AS school_name, s.logo_path AS school_logo_path, st.photo_path AS staff_photo_path
                FROM users u
                LEFT JOIN schools s ON s.id = u.school_id
                LEFT JOIN staff st ON st.phone = u.phone AND st.school_id = u.school_id
@@ -52,7 +92,7 @@ class AuthRepository extends BaseRepository
             if (!empty($candidatePhones)) {
                 $inPlaceholders = implode(',', array_fill(0, count($candidatePhones), '?'));
                 $stmtAlt = $this->pdo->prepare(
-                    "SELECT u.*, s.portal_theme AS school_portal_theme, s.status AS school_status, s.name AS school_name, st.photo_path AS staff_photo_path
+                    "SELECT u.*, s.portal_theme AS school_portal_theme, s.status AS school_status, s.name AS school_name, s.logo_path AS school_logo_path, st.photo_path AS staff_photo_path
                        FROM users u
                        LEFT JOIN schools s ON s.id = u.school_id
                        LEFT JOIN staff st ON st.phone = u.phone AND st.school_id = u.school_id
@@ -76,8 +116,9 @@ class AuthRepository extends BaseRepository
      */
     public function findById(string|int $id): ?array
     {
+        $this->ensureAppLockSchema();
         $stmt = $this->pdo->prepare(
-            "SELECT u.*, s.portal_theme AS school_portal_theme, s.status AS school_status, s.name AS school_name, st.photo_path AS staff_photo_path
+            "SELECT u.*, s.portal_theme AS school_portal_theme, s.status AS school_status, s.name AS school_name, s.logo_path AS school_logo_path, st.photo_path AS staff_photo_path
                FROM users u
                LEFT JOIN schools s ON s.id = u.school_id
                LEFT JOIN staff st ON st.phone = u.phone AND st.school_id = u.school_id
@@ -112,6 +153,30 @@ class AuthRepository extends BaseRepository
             'plain_password'        => $newPassword,
             'force_password_change' => 0,
         ]);
+    }
+
+    /**
+     * Persist account-level App Lock state and hashed 4-digit PIN.
+     */
+    public function setAppLock(int $userId, string $pinHash): void
+    {
+        $this->ensureAppLockSchema();
+        $this->update($userId, [
+            'app_lock_enabled'  => 1,
+            'app_lock_pin_hash' => $pinHash,
+        ]);
+    }
+
+    /**
+     * Disable account-level App Lock and clear stored PIN hash.
+     */
+    public function disableAppLock(int $userId): void
+    {
+        $this->ensureAppLockSchema();
+        $stmt = $this->pdo->prepare(
+            "UPDATE users SET app_lock_enabled = 0, app_lock_pin_hash = NULL WHERE id = :id"
+        );
+        $stmt->execute([':id' => $userId]);
     }
 
     // ---------------------------------------------------------------------

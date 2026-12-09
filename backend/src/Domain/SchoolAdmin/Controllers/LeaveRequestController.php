@@ -43,10 +43,20 @@ class LeaveRequestController extends BaseController
         return $this->success($response, $data, 'Leave request submitted successfully.');
     }
 
+    public function getDisabledDates(Request $request, Response $response): Response
+    {
+        $user = $this->authenticate($request);
+        $params = $request->getQueryParams();
+
+        $data = $this->service->getDisabledDates($user, $params);
+
+        return $this->success($response, $data);
+    }
+
     public function updateLeaveStatus(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER']);
+        $this->requireRole($user, ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER', 'PRINCIPAL']);
 
         $id = (int)$args['id'];
         $body = RequestParser::body($request);

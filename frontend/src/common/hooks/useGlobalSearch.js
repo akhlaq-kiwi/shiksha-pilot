@@ -41,16 +41,17 @@ export function useGlobalSearch(role, navigate) {
   const cache = useRef(null);
 
   const destinations = useMemo(() => {
+    const isAdminOrStaff = role === 'SCHOOL_ADMIN' || role === 'TEACHER' || role === 'PRINCIPAL' || role === 'STAFF';
     const list =
       role === 'SUPER_ADMIN' ? SUPER_ADMIN_DESTINATIONS
-      : role === 'SCHOOL_ADMIN' || role === 'TEACHER' ? ADMIN_DESTINATIONS
+      : isAdminOrStaff ? ADMIN_DESTINATIONS
       : [];
     return list.map((d) => ({ ...d, onSelect: () => navigate(d.path) }));
   }, [role, navigate]);
 
   /** Students / teachers / classes, matched by name, roll number or code. */
   const searchRecords = useCallback(async (query) => {
-    if (role !== 'SCHOOL_ADMIN' && role !== 'TEACHER') return [];
+    if (role !== 'SCHOOL_ADMIN' && role !== 'TEACHER' && role !== 'PRINCIPAL' && role !== 'STAFF') return [];
 
     if (!cache.current) {
       cache.current = Promise.all([

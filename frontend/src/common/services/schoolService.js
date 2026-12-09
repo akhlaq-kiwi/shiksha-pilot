@@ -69,8 +69,22 @@ export const schoolService = {
     return apiClient.post(`/api/school/staff/${teacherId}/request-principal-otp`, { action });
   },
 
-  assignPrincipalRole(teacherId, otpCode, action = 'assign') {
-    return apiClient.post(`/api/school/staff/${teacherId}/assign-principal`, { otp_code: otpCode, action });
+  assignPrincipalRole(teacherId, otpCode = null, action = 'assign') {
+    return apiClient.post(`/api/school/staff/${teacherId}/assign-principal`, {
+      action,
+      ...(otpCode ? { otp_code: otpCode } : {})
+    });
+  },
+
+  requestFeeCollectorOtp(teacherId, action = 'assign') {
+    return apiClient.post(`/api/school/staff/${teacherId}/request-fee-collector-otp`, { action });
+  },
+
+  assignFeeCollectorRole(teacherId, otpCode = null, action = 'assign') {
+    return apiClient.post(`/api/school/staff/${teacherId}/assign-fee-collector`, {
+      action,
+      ...(otpCode ? { otp_code: otpCode } : {})
+    });
   },
 
   getAvailableStaff() {
@@ -260,7 +274,7 @@ export const schoolService = {
   },
 
   getGradeConfigurations() {
-    return apiClient.get('/api/school/grade-configurations');
+    return apiClient.get('/api/school/grade-configurations', { cache: 'no-store' });
   },
 
   saveGradeConfigurations(data) {
@@ -292,7 +306,7 @@ export const schoolService = {
   },
 
   getSchoolProfile() {
-    return apiClient.get('/api/school/profile');
+    return apiClient.get('/api/school/profile', { cache: 'no-store' });
   },
 
   getActivePlans() {
@@ -457,6 +471,14 @@ export const schoolService = {
     return apiClient.post('/api/school/additional-fees/types', data);
   },
 
+  getAdmissionFee() {
+    return apiClient.get('/api/school/admission-fees');
+  },
+
+  createAdmissionFee(data) {
+    return apiClient.post('/api/school/admission-fees', data);
+  },
+
   createAnnualFee(data) {
     return apiClient.post('/api/school/annual-fees', data);
   },
@@ -569,6 +591,10 @@ export const schoolService = {
     return apiClient.post('/api/school/leave-requests', data);
   },
 
+  getLeaveDisabledDates(params = {}) {
+    return apiClient.get(buildUrl('/api/school/leave-requests/disabled-dates', params));
+  },
+
   updateLeaveRequestStatus(id, data) {
     return apiClient.put(`/api/school/leave-requests/${id}/status`, data);
   },
@@ -665,6 +691,18 @@ export const schoolService = {
 
   revertAdditionalFeePayment(id, otpCode) {
     return apiClient.post(`/api/school/additional-fees/payments/${id}/revert`, { otp_code: otpCode });
+  },
+
+  getDiscountSettings() {
+    return apiClient.get('/api/school/discount/settings');
+  },
+
+  getDiscountRequests(params = {}) {
+    return apiClient.get(buildUrl('/api/school/discount-requests', params));
+  },
+
+  createDiscountRequest(data) {
+    return apiClient.post('/api/school/discount-requests', data);
   }
 };
 

@@ -1,17 +1,21 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:school_hub/services/exam_service.dart';
 import 'package:school_hub/screens/exam_detail_screen.dart';
+import 'package:school_hub/services/http_service.dart' as http;
 
 class ExamListScreen extends StatefulWidget {
   final ExamService examService;
   final String userRole;
   final int? selectedStudentId;
+  final bool isPrincipal;
 
   const ExamListScreen({
     Key? key,
     required this.examService,
     required this.userRole,
     this.selectedStudentId,
+    this.isPrincipal = false,
   }) : super(key: key);
 
   @override
@@ -28,7 +32,40 @@ class _ExamListScreenState extends State<ExamListScreen> {
   @override
   void initState() {
     super.initState();
+    _markExamsNotificationsRead();
     _loadExams();
+  }
+
+  Future<void> _markExamsNotificationsRead() async {
+    try {
+      final roleUpper = widget.userRole.toUpperCase();
+      final bool isSchoolStaff = (roleUpper == 'TEACHER' ||
+          roleUpper == 'PRINCIPAL' ||
+          roleUpper == 'SCHOOL_ADMIN' ||
+          roleUpper == 'SUPER_ADMIN');
+      final String path = isSchoolStaff
+          ? ((roleUpper == 'SCHOOL_ADMIN' || roleUpper == 'SUPER_ADMIN')
+              ? '/api/school/notifications/0/read'
+              : '/api/teacher/notifications/0/read')
+          : '/api/student/notifications/0/read';
+
+      final uri = Uri.parse('${widget.examService.baseUrl}$path').replace(
+        queryParameters: (!isSchoolStaff && widget.selectedStudentId != null)
+            ? {'student_id': widget.selectedStudentId.toString()}
+            : null,
+      );
+      final headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${widget.examService.token}',
+        if (!isSchoolStaff && widget.selectedStudentId != null) 'X-Student-Id': widget.selectedStudentId.toString(),
+      };
+
+      await http.post(
+        uri,
+        headers: headers,
+        body: json.encode({'module': 'exams'}),
+      );
+    } catch (_) {}
   }
 
   Future<void> _loadExams() async {
@@ -38,7 +75,7 @@ class _ExamListScreenState extends State<ExamListScreen> {
     });
 
     try {
-      if (widget.userRole == 'TEACHER') {
+      if (widget.userRole == 'TEACHER' || widget.userRole == 'PRINCIPAL') {
         final assigned = await widget.examService.getTeacherAssignedClasses();
         _assignedClasses = assigned;
 
@@ -106,7 +143,7 @@ class _ExamListScreenState extends State<ExamListScreen> {
   Color _getStatusColor(String status) {
     switch (status.toUpperCase()) {
       case 'UPCOMING':
-        return Colors.indigo.shade600;
+        return const Color(0xFF0F766E);
       case 'CURRENT':
         return Colors.green.shade600;
       case 'COMPLETED':
@@ -118,7 +155,7 @@ class _ExamListScreenState extends State<ExamListScreen> {
   Color _getStatusBgColor(String status) {
     switch (status.toUpperCase()) {
       case 'UPCOMING':
-        return Colors.indigo.shade50;
+        return const Color(0xFFF0FDFA);
       case 'CURRENT':
         return Colors.green.shade50;
       case 'COMPLETED':
@@ -194,7 +231,7 @@ class _ExamListScreenState extends State<ExamListScreen> {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.indigo.shade100, width: 1.2),
+            border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withOpacity(0.04),
@@ -221,12 +258,12 @@ class _ExamListScreenState extends State<ExamListScreen> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.indigo.shade50,
+                        color: const Color(0xFFFEF3C7),
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: Icon(
+                      child: const Icon(
                         Icons.class_rounded,
-                        color: Colors.indigo.shade800,
+                        color: Color(0xFFD97706),
                         size: 28,
                       ),
                     ),
@@ -255,9 +292,9 @@ class _ExamListScreenState extends State<ExamListScreen> {
                         ],
                       ),
                     ),
-                    Icon(
+                    const Icon(
                       Icons.chevron_right_rounded,
-                      color: Colors.indigo.shade600,
+                      color: Color(0xFF94A3B8),
                       size: 26,
                     ),
                   ],
@@ -282,24 +319,53 @@ class _ExamListScreenState extends State<ExamListScreen> {
         : '';
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: const Color(0xFFFBF8F2),
       appBar: AppBar(
-        title: Text(
-          widget.userRole == 'TEACHER' && _assignedClasses.length > 1 && _selectedClass == null
-              ? 'Select Class'
-              : 'Examinations',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 20,
-            color: Colors.white,
+        backgroundColor: Colors.white,
+        elevation: 0,
+        centerTitle: false,
+        titleSpacing: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF1E293B), size: 18),
+          onPressed: () {
+            if (_selectedClass != null && _assignedClasses.length > 1) {
+              setState(() {
+                _selectedClass = null;
+                _exams = [];
+              });
+            } else {
+              Navigator.pop(context);
+            }
+          },
+        ),
+        title: Padding(
+          padding: const EdgeInsets.only(top: 4.0),
+          child: Text(
+            (widget.userRole == 'TEACHER' || widget.userRole == 'PRINCIPAL') && _assignedClasses.length > 1 && _selectedClass == null
+                ? 'SELECT CLASS'
+                : 'EXAMINATIONS',
+            style: const TextStyle(
+              color: Color(0xFF0F172A),
+              fontWeight: FontWeight.w900,
+              fontSize: 16,
+              letterSpacing: 0.6,
+            ),
           ),
         ),
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: Colors.indigo.shade800,
-        iconTheme: const IconThemeData(color: Colors.white),
+        iconTheme: const IconThemeData(color: Color(0xFF1E293B)),
       ),
-      body: RefreshIndicator(
+      body: PopScope(
+        canPop: _selectedClass == null || _assignedClasses.length <= 1,
+        onPopInvokedWithResult: (didPop, result) {
+          if (didPop) return;
+          if (_selectedClass != null && _assignedClasses.length > 1) {
+            setState(() {
+              _selectedClass = null;
+              _exams = [];
+            });
+          }
+        },
+        child: RefreshIndicator(
         onRefresh: _loadExams,
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
@@ -323,8 +389,11 @@ class _ExamListScreenState extends State<ExamListScreen> {
                               ElevatedButton(
                                 onPressed: _loadExams,
                                 style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.indigo.shade700,
+                                  backgroundColor: const Color(0xFF0F766E),
                                   foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
                                 ),
                                 child: const Text('Try Again'),
                               ),
@@ -332,28 +401,33 @@ class _ExamListScreenState extends State<ExamListScreen> {
                           ),
                         ),
                       )
-                : widget.userRole == 'TEACHER' && _assignedClasses.length > 1 && _selectedClass == null
+                : (widget.userRole == 'TEACHER' || widget.userRole == 'PRINCIPAL') && _assignedClasses.length > 1 && _selectedClass == null
                     ? _buildClassSelectionList()
                     : Column(
                         children: [
-                          if (widget.userRole == 'TEACHER' && _assignedClasses.length > 1 && _selectedClass != null)
+                          if ((widget.userRole == 'TEACHER' || widget.userRole == 'PRINCIPAL') && _assignedClasses.length > 1 && _selectedClass != null)
                             Container(
                               width: double.infinity,
-                              color: Colors.indigo.shade50,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFFFFBEB),
+                                border: Border(
+                                  bottom: BorderSide(color: Color(0xFFFDE68A), width: 1),
+                                ),
+                              ),
                               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                               child: Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
                                   Row(
                                     children: [
-                                      Icon(Icons.school_rounded, size: 18, color: Colors.indigo.shade800),
+                                      const Icon(Icons.school_rounded, size: 18, color: Color(0xFFD97706)),
                                       const SizedBox(width: 8),
                                       Text(
                                         'Class: $selectedClassName',
-                                        style: TextStyle(
+                                        style: const TextStyle(
                                           fontWeight: FontWeight.bold,
                                           fontSize: 14,
-                                          color: Colors.indigo.shade900,
+                                          color: Color(0xFFD97706),
                                         ),
                                       ),
                                     ],
@@ -370,12 +444,12 @@ class _ExamListScreenState extends State<ExamListScreen> {
                                       minimumSize: Size.zero,
                                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                     ),
-                                    child: Text(
+                                    child: const Text(
                                       'Change Class',
                                       style: TextStyle(
                                         fontWeight: FontWeight.w800,
                                         fontSize: 13,
-                                        color: Colors.indigo.shade700,
+                                        color: Color(0xFFD97706),
                                       ),
                                     ),
                                   ),
@@ -418,7 +492,7 @@ class _ExamListScreenState extends State<ExamListScreen> {
                                             decoration: BoxDecoration(
                                               color: Colors.white,
                                               borderRadius: BorderRadius.circular(16),
-                                              border: Border.all(color: Colors.indigo.shade100, width: 1.2),
+                                              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
                                               boxShadow: [
                                                 BoxShadow(
                                                   color: Colors.black.withOpacity(0.04),
@@ -432,8 +506,8 @@ class _ExamListScreenState extends State<ExamListScreen> {
                                               borderRadius: BorderRadius.circular(16),
                                               child: InkWell(
                                                 borderRadius: BorderRadius.circular(16),
-                                                onTap: () {
-                                                  Navigator.push(
+                                                onTap: () async {
+                                                  await Navigator.push(
                                                     context,
                                                     MaterialPageRoute(
                                                       builder: (context) => TermSubTestsScreen(
@@ -447,6 +521,7 @@ class _ExamListScreenState extends State<ExamListScreen> {
                                                       ),
                                                     ),
                                                   );
+                                                  _loadExams();
                                                 },
                                                 child: Padding(
                                                   padding: const EdgeInsets.all(20.0),
@@ -455,46 +530,30 @@ class _ExamListScreenState extends State<ExamListScreen> {
                                                       Container(
                                                         padding: const EdgeInsets.all(14),
                                                         decoration: BoxDecoration(
-                                                          color: Colors.indigo.shade50,
+                                                          color: const Color(0xFFFEF3C7),
                                                           borderRadius: BorderRadius.circular(14),
                                                         ),
-                                                        child: Icon(
+                                                        child: const Icon(
                                                           Icons.assignment_rounded,
-                                                          color: Colors.indigo.shade800,
+                                                          color: Color(0xFFD97706),
                                                           size: 28,
                                                         ),
                                                       ),
                                                       const SizedBox(width: 16),
                                                       Expanded(
-                                                        child: Column(
-                                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                                          children: [
-                                                            Text(
-                                                              termName,
-                                                              style: const TextStyle(
-                                                                fontSize: 17,
-                                                                fontWeight: FontWeight.w800,
-                                                                color: Colors.black87,
-                                                                letterSpacing: 0.2,
-                                                              ),
-                                                            ),
-                                                            if (termDesc.isNotEmpty) ...[
-                                                              const SizedBox(height: 4),
-                                                              Text(
-                                                                termDesc,
-                                                                style: TextStyle(
-                                                                  fontSize: 13,
-                                                                  color: Colors.grey.shade600,
-                                                                  fontWeight: FontWeight.w500,
-                                                                ),
-                                                              ),
-                                                            ],
-                                                          ],
+                                                        child: Text(
+                                                          termName,
+                                                          style: const TextStyle(
+                                                            fontSize: 17,
+                                                            fontWeight: FontWeight.w800,
+                                                            color: Color(0xFF0F172A),
+                                                            letterSpacing: 0.2,
+                                                          ),
                                                         ),
                                                       ),
-                                                      Icon(
+                                                      const Icon(
                                                         Icons.chevron_right_rounded,
-                                                        color: Colors.indigo.shade600,
+                                                        color: Color(0xFF94A3B8),
                                                         size: 24,
                                                       ),
                                                     ],
@@ -642,8 +701,9 @@ class _ExamListScreenState extends State<ExamListScreen> {
                           ),
                         ],
                       ),
-      ),
-    );
+          ),
+        ),
+      );
   }
 }
 
@@ -680,47 +740,32 @@ class TermSubTestsScreen extends StatelessWidget {
     }
   }
 
-  Color _getStatusColor(String status) {
-    switch (status.toUpperCase()) {
-      case 'UPCOMING':
-        return Colors.indigo.shade600;
-      case 'CURRENT':
-        return Colors.green.shade600;
-      case 'COMPLETED':
-      default:
-        return Colors.grey.shade600;
-    }
-  }
-
-  Color _getStatusBgColor(String status) {
-    switch (status.toUpperCase()) {
-      case 'UPCOMING':
-        return Colors.indigo.shade50;
-      case 'CURRENT':
-        return Colors.green.shade50;
-      case 'COMPLETED':
-      default:
-        return Colors.grey.shade100;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: const Color(0xFFFBF8F2),
       appBar: AppBar(
-        title: Text(
-          termName,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 18,
-            color: Colors.white,
+        backgroundColor: Colors.white,
+        elevation: 0,
+        centerTitle: false,
+        titleSpacing: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF1E293B), size: 18),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Padding(
+          padding: const EdgeInsets.only(top: 4.0),
+          child: Text(
+            termName.toUpperCase(),
+            style: const TextStyle(
+              color: Color(0xFF0F172A),
+              fontWeight: FontWeight.w900,
+              fontSize: 16,
+              letterSpacing: 0.6,
+            ),
           ),
         ),
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: Colors.indigo.shade800,
-        iconTheme: const IconThemeData(color: Colors.white),
+        iconTheme: const IconThemeData(color: Color(0xFF1E293B)),
       ),
       body: subTests.isEmpty
           ? Center(
@@ -731,32 +776,23 @@ class TermSubTestsScreen extends StatelessWidget {
                   children: [
                     Container(
                       padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Colors.indigo.shade50,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFEF3C7),
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(
+                      child: const Icon(
                         Icons.assignment_late_outlined,
                         size: 64,
-                        color: Colors.indigo.shade400,
+                        color: Color(0xFFD97706),
                       ),
                     ),
                     const SizedBox(height: 24),
-                    Text(
+                    const Text(
                       'No Exams Published Yet',
                       style: TextStyle(
                         fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.grey.shade800,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'No examination or test has been published under $termName by school administration.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey.shade600,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
                       ),
                     ),
                   ],
@@ -771,21 +807,18 @@ class TermSubTestsScreen extends StatelessWidget {
                 final name = test['name'] ?? 'Test';
                 final start = test['start_date'] ?? '';
                 final end = test['end_date'] ?? '';
-                final status = test['status'] ?? 'Upcoming';
-                final maxMarks = test['max_marks'];
-                final statusColor = _getStatusColor(status);
-                final statusBg = _getStatusBgColor(status);
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 16),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.04),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
+                        color: Colors.black.withOpacity(0.03),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
                       ),
                     ],
                   ),
@@ -816,92 +849,64 @@ class TermSubTestsScreen extends StatelessWidget {
                           children: [
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
                                 Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        name,
-                                        style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w800,
-                                          color: Colors.black87,
-                                        ),
-                                      ),
-                                      if (maxMarks != null) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Max Marks: ${maxMarks.toString().replaceAll('.00', '')}',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: Colors.indigo.shade700,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                  child: Text(
+                                    name.toUpperCase(),
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0F172A),
+                                      letterSpacing: 0.3,
+                                    ),
                                   ),
                                 ),
                                 const Icon(
                                   Icons.chevron_right_rounded,
-                                  color: Colors.grey,
+                                  color: Color(0xFF94A3B8),
                                 ),
                               ],
                             ),
                             if (start.isNotEmpty) ...[
                               const SizedBox(height: 12),
                               Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
-                                  Icon(
+                                  const Icon(
                                     Icons.calendar_month_rounded,
                                     size: 16,
-                                    color: Colors.grey.shade500,
+                                    color: Color(0xFFD97706),
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    end.isNotEmpty ? '${_formatDate(start)}  →  ${_formatDate(end)}' : _formatDate(start),
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.grey.shade600,
-                                      fontWeight: FontWeight.bold,
+                                    _formatDate(start),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF475569),
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
+                                  if (end.isNotEmpty) ...[
+                                    const SizedBox(width: 6),
+                                    const Icon(
+                                      Icons.arrow_right_alt_rounded,
+                                      size: 20,
+                                      color: Color(0xFF475569),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _formatDate(end),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: Color(0xFF475569),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ],
-                            const SizedBox(height: 14),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: statusBg,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: statusColor.withOpacity(0.2)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: BoxDecoration(
-                                      color: statusColor,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    status,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                      color: statusColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           ],
                         ),
                       ),

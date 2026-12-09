@@ -1,4 +1,12 @@
 @tailwind base;
+
+@layer base {
+  img, svg {
+    display: inline-block;
+    vertical-align: middle;
+  }
+}
+
 @tailwind components;
 @tailwind utilities;
 
@@ -481,6 +489,18 @@ input[type="date"]:active {
   outline: none !important;
   box-shadow: none !important;
   border-color: var(--border-strong) !important;
+}
+
+/* ============================================================================
+   Mobile-only layout containment (< 768px) — zero effect on laptop/desktop
+   ========================================================================= */
+
+@media (max-width: 767px) {
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
 }
 
 /* ============================================================================

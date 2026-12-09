@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:school_hub/services/http_service.dart' as http;
@@ -8,6 +9,8 @@ import 'package:school_hub/services/notification_helper.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import '../constants/app_colors.dart';
+import '../widgets/test_series_shared.dart';
 
 class AchievementsScreen extends StatefulWidget {
   final String baseUrl;
@@ -27,8 +30,9 @@ class AchievementsScreen extends StatefulWidget {
   State<AchievementsScreen> createState() => _AchievementsScreenState();
 }
 
-class _AchievementsScreenState extends State<AchievementsScreen> with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+class _AchievementsScreenState extends State<AchievementsScreen> {
+  late PageController _pageController;
+  int _tabIndex = 0; // 0: ATTENDANCE, 1: ACADEMIC
 
   bool _isLoading = true;
   String _errorText = '';
@@ -114,7 +118,8 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _pageController = PageController(initialPage: 0);
+    _markAchievementsNotificationsRead();
     _fetchAchievements();
     _searchController.addListener(() {
       setState(() {
@@ -123,9 +128,39 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
     });
   }
 
+  Future<void> _markAchievementsNotificationsRead() async {
+    try {
+      if (widget.token.isEmpty) return;
+      final roleUpper = widget.userRole.toUpperCase();
+      final bool isSchoolAdmin = roleUpper == 'SCHOOL_ADMIN' || roleUpper == 'SUPER_ADMIN';
+      final bool isTeacherOrPrincipal = roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL';
+      final String path = isSchoolAdmin
+          ? '/api/school/notifications/0/read'
+          : (isTeacherOrPrincipal
+              ? '/api/teacher/notifications/0/read'
+              : '/api/student/notifications/0/read');
+      final bool isStudentSide = !isSchoolAdmin && !isTeacherOrPrincipal;
+
+      final uri = Uri.parse('${widget.baseUrl}$path').replace(
+        queryParameters: (isStudentSide && widget.studentId != null)
+            ? {'student_id': widget.studentId.toString()}
+            : null,
+      );
+      await http.post(
+        uri,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ${widget.token}',
+          if (isStudentSide && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+        },
+        body: json.encode({'module': 'achievements'}),
+      );
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
-    _tabController.dispose();
+    _pageController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -173,7 +208,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
       }
     } catch (e) {
       setState(() {
-        _errorText = 'Network error: $e';
+        _errorText = http.formatErrorMessage(e);
         _isLoading = false;
       });
     }
@@ -201,14 +236,66 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
   }
 
   String? _getPhotoUrl(String? rawPhoto) {
-    if (rawPhoto == null || rawPhoto.trim().isEmpty) return null;
-    final photoStr = rawPhoto.trim();
+    if (rawPhoto == null) return null;
+    final photoStr = rawPhoto.trim().replaceAll('\\', '/');
+    if (photoStr.isEmpty ||
+        photoStr == 'null' ||
+        photoStr == '—' ||
+        photoStr == 'undefined') {
+      return null;
+    }
     if (photoStr.startsWith('http://') || photoStr.startsWith('https://')) {
       return photoStr;
     }
-    final base = widget.baseUrl.endsWith('/') ? widget.baseUrl.substring(0, widget.baseUrl.length - 1) : widget.baseUrl;
+    final base = widget.baseUrl.endsWith('/')
+        ? widget.baseUrl.substring(0, widget.baseUrl.length - 1)
+        : widget.baseUrl;
     final path = photoStr.startsWith('/') ? photoStr : '/$photoStr';
     return '$base$path';
+  }
+
+  Future<Uint8List?> _fetchStudentPhotoBytes(String? rawPhoto) async {
+    final fullUrl = _getPhotoUrl(rawPhoto);
+    if (fullUrl == null) return null;
+
+    try {
+      final isLocalHosted = fullUrl.contains('127.0.0.1') ||
+          fullUrl.contains('localhost') ||
+          (widget.baseUrl.isNotEmpty && fullUrl.contains(widget.baseUrl)) ||
+          fullUrl.contains('/uploads/');
+      final res = isLocalHosted
+          ? await http.get(Uri.parse(fullUrl))
+          : await http.getRaw(Uri.parse(fullUrl));
+      if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+        return res.bodyBytes;
+      }
+    } catch (_) {}
+
+    // Fallback via authenticated media proxy (handles private S3 buckets or host mismatches)
+    try {
+      final rawTrimmed = (rawPhoto ?? '').trim();
+      if (rawTrimmed.isNotEmpty) {
+        final base = widget.baseUrl.endsWith('/')
+            ? widget.baseUrl.substring(0, widget.baseUrl.length - 1)
+            : widget.baseUrl;
+        final proxyUri = Uri.parse('$base/api/common/media').replace(
+          queryParameters: {'url': rawTrimmed},
+        );
+        final res = await http.get(proxyUri);
+        if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+          return res.bodyBytes;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final res = await http.getRaw(Uri.parse(fullUrl));
+      if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+        return res.bodyBytes;
+      }
+    } catch (_) {}
+
+    return null;
   }
 
   pw.Widget _buildPdfInitialsAvatar(String initials) {
@@ -255,26 +342,23 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
         ? studentName.trim().split(' ').map((e) => e.isNotEmpty ? e[0] : '').take(2).join('').toUpperCase()
         : 'ST';
 
-    final photoUrl = _getPhotoUrl(item['student_photo']?.toString());
+    final photoBytes = await _fetchStudentPhotoBytes(item['student_photo']?.toString());
     pw.Widget pdfAvatarWidget = _buildPdfInitialsAvatar(initials);
 
-    if (photoUrl != null) {
+    if (photoBytes != null && photoBytes.isNotEmpty) {
       try {
-        final res = await http.get(Uri.parse(photoUrl));
-        if (res.statusCode == 200) {
-          final img = pw.MemoryImage(res.bodyBytes);
-          pdfAvatarWidget = pw.Container(
-            width: 68,
-            height: 68,
-            decoration: pw.BoxDecoration(
-              shape: pw.BoxShape.circle,
-              border: pw.Border.all(color: PdfColors.amber400, width: 2.5),
-            ),
-            child: pw.ClipOval(
-              child: pw.Image(img, width: 68, height: 68, fit: pw.BoxFit.cover),
-            ),
-          );
-        }
+        final img = pw.MemoryImage(photoBytes);
+        pdfAvatarWidget = pw.Container(
+          width: 68,
+          height: 68,
+          decoration: pw.BoxDecoration(
+            shape: pw.BoxShape.circle,
+            border: pw.Border.all(color: PdfColors.amber400, width: 2.5),
+          ),
+          child: pw.ClipOval(
+            child: pw.Image(img, width: 68, height: 68, fit: pw.BoxFit.cover),
+          ),
+        );
       } catch (_) {}
     }
 
@@ -547,7 +631,11 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to download certificate: $e'),
+            content: Text(
+              http.isNetworkError(e)
+                  ? http.kNetworkErrorMessage
+                  : 'Failed to download certificate: ${http.formatErrorMessage(e)}',
+            ),
             backgroundColor: Colors.red.shade700,
             behavior: SnackBarBehavior.floating,
           ),
@@ -715,14 +803,17 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
                             ),
                             alignment: Alignment.center,
                             child: photoUrl != null
-                                ? ClipRRect(
-                                    borderRadius: BorderRadius.circular(34),
-                                    child: Image.network(
-                                      photoUrl,
+                                ? ClipOval(
+                                    child: CachedNetworkImage(
+                                      imageUrl: photoUrl,
                                       width: 68,
                                       height: 68,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (c, o, s) => Text(
+                                      placeholder: (c, u) => Text(
+                                        initials,
+                                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black87),
+                                      ),
+                                      errorWidget: (c, u, e) => Text(
                                         initials,
                                         style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black87),
                                       ),
@@ -804,10 +895,11 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
                                 }
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.amber.shade800,
-                          disabledBackgroundColor: Colors.amber.shade400,
+                          backgroundColor: TsColors.ink,
+                          disabledBackgroundColor: TsColors.ink.withValues(alpha: 0.55),
+                          foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                         child: isDownloading
                             ? Row(
@@ -891,7 +983,14 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error loading report card: $e'), backgroundColor: Colors.red.shade700),
+        SnackBar(
+          content: Text(
+            http.isNetworkError(e)
+                ? http.kNetworkErrorMessage
+                : 'Error loading report card: ${http.formatErrorMessage(e)}',
+          ),
+          backgroundColor: Colors.red.shade700,
+        ),
       );
     }
   }
@@ -956,7 +1055,7 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
                       ),
                       ...subjects.map((s) => TableRow(
                             children: [
-                              Padding(padding: const EdgeInsets.all(6), child: Text(s['subject_name'] ?? '', style: const TextStyle(fontSize: 11))),
+                              Padding(padding: const EdgeInsets.all(6), child: Text((s['subject_name'] ?? '').toString().toUpperCase(), style: const TextStyle(fontSize: 11))),
                               Padding(padding: const EdgeInsets.all(6), child: Text('${s['marks_obtained']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                               Padding(padding: const EdgeInsets.all(6), child: Text('${s['grade']}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                             ],
@@ -982,71 +1081,100 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final attItems = _filterCategory('attendance');
     final acadItems = _filterCategory('academic');
 
     return Scaffold(
+      backgroundColor: isDark ? AppColors.darkSurfaceCanvas : TsColors.canvas,
       appBar: AppBar(
-        title: const Text(
-          'Hall of Fame & Achievements',
-          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, letterSpacing: -0.2),
-          overflow: TextOverflow.ellipsis,
-        ),
-        backgroundColor: Colors.amber.shade800,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.transparent,
+        foregroundColor: isDark ? AppColors.darkTextPrimary : TsColors.ink,
         elevation: 0,
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: Colors.white,
-          indicatorWeight: 3,
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-          tabs: [
-            Tab(text: 'Attendance (${attItems.length})'),
-            Tab(text: 'Academic (${acadItems.length})'),
-          ],
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        titleSpacing: 0,
+        title: const Text(
+          'FAME AND ACHIEVEMENTS',
+          style: TextStyle(
+            fontWeight: FontWeight.w900,
+            fontSize: 18,
+            letterSpacing: 0.5,
+          ),
+          overflow: TextOverflow.ellipsis,
         ),
       ),
       body: Column(
         children: [
-          // Academic Year Session Banner (Center Aligned & Dynamic)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            color: const Color(0xFFFFF8E1),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.emoji_events_outlined, size: 20, color: Color(0xFFFF8F00)),
-                const SizedBox(width: 8),
-                Text(
-                  'Achievements for AY $_selectedYearName',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 14,
-                    color: Color(0xFFE65100),
-                  ),
+          // Test Series style pill tabs (ATTENDANCE / ACADEMIC in capital letters)
+          _buildCategoryTabBar(isDark, attItems.length, acadItems.length),
+
+          // Academic Year Session Banner (Test Series Ivory card styling)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkSurfaceRaised : TsColors.cardIvory,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isDark ? TsColors.darkBorder : TsColors.border,
+                  width: 1.5,
                 ),
-              ],
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.03),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.emoji_events_outlined, size: 20, color: TsColors.accent),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Achievements for AY $_selectedYearName',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 14,
+                      color: isDark ? AppColors.darkTextPrimary : TsColors.ink,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
 
           // Content Tabs with Pull-to-Refresh
           Expanded(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: CircularProgressIndicator(color: TsColors.accent))
                 : _errorText.isNotEmpty
-                    ? Center(child: Text(_errorText, style: const TextStyle(color: Colors.red)))
-                    : RefreshIndicator(
-                        onRefresh: _fetchAchievements,
-                        color: Colors.amber.shade800,
-                        child: TabBarView(
-                          controller: _tabController,
-                          children: [
-                            _buildGrid(attItems, false),
-                            _buildGrid(acadItems, true),
-                          ],
+                    ? Center(
+                        child: Text(
+                          _errorText,
+                          style: const TextStyle(color: AppColors.danger600, fontWeight: FontWeight.w600),
                         ),
+                      )
+                    : PageView.builder(
+                        controller: _pageController,
+                        itemCount: 2,
+                        onPageChanged: (idx) {
+                          setState(() => _tabIndex = idx);
+                        },
+                        itemBuilder: (_, pageIdx) {
+                          final isAcad = pageIdx == 1;
+                          final items = isAcad ? acadItems : attItems;
+                          return RefreshIndicator(
+                            onRefresh: _fetchAchievements,
+                            color: TsColors.accent,
+                            child: _buildGrid(items, isAcad, isDark),
+                          );
+                        },
                       ),
           ),
         ],
@@ -1054,22 +1182,135 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
     );
   }
 
-  Widget _buildGrid(List<dynamic> items, bool isAcademic) {
+  Widget _buildCategoryTabBar(bool isDark, int attCount, int acadCount) {
+    final labels = [
+      'ATTENDANCE ($attCount)',
+      'ACADEMIC ($acadCount)',
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Row(
+        children: List.generate(labels.length, (idx) {
+          final selected = _tabIndex == idx;
+          return Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: idx == 0 ? 0 : 5,
+                right: idx == labels.length - 1 ? 0 : 5,
+              ),
+              child: InkWell(
+                onTap: () {
+                  if (_tabIndex == idx) return;
+                  setState(() => _tabIndex = idx);
+                  _pageController.animateToPage(
+                    idx,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                  );
+                },
+                borderRadius: BorderRadius.circular(14),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? (isDark ? TsColors.accent : TsColors.ink)
+                        : (isDark ? AppColors.darkSurfaceRaised : Colors.white),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: selected
+                          ? (isDark ? TsColors.accent : TsColors.ink)
+                          : (isDark ? TsColors.darkBorder : TsColors.border),
+                      width: selected ? 1.5 : 1,
+                    ),
+                    boxShadow: selected
+                        ? [
+                            BoxShadow(
+                              color: TsColors.ink.withValues(alpha: 0.12),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Text(
+                    labels[idx],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
+                      letterSpacing: 0.3,
+                      color: selected
+                          ? Colors.white
+                          : (isDark ? AppColors.darkTextPrimary : TsColors.ink),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildGrid(List<dynamic> items, bool isAcademic, bool isDark) {
     final groupedClasses = _groupClassAchievements(items);
     final schoolOverallList = _getSchoolOverallAchievements(items);
 
     if (groupedClasses.isEmpty && schoolOverallList.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 120),
-          Center(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkSurfaceRaised : TsColors.cardIvory,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isDark ? TsColors.darkBorder : TsColors.border,
+              ),
+            ),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.emoji_events_outlined, size: 48, color: Colors.grey),
-                SizedBox(height: 8),
-                Text('No achievements found', style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold)),
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? TsColors.amber900.withValues(alpha: 0.45)
+                        : TsColors.accentSoft,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.emoji_events_outlined,
+                    size: 30,
+                    color: isDark ? TsColors.amber300 : TsColors.accent,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'No Achievements Found',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    color: isDark ? AppColors.darkTextPrimary : TsColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'No achievements available in this category yet.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark ? AppColors.darkTextSecondary : TsColors.inkMuted,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1081,9 +1322,9 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
-        // Direct Achievement Certificate Cards per Class (No dropdown / expandable card)
+        // Direct Achievement Certificate Cards per Class (Test Series Theme)
         ...classNames.map((cName) {
           final toppers = List<Map<String, dynamic>>.from(groupedClasses[cName]!)
             ..sort((a, b) => (int.tryParse(a['rank']?.toString() ?? '0') ?? 0)
@@ -1094,35 +1335,46 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
             children: [
               // Class Section Label
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
                 child: Row(
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
-                        color: Colors.amber.shade100,
+                        color: isDark
+                            ? TsColors.amber900.withValues(alpha: 0.45)
+                            : TsColors.accentSoft,
                         borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isDark
+                              ? TsColors.amber400.withValues(alpha: 0.5)
+                              : TsColors.accentBorder,
+                        ),
                       ),
                       child: Text(
                         cName.toUpperCase(),
                         style: TextStyle(
-                          fontWeight: FontWeight.bold,
+                          fontWeight: FontWeight.w900,
                           fontSize: 12,
-                          color: Colors.amber.shade900,
+                          color: isDark ? TsColors.amber300 : TsColors.amber800,
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    const Text(
+                    Text(
                       'Top Achievers',
-                      style: TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? AppColors.darkTextSecondary : TsColors.inkMuted,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ],
                 ),
               ),
 
               // Direct Achievement Cards
-              ...toppers.map((topper) => _buildTopperItemCard(topper, isAcademic)),
+              ...toppers.map((topper) => _buildTopperItemCard(topper, isAcademic, isDark)),
               const SizedBox(height: 12),
             ],
           );
@@ -1131,72 +1383,106 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SingleTick
     );
   }
 
-  Widget _buildTopperItemCard(Map<String, dynamic> item, bool isAcademic) {
+  Widget _buildTopperItemCard(Map<String, dynamic> item, bool isAcademic, bool isDark) {
     final rank = item['rank'] ?? 1;
     final medal = rank == 1 ? '🥇' : rank == 2 ? '🥈' : '🥉';
-    final borderCol = rank == 1 ? Colors.amber : rank == 2 ? Colors.grey.shade400 : Colors.amber.shade700;
+    final borderCol = isDark
+        ? TsColors.darkBorder
+        : (rank == 1 ? TsColors.accentBorder : TsColors.border);
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: borderCol, width: 2),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurfaceRaised : TsColors.cardIvory,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: borderCol, width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
-      elevation: 1,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 Text(medal, style: const TextStyle(fontSize: 26)),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         item['student_name'] ?? 'Student',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w900,
+                          color: isDark ? AppColors.darkTextPrimary : TsColors.ink,
+                        ),
                       ),
+                      const SizedBox(height: 2),
                       Text(
                         '${_formatClassName(item['class_name'])} · Roll No. ${item['roll_number'] ?? '—'}',
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? AppColors.darkTextSecondary : TsColors.inkMuted,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFECFDF5),
+                    color: isDark
+                        ? TsColors.emerald900.withValues(alpha: 0.45)
+                        : const Color(0xFFECFDF5),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF6EE7B7)),
+                    border: Border.all(
+                      color: isDark
+                          ? TsColors.success.withValues(alpha: 0.5)
+                          : const Color(0xFF6EE7B7),
+                    ),
                   ),
                   child: Text(
                     '${item['achievement_score']}%',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF059669)),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: TsColors.success,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _showCertificateDialog(item),
-                    icon: const Icon(Icons.remove_red_eye_rounded, size: 16),
-                    label: const Text('Certificate', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.amber.shade900,
-                      side: BorderSide(color: Colors.amber.shade700),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _showCertificateDialog(item),
+                icon: const Icon(Icons.remove_red_eye_rounded, size: 16, color: TsColors.accent),
+                label: Text(
+                  'Certificate',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: isDark ? AppColors.darkTextPrimary : TsColors.ink,
                   ),
                 ),
-              ],
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: isDark ? AppColors.darkSurfaceCanvas : Colors.white,
+                  foregroundColor: isDark ? AppColors.darkTextPrimary : TsColors.ink,
+                  side: BorderSide(color: isDark ? TsColors.darkBorder : TsColors.border),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
             ),
           ],
         ),

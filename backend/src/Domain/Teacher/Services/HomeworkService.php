@@ -33,20 +33,21 @@ class HomeworkService extends BaseService
 
         $originalFilename = $uploadedFile->getClientFilename();
         $extension = strtolower(pathinfo($originalFilename, PATHINFO_EXTENSION));
-        $allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+        $allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'm4a', 'mp3', 'aac', 'wav'];
 
         if (!in_array($extension, $allowedExtensions, true)) {
             throw new ValidationException(['file' => 'Unsupported file format.'], 'Unsupported file format.');
         }
 
         $size = $uploadedFile->getSize();
-        if ($size > 10 * 1024 * 1024) { // 10MB limit
+        if ($size > 25 * 1024 * 1024) { // 10MB limit
             throw new ValidationException(['file' => 'File size exceeds the allowed limit.'], 'File size exceeds the allowed limit.');
         }
 
         $stored = $this->storage->storeUploadedFile($uploadedFile, StorageService::CATEGORY_HOMEWORK, 'hw');
 
-        $fileType = ($extension === 'pdf') ? 'pdf' : 'image';
+        $isAudio = in_array($extension, ['m4a', 'mp3', 'aac', 'wav'], true);
+        $fileType = ($extension === 'pdf') ? 'pdf' : ($isAudio ? 'audio' : 'image');
 
         return [
             'file_name' => $originalFilename,
@@ -56,7 +57,7 @@ class HomeworkService extends BaseService
         ];
     }
 
-    public function getTeacherHomework(array $user): array
+    public function getTeacherHomework(array $user, ?int $classId = null): array
     {
         $schoolId = (int)($user['school_id'] ?? 0);
         $userId = (int)($user['id'] ?? 0);
@@ -64,15 +65,22 @@ class HomeworkService extends BaseService
         // Fetch staff ID if teacher
         $teacherId = $userId;
 
-        $stmt = $this->pdo->prepare("
+        $sql = "
             SELECT h.*, c.name AS class_name, c.section AS class_section,
                    (SELECT COUNT(*) FROM homework_attachments ha WHERE ha.homework_id = h.id) AS attachments_count
             FROM homework h
             LEFT JOIN classes c ON h.class_id = c.id
             WHERE h.school_id = :sid AND (h.teacher_id = :tid OR h.teacher_id = :uid)
-            ORDER BY h.id DESC
-        ");
-        $stmt->execute([':sid' => $schoolId, ':tid' => $teacherId, ':uid' => $userId]);
+        ";
+        $params = [':sid' => $schoolId, ':tid' => $teacherId, ':uid' => $userId];
+        if ($classId !== null && $classId > 0) {
+            $sql .= " AND h.class_id = :cid";
+            $params[':cid'] = $classId;
+        }
+        $sql .= " ORDER BY h.id ASC";
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
         return array_map(fn($row) => $this->formatHomeworkRow($row), $rows);
@@ -83,15 +91,24 @@ class HomeworkService extends BaseService
         $schoolId = (int)($user['school_id'] ?? 0);
         $userId = (int)($user['id'] ?? 0);
 
-        // Resolve student class_id
-        $classId = null;
+        // Resolve student class_id cleanly (scoping to active students linked to user)
         $stmtStudent = $this->pdo->prepare("
             SELECT s.class_id, s.id AS student_id
             FROM students s
             JOIN users u ON u.school_id = s.school_id AND (
-                u.phone = s.parent_phone OR u.phone = s.student_mobile OR u.phone = s.father_phone OR (u.email IS NOT NULL AND u.email = s.email)
+                (s.student_mobile IS NOT NULL AND s.student_mobile != '' AND u.phone = s.student_mobile) OR
+                (s.parent_phone IS NOT NULL AND s.parent_phone != '' AND u.phone = s.parent_phone) OR
+                (s.father_phone IS NOT NULL AND s.father_phone != '' AND u.phone = s.father_phone) OR
+                (s.mother_phone IS NOT NULL AND s.mother_phone != '' AND u.phone = s.mother_phone) OR
+                (s.guardian_phone IS NOT NULL AND s.guardian_phone != '' AND u.phone = s.guardian_phone) OR
+                (u.email IS NOT NULL AND u.email != '' AND (u.email = s.email OR u.email = s.student_email))
             )
-            WHERE u.id = :uid AND s.school_id = :sid " . ($headerStudentId ? "AND s.id = :header_sid " : "") . "
+            WHERE u.id = :uid
+              AND s.school_id = :sid
+              AND (s.status IS NULL OR UPPER(s.status) = 'ACTIVE')
+              AND s.exit_date IS NULL
+              " . ($headerStudentId ? "AND s.id = :header_sid " : "") . "
+            ORDER BY s.id DESC
             LIMIT 1
         ");
         $params = [':uid' => $userId, ':sid' => $schoolId];
@@ -100,17 +117,6 @@ class HomeworkService extends BaseService
         }
         $stmtStudent->execute($params);
         $studentInfo = $stmtStudent->fetch(PDO::FETCH_ASSOC);
-
-        if (!$studentInfo || empty($studentInfo['class_id'])) {
-            // Fallback direct check on students table if user is student
-            $stmtDirect = $this->pdo->prepare("SELECT class_id FROM students WHERE school_id = :sid " . ($headerStudentId ? "AND id = :header_sid " : "") . " LIMIT 1");
-            $paramsDirect = [':sid' => $schoolId];
-            if ($headerStudentId) {
-                $paramsDirect[':header_sid'] = $headerStudentId;
-            }
-            $stmtDirect->execute($paramsDirect);
-            $studentInfo = $stmtDirect->fetch(PDO::FETCH_ASSOC);
-        }
 
         $classId = $studentInfo['class_id'] ?? null;
 
@@ -126,7 +132,7 @@ class HomeworkService extends BaseService
             LEFT JOIN classes c ON h.class_id = c.id
             LEFT JOIN users u ON h.teacher_id = u.id
             WHERE h.school_id = :sid AND (h.class_id = :cid OR h.class_id IS NULL)
-            ORDER BY h.id DESC
+            ORDER BY h.id ASC
         ");
         $stmt->execute([':sid' => $schoolId, ':cid' => $classId]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -142,6 +148,7 @@ class HomeworkService extends BaseService
         $title = trim((string)($data['title'] ?? ''));
         $description = trim((string)($data['description'] ?? ''));
         $classId = !empty($data['class_id']) ? (int)$data['class_id'] : null;
+        $subjectId = !empty($data['subject_id']) ? (int)$data['subject_id'] : null;
         $attachments = is_array($data['attachments'] ?? null) ? $data['attachments'] : [];
 
         if (empty($description) && empty($attachments)) {
@@ -149,12 +156,13 @@ class HomeworkService extends BaseService
         }
 
         $stmt = $this->pdo->prepare("
-            INSERT INTO homework (school_id, class_id, teacher_id, title, description)
-            VALUES (:sid, :cid, :tid, :title, :desc)
+            INSERT INTO homework (school_id, class_id, subject_id, teacher_id, title, description)
+            VALUES (:sid, :cid, :subid, :tid, :title, :desc)
         ");
         $stmt->execute([
             ':sid' => $schoolId,
             ':cid' => $classId,
+            ':subid' => $subjectId,
             ':tid' => $userId,
             ':title' => !empty($title) ? $title : null,
             ':desc' => !empty($description) ? $description : null,
@@ -181,9 +189,21 @@ class HomeworkService extends BaseService
             throw new NotFoundException('Homework not found');
         }
 
+        // 1-hour modification window rule
+        $createdAt = !empty($existing['created_at']) ? strtotime($existing['created_at']) : time();
+        if ((time() - $createdAt) > 3600) {
+            throw new ValidationException(
+                ['time_limit' => 'Homework can only be edited within 1 hour of creation.'],
+                'Homework can only be edited within 1 hour of creation.'
+            );
+        }
+
         $title = trim((string)($data['title'] ?? ''));
         $description = trim((string)($data['description'] ?? ''));
         $classId = !empty($data['class_id']) ? (int)$data['class_id'] : ($existing['class_id'] ?? null);
+        $subjectId = array_key_exists('subject_id', $data)
+            ? (!empty($data['subject_id']) ? (int)$data['subject_id'] : null)
+            : ($existing['subject_id'] ?? null);
         $attachments = is_array($data['attachments'] ?? null) ? $data['attachments'] : [];
 
         if (empty($description) && empty($attachments)) {
@@ -192,13 +212,14 @@ class HomeworkService extends BaseService
 
         $stmt = $this->pdo->prepare("
             UPDATE homework
-            SET title = :title, description = :desc, class_id = :cid
+            SET title = :title, description = :desc, class_id = :cid, subject_id = :subid
             WHERE id = :id AND school_id = :sid
         ");
         $stmt->execute([
             ':title' => !empty($title) ? $title : null,
             ':desc' => !empty($description) ? $description : null,
             ':cid' => $classId,
+            ':subid' => $subjectId,
             ':id' => $id,
             ':sid' => $schoolId,
         ]);
@@ -218,6 +239,15 @@ class HomeworkService extends BaseService
         $existing = $this->getHomeworkById($schoolId, $id);
         if (!$existing) {
             throw new NotFoundException('Homework not found');
+        }
+
+        // 1-hour deletion window rule
+        $createdAt = !empty($existing['created_at']) ? strtotime($existing['created_at']) : time();
+        if ((time() - $createdAt) > 3600) {
+            throw new ValidationException(
+                ['time_limit' => 'Homework can only be deleted within 1 hour of creation.'],
+                'Homework can only be deleted within 1 hour of creation.'
+            );
         }
 
         // Remove the stored attachments (S3 objects or local files).
@@ -300,6 +330,7 @@ class HomeworkService extends BaseService
             'id' => $id,
             'school_id' => (int)$row['school_id'],
             'class_id' => $row['class_id'] !== null ? (int)$row['class_id'] : null,
+            'subject_id' => isset($row['subject_id']) && $row['subject_id'] !== null ? (int)$row['subject_id'] : null,
             'class_name' => $className,
             'teacher_id' => $row['teacher_id'] !== null ? (int)$row['teacher_id'] : null,
             'teacher_name' => $row['teacher_name'] ?? 'Teacher',
@@ -319,20 +350,24 @@ class HomeworkService extends BaseService
         $subjectTitle = !empty($hw['title']) ? $hw['title'] : 'Homework';
         $className = !empty($hw['class_name']) ? $hw['class_name'] : '';
 
-        // Query target student/parent user IDs for this class
+        // Query target student/parent user IDs paired with their exact active student_id for this class
         $stmtUsers = $this->pdo->prepare("
-            SELECT DISTINCT u.id AS user_id, u.role
-            FROM users u
-            LEFT JOIN students s ON s.school_id = u.school_id AND (
+            SELECT DISTINCT s.id AS student_id, u.id AS user_id, u.role
+            FROM students s
+            JOIN users u ON u.school_id = s.school_id AND (
                 (s.student_mobile IS NOT NULL AND s.student_mobile != '' AND u.phone = s.student_mobile) OR
                 (s.parent_phone IS NOT NULL AND s.parent_phone != '' AND u.phone = s.parent_phone) OR
                 (s.father_phone IS NOT NULL AND s.father_phone != '' AND u.phone = s.father_phone) OR
+                (s.mother_phone IS NOT NULL AND s.mother_phone != '' AND u.phone = s.mother_phone) OR
                 (s.guardian_phone IS NOT NULL AND s.guardian_phone != '' AND u.phone = s.guardian_phone) OR
-                (s.email IS NOT NULL AND s.email != '' AND u.email = s.email)
+                (u.email IS NOT NULL AND u.email != '' AND (u.email = s.email OR u.email = s.student_email))
             )
-            WHERE u.school_id = :school_id
+            WHERE s.school_id = :school_id
+              AND s.class_id = :class_id
+              AND (s.status IS NULL OR UPPER(s.status) = 'ACTIVE')
+              AND s.exit_date IS NULL
+              AND (u.status IS NULL OR UPPER(u.status) = 'ACTIVE')
               AND u.role IN ('STUDENT', 'PARENT')
-              AND (s.class_id = :class_id OR s.id IS NULL)
         ");
         $stmtUsers->execute([':class_id' => $classId, ':school_id' => $schoolId]);
         $targetUsers = $stmtUsers->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -345,41 +380,34 @@ class HomeworkService extends BaseService
         $category = NotificationCatalog::categoryFor($eventKey);
 
         $stmtIns = $this->pdo->prepare("
-            INSERT INTO dashboard_notifications (school_id, user_id, user_role, title, message, link, category, event_key, is_read)
-            VALUES (:sid, :uid, :role, :title, :msg, :link, :cat, :ekey, 0)
+            INSERT INTO dashboard_notifications (school_id, user_id, user_role, student_id, title, message, link, category, event_key, is_read)
+            VALUES (:sid, :uid, :role, :stid, :title, :msg, :link, :cat, :ekey, 0)
         ");
 
-        if (!empty($targetUsers)) {
-            foreach ($targetUsers as $u) {
-                $stmtIns->execute([
-                    ':sid' => $schoolId,
-                    ':uid' => $u['user_id'],
-                    ':role' => $u['role'],
-                    ':title' => $title,
-                    ':msg' => $message,
-                    ':link' => $link,
-                    ':cat' => $category,
-                    ':ekey' => $eventKey,
-                ]);
+        $pushedUserIds = [];
+        foreach ($targetUsers as $u) {
+            $uid = (int)$u['user_id'];
+            $stId = (int)$u['student_id'];
+            $uRole = (string)$u['role'];
+
+            $stmtIns->execute([
+                ':sid' => $schoolId,
+                ':uid' => $uid,
+                ':role' => $uRole,
+                ':stid' => $stId,
+                ':title' => $title,
+                ':msg' => $message,
+                ':link' => $link,
+                ':cat' => $category,
+                ':ekey' => $eventKey,
+            ]);
+
+            if (!isset($pushedUserIds[$uid])) {
+                $pushedUserIds[$uid] = true;
                 PushDispatcher::pushOnly(
-                    $this->pdo, $schoolId, (string) $u['role'], (int) $u['user_id'],
+                    $this->pdo, $schoolId, $uRole, $uid,
                     $eventKey, $title, $message, $link
                 );
-            }
-        } else {
-            // Broadcast fallback only if no specific user mapping is found
-            foreach (['STUDENT', 'PARENT'] as $role) {
-                $stmtIns->execute([
-                    ':sid' => $schoolId,
-                    ':uid' => null,
-                    ':role' => $role,
-                    ':title' => $title,
-                    ':msg' => $message,
-                    ':link' => $link,
-                    ':cat' => $category,
-                    ':ekey' => $eventKey,
-                ]);
-                PushDispatcher::pushOnly($this->pdo, $schoolId, $role, null, $eventKey, $title, $message, $link);
             }
         }
     }

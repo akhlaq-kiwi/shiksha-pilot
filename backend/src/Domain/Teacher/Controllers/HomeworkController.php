@@ -42,7 +42,12 @@ class HomeworkController extends BaseController
         $user = $this->authenticate($request);
         $this->requireRole($user, ['TEACHER', 'SCHOOL_ADMIN', 'PRINCIPAL']);
 
-        $data = $this->service->getTeacherHomework($user);
+        $params = $request->getQueryParams();
+        $classId = isset($params['class_id']) && $params['class_id'] !== '' && is_numeric($params['class_id'])
+            ? (int)$params['class_id']
+            : null;
+
+        $data = $this->service->getTeacherHomework($user, $classId);
         return $this->success($response, $data);
     }
 
@@ -53,8 +58,13 @@ class HomeworkController extends BaseController
 
         $headerStudentId = null;
         $studentIdHeader = $request->getHeaderLine('X-Student-Id');
-        if (!empty($studentIdHeader)) {
+        if (!empty($studentIdHeader) && is_numeric($studentIdHeader)) {
             $headerStudentId = (int)$studentIdHeader;
+        } else {
+            $queryParams = $request->getQueryParams();
+            if (!empty($queryParams['student_id']) && is_numeric($queryParams['student_id'])) {
+                $headerStudentId = (int)$queryParams['student_id'];
+            }
         }
 
         $data = $this->service->getStudentHomework($user, $headerStudentId);
@@ -118,7 +128,7 @@ class HomeworkController extends BaseController
         $dirs = [];
         foreach ($roots as $root) {
             $dirs[] = $root;
-            foreach (['homework', 'documents', 'leave-attachments', 'school-logos', 'signatures'] as $category) {
+            foreach (['homework', 'documents', 'leave-attachments', 'school-logos', 'signatures', 'test-series'] as $category) {
                 $dirs[] = $root . '/' . $category;
             }
         }

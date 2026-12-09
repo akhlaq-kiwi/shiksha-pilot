@@ -348,13 +348,14 @@ export default function SchoolAdminPortal() {
   const [loadingPermissions, setLoadingPermissions] = useState(true);
   const [accessRemoved, setAccessRemoved] = useState(false);
 
-  const role = localStorage.getItem('shiksha_pilot_role') || '';
+  const role = (localStorage.getItem('shiksha_pilot_role') || '').toUpperCase();
+  const isDelegatedStaff = role === 'TEACHER' || role === 'PRINCIPAL' || role === 'STAFF';
 
   // Sidebar dynamic navigation list filtering.
   // Matches on permissionKey, not the display label — the labels are now
   // human-facing copy and must be free to change without affecting access.
   const isPermitted = (item) => {
-    if (role !== 'TEACHER') return true;
+    if (!isDelegatedStaff) return true;
     if (loadingPermissions || permissions === null) return false;
     return permissions.includes(item.permissionKey);
   };
@@ -368,7 +369,7 @@ export default function SchoolAdminPortal() {
   });
 
   const hasAccess = (() => {
-    if (role !== 'TEACHER') return true;
+    if (!isDelegatedStaff) return true;
     if (loadingPermissions) return true;
     if (!currentItem) return true; // Profile pages, change-password are open to all logged in users
     if (permissions === null) return true;
@@ -377,7 +378,7 @@ export default function SchoolAdminPortal() {
 
   // Redirect unpermitted pages immediately
   useEffect(() => {
-    if (role === 'TEACHER' && !loadingPermissions && permissions && permissions.length > 0) {
+    if (isDelegatedStaff && !loadingPermissions && permissions && permissions.length > 0) {
       if (!hasAccess) {
         const firstPermitted = visibleNavItems[0];
         if (firstPermitted) {
@@ -385,10 +386,10 @@ export default function SchoolAdminPortal() {
         }
       }
     }
-  }, [permissions, hasAccess, location.pathname, role, loadingPermissions, visibleNavItems, nav]);
+  }, [permissions, hasAccess, location.pathname, isDelegatedStaff, loadingPermissions, visibleNavItems, nav]);
 
   useEffect(() => {
-    if (role === 'TEACHER') {
+    if (isDelegatedStaff) {
       schoolService.getMyPermissions()
         .then(data => {
           const perms = data.permissions || [];
@@ -421,7 +422,7 @@ export default function SchoolAdminPortal() {
 
   // Lightweight polling for permission changes
   useEffect(() => {
-    if (role !== 'TEACHER' || accessRemoved) return;
+    if (!isDelegatedStaff || accessRemoved) return;
 
     const fetchPermissions = async () => {
       try {
@@ -449,7 +450,7 @@ export default function SchoolAdminPortal() {
       }
     };
 
-    const interval = setInterval(fetchPermissions, 3000);
+    const interval = setInterval(fetchPermissions, 60000);
     return () => clearInterval(interval);
   }, [accessRemoved]);
 
@@ -463,7 +464,7 @@ export default function SchoolAdminPortal() {
       setLoadError(false);
     } catch (err) {
       console.error("Failed to load school profile in portal index", err);
-      if (role === 'TEACHER') {
+      if (isDelegatedStaff) {
         localStorage.removeItem('shiksha_pilot_token');
         localStorage.removeItem('shiksha_pilot_role');
         localStorage.removeItem('shiksha_pilot_user');
@@ -526,7 +527,7 @@ export default function SchoolAdminPortal() {
     return <ServerConnectionErrorScreen onRetry={handleRetry} retrying={retrying} />;
   }
 
-  if (loadingYears || loadingProfile || (role === 'TEACHER' && loadingPermissions)) {
+  if (loadingYears || loadingProfile || (isDelegatedStaff && loadingPermissions)) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] w-full gap-3">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -543,7 +544,7 @@ export default function SchoolAdminPortal() {
     return <SubscriptionExpiredScreen profile={profile} />;
   }
 
-  const hasYear = role === 'TEACHER' || academicYears.length > 0;
+  const hasYear = isDelegatedStaff || academicYears.length > 0;
   const remainingDays = getRemainingDays(profile?.subscription_expiry);
 
   if (accessRemoved) {
@@ -585,11 +586,11 @@ export default function SchoolAdminPortal() {
         items={visibleNavItems}
         isActive={(item) => isActive(item.path, item.exact)}
         onNavigate={(path) => nav(path)}
-        title={role === 'TEACHER' ? 'Teacher menu' : 'School admin menu'}
+        title={role === 'PRINCIPAL' ? 'Principal menu' : role === 'TEACHER' ? 'Teacher menu' : role === 'STAFF' ? 'Staff menu' : 'School admin menu'}
       />
 
       {/* Main Area */}
-      <div className="flex-1 min-w-0 p-6 md:p-8 max-w-7xl mx-auto w-full">
+      <div className="flex-1 min-w-0 p-3.5 sm:p-6 md:p-8 max-w-7xl mx-auto w-full">
         {remainingDays !== null && (remainingDays === 7 || remainingDays === 3 || remainingDays === 1) && (
           <div className="mb-6 p-4 bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 rounded-2xl text-sm font-semibold flex items-start gap-3 animate-in slide-in-from-top-2 duration-300">
             <AlertCircle className="h-5 w-5 text-amber-500 flex-shrink-0 mt-0.5" />

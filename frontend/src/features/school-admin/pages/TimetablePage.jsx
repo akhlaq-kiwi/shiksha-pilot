@@ -21,29 +21,38 @@ const CustomSelect = ({
   disabled = false,
   className = "",
   buttonClassName = "",
-  dropdownClassName = ""
+  dropdownClassName = "",
+  onOpenChange
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
 
   const selectedOption = options.find(o => String(o.value) === String(value));
 
+  const toggleOpen = () => {
+    if (disabled) return;
+    const next = !isOpen;
+    setIsOpen(next);
+    onOpenChange?.(next);
+  };
+
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (containerRef.current && !containerRef.current.contains(e.target)) {
         setIsOpen(false);
+        onOpenChange?.(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [onOpenChange]);
 
   return (
     <div ref={containerRef} className={`relative ${isOpen ? 'z-50' : 'z-10'} ${className}`}>
       <button
         type="button"
         disabled={disabled}
-        onClick={() => !disabled && setIsOpen(!isOpen)}
+        onClick={toggleOpen}
         className={`flex h-10 items-center justify-between gap-2.5 rounded-full border border-border bg-surface px-4 py-2 text-xs font-bold text-text-primary shadow-2xs outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border active:outline-none select-none transition-colors min-w-[150px] ${
           disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:border-border-strong'
         } ${buttonClassName}`}
@@ -67,7 +76,7 @@ const CustomSelect = ({
                     onChange(String(opt.value));
                     setIsOpen(false);
                   }}
-                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors hover:bg-primary/10 ${isSelected ? 'bg-primary/10 text-primary font-bold' : 'text-text-primary'}`}
+                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors cursor-pointer hover:bg-[#FAF6EC] dark:hover:bg-zinc-900/50 ${isSelected ? 'text-primary font-bold' : 'text-text-primary'}`}
                 >
                   {opt.label}
                 </button>
@@ -166,6 +175,7 @@ export default function TimetablePage() {
   const [pasteDestinationDay, setPasteDestinationDay] = useState('');
   const [isDeleteDayConfirmOpen, setIsDeleteDayConfirmOpen] = useState(false);
   const [dayToDelete, setDayToDelete] = useState('');
+  const [activeDropdownDay, setActiveDropdownDay] = useState(null);
 
   // Inline forms for adding period per day
   const [addPeriodForm, setAddPeriodForm] = useState({
@@ -480,40 +490,22 @@ export default function TimetablePage() {
     }
   };
 
-  // Publish week's schedule
-  const handlePublishWeek = async () => {
-    setActionLoading('publish-week');
+  // Publish all draft days for the class at once (sends 1 notification)
+  const handlePublishAllDraftDays = async (dateStr) => {
+    if (!selectedClassId) return;
+    setActionLoading('publish-all');
     setError('');
     try {
       await schoolAdminService.publishTimetable({
-        class_id: parseInt(selectedClassId),
-        date: currentDate
+        class_id: parseInt(selectedClassId, 10),
+        date: dateStr || currentDate
       });
       await loadTimetable();
       await loadStaff();
+      toast.success('Draft timetable schedules published successfully!');
     } catch (err) {
       console.error(err);
-      setError(err.response?.data?.message || err.message || 'Failed to publish week.');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  // Publish day's schedule
-  const handlePublishDay = async (dayName, dateStr) => {
-    setActionLoading('publish-' + dayName);
-    setError('');
-    try {
-      await schoolAdminService.publishTimetable({
-        class_id: parseInt(selectedClassId),
-        date: dateStr,
-        day_of_week: dayName
-      });
-      await loadTimetable();
-      await loadStaff();
-    } catch (err) {
-      console.error(err);
-      setError(err.response?.data?.message || err.message || `Failed to publish schedule for ${dayName}.`);
+      setError(err.response?.data?.message || err.message || 'Failed to publish timetable.');
     } finally {
       setActionLoading(null);
     }
@@ -1055,8 +1047,15 @@ export default function TimetablePage() {
           )}
 
           {/* Six working day cards grid */}
+          {(() => {
+            const workingDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+            const hasAnyDraftDays = workingDays.some(d => {
+              const ps = timetableData[d]?.periods || [];
+              return ps.length > 0 && ps.some(p => p.is_published !== 1 && p.is_published !== true);
+            });
+            return (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(dayName => {
+            {workingDays.map(dayName => {
               const weekDates = getWeekDates(currentDate);
               const dayData = timetableData[dayName] || { date: '', periods: [] };
               const dateStr = dayData.date || weekDates[dayName] || '';
@@ -1078,6 +1077,8 @@ export default function TimetablePage() {
                     }
                   }}
                   className={`flex flex-col justify-between border-2 rounded-3xl p-6 transition-all duration-300 min-h-[460px] bg-surface-sunken ${
+                    activeDropdownDay === dayName ? 'relative z-40' : 'relative z-0 focus-within:z-30 hover:z-20'
+                  } ${
                     isSelectionMode ? 'cursor-pointer select-none' : ''
                   } ${
                     isToday 
@@ -1128,6 +1129,12 @@ export default function TimetablePage() {
                         {!isDayLocked && !isSelectionMode && (
                           <div className="flex-shrink-0">
                             <DropdownMenu>
+                              <DropdownItem
+                                disabled={!hasAnyDraftDays || actionLoading === 'publish-all'}
+                                onClick={() => handlePublishAllDraftDays(dateStr)}
+                              >
+                                {actionLoading === 'publish-all' ? 'Publishing...' : 'Publish'}
+                              </DropdownItem>
                               <DropdownItem 
                                 disabled={periodsList.length === 0}
                                 onClick={() => handleCopySchedule(dayName)}
@@ -1153,7 +1160,11 @@ export default function TimetablePage() {
                       </div>
                     </div>
 
-                    <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1 pb-1">
+                    <div className={`space-y-2 overflow-y-auto pr-1 pb-1 ${
+                      !isHoliday && !isDayLocked && !(loading || !dateStr) && !(periodsList.length < periodConfigs.length)
+                        ? 'max-h-[360px]'
+                        : 'max-h-[310px]'
+                    }`}>
                       {periodsList.length === 0 ? (
                         <div className="py-12 text-center text-xs text-text-muted font-semibold">
                           No periods scheduled.
@@ -1241,9 +1252,8 @@ export default function TimetablePage() {
                     </div>
                   ) : loading || !dateStr ? (
                     <div className="h-9 w-full bg-zinc-100 dark:bg-zinc-850 rounded-xl animate-pulse mt-4"></div>
-                  ) : (
+                  ) : periodsList.length < periodConfigs.length ? (
                     <div className="mt-4 pt-3 border-t border-border/80 space-y-2.5">
-                      {periodsList.length < periodConfigs.length && (
                         <div className="space-y-2">
                           <div className="grid grid-cols-2 gap-2">
                             <CustomSelect
@@ -1258,6 +1268,7 @@ export default function TimetablePage() {
                                   [dayName]: ''
                                 }));
                               }}
+                              onOpenChange={open => setActiveDropdownDay(open ? dayName : null)}
                               placeholder="Select Subject"
                               options={[
                                 { value: '', label: 'Select Subject' },
@@ -1281,12 +1292,21 @@ export default function TimetablePage() {
                                   [dayName]: ''
                                 }));
                               }}
+                              onOpenChange={open => setActiveDropdownDay(open ? dayName : null)}
                               placeholder="Select Teacher"
                               options={[
                                 { value: '', label: 'Select Teacher' },
                                 ...staff
                                   .filter(t => {
-                                    if (t.status !== 'ACTIVE' || t.role !== 'Teacher') return false;
+                                    const isTeacher = t.status === 'ACTIVE' && (
+                                      t.role === 'Teacher' || 
+                                      t.role === 'TEACHER' || 
+                                      t.role === 'PRINCIPAL' || 
+                                      t.is_principal == 1 || 
+                                      t.is_principal === true || 
+                                      t.is_principal === '1'
+                                    );
+                                    if (!isTeacher) return false;
                                     const isOccupiedInPeriod = allTimetableEntries.some(entry => {
                                       return entry.day_of_week === dayName &&
                                              entry.period_number === nextPeriodNum &&
@@ -1328,21 +1348,14 @@ export default function TimetablePage() {
                             )}
                           </Button>
                         </div>
-                      )}
-
-                      <Button
-                        onClick={() => handlePublishDay(dayName, dateStr)}
-                        disabled={actionLoading === 'publish-' + dayName || isPublished || periodsList.length === 0}
-                        className="w-full h-9 bg-primary hover:bg-primary/95 text-white font-bold rounded-lg shadow-sm transition-all flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        Publish
-                      </Button>
                     </div>
-                  )}
+                  ) : null}
                 </Card>
               );
             })}
           </div>
+            );
+          })()}
         </>
       )}
 
@@ -1582,12 +1595,13 @@ export default function TimetablePage() {
         onClose={() => setIsBackupModalOpen(false)}
         title="Assign Backup Teacher"
         description={`Temporarily assign a backup teacher for Period ${activeTimetableItem?.period_number} on ${formatLocalDate(activeDate)} only.`}
+        contentClassName="overflow-visible min-h-[280px] pb-32"
         footer={<>
           <Button variant="secondary" onClick={() => setIsBackupModalOpen(false)}>Cancel</Button>
           <Button onClick={handleAssignBackup} disabled={actionLoading === 'modal'}>Assign Backup</Button>
         </>}
       >
-        <div className="space-y-4 pt-4">
+        <div className="space-y-4 pt-2 min-h-[220px] pb-24">
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-text-secondary uppercase">Select Backup Teacher</label>
             <CustomSelect
@@ -1598,7 +1612,15 @@ export default function TimetablePage() {
                 { value: '', label: 'Select Backup Teacher' },
                 ...staff
                   .filter(t => {
-                    if (t.status !== 'ACTIVE' || t.role !== 'Teacher' || t.id === activeTimetableItem?.teacher_id) return false;
+                    const isTeacher = t.status === 'ACTIVE' && (
+                      t.role === 'Teacher' || 
+                      t.role === 'TEACHER' || 
+                      t.role === 'PRINCIPAL' || 
+                      t.is_principal == 1 || 
+                      t.is_principal === true || 
+                      t.is_principal === '1'
+                    );
+                    if (!isTeacher || t.id === activeTimetableItem?.teacher_id) return false;
                     const dayName = activeTimetableItem?.day_of_week;
                     const periodNum = activeTimetableItem?.period_number;
                     const isOccupiedInPeriod = allTimetableEntries.some(entry => {
@@ -1629,12 +1651,13 @@ export default function TimetablePage() {
         onClose={() => setIsReplaceModalOpen(false)}
         title="Replace Teacher Permanently"
         description={`Permanently replace the teacher for Period ${activeTimetableItem?.period_number} on all future recurring ${activeTimetableItem?.day_of_week}s.`}
+        contentClassName="overflow-visible min-h-[280px] pb-32"
         footer={<>
           <Button variant="secondary" onClick={() => setIsReplaceModalOpen(false)}>Cancel</Button>
           <Button onClick={handleReplaceTeacher} disabled={actionLoading === 'modal'}>Replace permanently</Button>
         </>}
       >
-        <div className="space-y-4 pt-4">
+        <div className="space-y-4 pt-2 min-h-[220px] pb-24">
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-text-secondary uppercase">Select Replacement Teacher</label>
             <CustomSelect
@@ -1645,7 +1668,15 @@ export default function TimetablePage() {
                 { value: '', label: 'Select Replacement Teacher' },
                 ...staff
                   .filter(t => {
-                    if (t.status !== 'ACTIVE' || t.role !== 'Teacher' || t.id === activeTimetableItem?.teacher_id) return false;
+                    const isTeacher = t.status === 'ACTIVE' && (
+                      t.role === 'Teacher' || 
+                      t.role === 'TEACHER' || 
+                      t.role === 'PRINCIPAL' || 
+                      t.is_principal == 1 || 
+                      t.is_principal === true || 
+                      t.is_principal === '1'
+                    );
+                    if (!isTeacher || t.id === activeTimetableItem?.teacher_id) return false;
                     const dayName = activeTimetableItem?.day_of_week;
                     const periodNum = activeTimetableItem?.period_number;
                     const isOccupiedInPeriod = allTimetableEntries.some(entry => {

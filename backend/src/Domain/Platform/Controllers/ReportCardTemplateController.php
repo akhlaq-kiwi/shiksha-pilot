@@ -24,11 +24,11 @@ class ReportCardTemplateController extends BaseController
     private function ensureBuiltinReportCardTemplates(): void
     {
         try {
-            $stmt = $this->db->query("SELECT COUNT(*) FROM report_card_templates WHERE is_system_default = 1");
-            $count = $stmt ? (int)$stmt->fetchColumn() : 0;
+            $stmt = $this->db->query("SELECT COUNT(*) FROM report_card_templates WHERE code = 'cbse_classic' AND is_system_default = 1");
+            $hasClassic = $stmt ? (int)$stmt->fetchColumn() : 0;
             if ($stmt) $stmt->closeCursor();
 
-            if ($count < 4) {
+            if ($hasClassic < 1) {
                 $file025 = __DIR__ . '/../../Database/Migrations/025_ensure_builtin_report_card_templates.sql';
                 if (file_exists($file025)) {
                     $sql = file_get_contents($file025);
@@ -38,6 +38,21 @@ class ReportCardTemplateController extends BaseController
                     }
                 }
             }
+
+            // Migrate any schools/academic years from deprecated templates and remove deprecated rows
+            $this->db->exec("
+                UPDATE schools s
+                JOIN report_card_templates rct ON s.report_card_template_id = rct.id
+                SET s.report_card_template_id = 2
+                WHERE rct.code IN ('modern', 'traditional', 'primary_compact')
+            ");
+            $this->db->exec("
+                UPDATE academic_years ay
+                JOIN report_card_templates rct ON ay.report_card_template_id = rct.id
+                SET ay.report_card_template_id = 2
+                WHERE rct.code IN ('modern', 'traditional', 'primary_compact')
+            ");
+            $this->db->exec("DELETE FROM report_card_templates WHERE code IN ('modern', 'traditional', 'primary_compact')");
         } catch (\Throwable $e) {
             // Ignore fallback errors
         }
@@ -56,9 +71,10 @@ class ReportCardTemplateController extends BaseController
 
         $stmt = $this->db->query("
             SELECT t.*, 
-                   (SELECT COUNT(*) FROM schools s WHERE s.report_card_template_id = t.id OR (t.is_system_default = 1 AND s.report_card_template_id IS NULL AND t.id = 1)) as assigned_schools_count
+                   (SELECT COUNT(*) FROM schools s WHERE s.report_card_template_id = t.id OR (t.is_system_default = 1 AND s.report_card_template_id IS NULL AND t.id = 2)) as assigned_schools_count
             FROM report_card_templates t
-            ORDER BY t.is_system_default DESC, t.name ASC
+            WHERE t.code NOT IN ('modern', 'traditional', 'primary_compact')
+            ORDER BY (t.id = 2) DESC, t.is_system_default DESC, t.id ASC
         ");
         $templates = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -93,7 +109,7 @@ class ReportCardTemplateController extends BaseController
 
         $isDefault = (bool)$tpl['is_system_default'];
 
-        if ($isDefault && (int)$tpl['id'] === 1) {
+        if ($isDefault && (int)$tpl['id'] === 2) {
             $stmt = $this->db->prepare("
                 SELECT s.id, s.name, s.code, s.city, s.state, s.phone, s.contact_no, s.email, s.status, s.created_at, s.report_card_template_id
                 FROM schools s
@@ -254,7 +270,9 @@ class ReportCardTemplateController extends BaseController
         $schoolId = (int)($args['id'] ?? 0);
 
         $data = RequestParser::body($request);
-        $templateId = isset($data['template_id']) ? (int)$data['template_id'] : null;
+        $templateId = (isset($data['template_id']) && $data['template_id'] !== '' && $data['template_id'] !== null)
+            ? (int)$data['template_id']
+            : 2;
 
         if ($templateId !== null) {
             $chk = $this->db->prepare("SELECT id FROM report_card_templates WHERE id = ?");

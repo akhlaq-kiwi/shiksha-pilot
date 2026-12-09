@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Download, FileText, Printer } from 'lucide-react';
 import { Card, CardContent } from '../../../common/ui/card';
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '../../../common/ui/table';
@@ -42,19 +42,56 @@ export default function AcademicsPage({ timetable, subjects, results }) {
   const [selectedCard, setSelectedCard] = useState(null);
   const [isOpen, setIsOpen] = useState(false);
 
+  const refreshReportCardsRef = useRef(null);
+  const isRefreshingRef = useRef(false);
+
+  refreshReportCardsRef.current = async (showSpinner = false) => {
+    if (isRefreshingRef.current) return;
+    isRefreshingRef.current = true;
+    try {
+      const list = await studentService.getPublishedReportCards();
+      const safeList = list || [];
+      setReportCards(safeList);
+      setSelectedCard((prev) => {
+        if (!prev) return prev;
+        const match = safeList.find((c) => c.exam_id === prev.exam_id && c.student_id === prev.student_id);
+        return match || prev;
+      });
+    } catch (err) {
+      if (showSpinner) console.error(err);
+    } finally {
+      isRefreshingRef.current = false;
+      if (showSpinner) setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const loadReportCards = async () => {
-      try {
-        const list = await studentService.getPublishedReportCards();
-        setReportCards(list || []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
+    refreshReportCardsRef.current?.(true);
+
+    const handleRefresh = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshReportCardsRef.current?.(false);
     };
-    loadReportCards();
-  }, []);
+    const handleVisibility = () => {
+      if (!document.hidden) handleRefresh();
+    };
+
+    window.addEventListener('focus', handleRefresh);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('shikshapilot:signature-refresh', handleRefresh);
+    const intervalId = window.setInterval(() => {
+      if (isOpen && !document.hidden) {
+        handleRefresh();
+      }
+    }, 8000);
+
+    return () => {
+      window.removeEventListener('focus', handleRefresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('shikshapilot:signature-refresh', handleRefresh);
+      window.clearInterval(intervalId);
+    };
+  }, [isOpen]);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -254,7 +291,7 @@ export default function AcademicsPage({ timetable, subjects, results }) {
               </div>
 
               {/* Marks Table */}
-              <div className="py-6">
+              <div className="py-6 overflow-x-auto">
                 <table className="w-full text-left text-xs border border-zinc-400 border-collapse">
                   <thead>
                     <tr className="bg-zinc-100 border-b border-zinc-400">
@@ -313,12 +350,38 @@ export default function AcademicsPage({ timetable, subjects, results }) {
               {/* Signatures block */}
               <div className="absolute bottom-10 left-8 right-8 flex justify-between text-xs font-bold pt-8 border-t border-dashed border-zinc-400 font-sans">
                 <div className="inline-flex flex-col items-center">
-                  <div className="h-8"></div>
+                  <div className="h-10 flex items-end justify-center pb-1">
+                    {selectedCard.class_teacher_signature ? (
+                      <img
+                        key={selectedCard.class_teacher_signature}
+                        src={selectedCard.class_teacher_signature}
+                        alt="Class Teacher Signature"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                          window.dispatchEvent(new CustomEvent('shikshapilot:signature-refresh'));
+                        }}
+                        className="max-h-full max-w-[140px] w-auto h-auto object-contain"
+                      />
+                    ) : null}
+                  </div>
                   <div className="w-full border-b border-zinc-800 mb-1"></div>
                   <span className="text-zinc-700 whitespace-nowrap">Class Teacher</span>
                 </div>
                 <div className="inline-flex flex-col items-center">
-                  <div className="h-8"></div>
+                  <div className="h-10 flex items-end justify-center pb-1">
+                    {selectedCard.principal_signature ? (
+                      <img
+                        key={selectedCard.principal_signature}
+                        src={selectedCard.principal_signature}
+                        alt="Principal Signature & Stamp"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                          window.dispatchEvent(new CustomEvent('shikshapilot:signature-refresh'));
+                        }}
+                        className="max-h-full max-w-[140px] w-auto h-auto object-contain"
+                      />
+                    ) : null}
+                  </div>
                   <div className="w-full border-b border-zinc-800 mb-1"></div>
                   <span className="text-zinc-700 whitespace-nowrap">Principal Signature & Stamp</span>
                 </div>

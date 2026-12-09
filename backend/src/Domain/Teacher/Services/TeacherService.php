@@ -58,7 +58,7 @@ class TeacherService extends BaseService
         $stmtUser = $pdo->prepare("SELECT phone, role FROM users WHERE id = :id LIMIT 1");
         $stmtUser->execute([':id' => $teacherId]);
         $userObj = $stmtUser->fetch();
-        if (!$userObj || $userObj['role'] !== 'TEACHER') {
+        if (!$userObj || !in_array($userObj['role'], ['TEACHER', 'PRINCIPAL'])) {
             return [];
         }
         $phone = $userObj['phone'];
@@ -191,16 +191,60 @@ class TeacherService extends BaseService
         return $finalSchedule;
     }
 
-    public function getMyClasses(int $teacherId, int $schoolId, bool $onlyAssigned = false): array
+    private function resolveRequestedAcademicYearId(PDO $pdo, int $schoolId, ?int $explicitAyId = null): ?int
     {
+        $candidate = $explicitAyId;
+        if ($candidate === null || $candidate <= 0) {
+            $raw = $_SERVER['HTTP_X_ACADEMIC_YEAR_ID'] ?? $_SERVER['X_ACADEMIC_YEAR_ID'] ?? $_GET['academic_year_id'] ?? null;
+            if ($raw !== null && is_numeric($raw) && (int)$raw > 0) {
+                $candidate = (int)$raw;
+            }
+        }
+
+        if ($candidate !== null && $candidate > 0) {
+            $stmtCheck = $pdo->prepare("SELECT id FROM academic_years WHERE id = :id AND school_id = :sid LIMIT 1");
+            $stmtCheck->execute([':id' => $candidate, ':sid' => $schoolId]);
+            $found = $stmtCheck->fetchColumn();
+            if ($found !== false) {
+                return (int)$found;
+            }
+        }
+
+        $stmtActive = $pdo->prepare("
+            SELECT id FROM academic_years
+            WHERE school_id = :sid AND (is_current = 1 OR status = 'ACTIVE')
+            ORDER BY is_current DESC, start_date DESC, id DESC
+            LIMIT 1
+        ");
+        $stmtActive->execute([':sid' => $schoolId]);
+        $activeId = $stmtActive->fetchColumn();
+        return $activeId !== false ? (int)$activeId : null;
+    }
+
+    public function getMyClasses(int $teacherId, int $schoolId, bool $onlyAssigned = false, array $user = [], ?int $academicYearId = null): array
+    {
+        $pdo = $this->teacherRepo->getPdo();
+        $userPayload = !empty($user) ? $user : ['id' => $teacherId, 'school_id' => $schoolId];
+
         if ($onlyAssigned) {
-            $pdo = $this->teacherRepo->getPdo();
-            return $this->getTeacherAssignedClasses($pdo, ['id' => $teacherId, 'school_id' => $schoolId]);
+            return $this->getTeacherAssignedClasses($pdo, $userPayload, $academicYearId);
+        }
+
+        $targetAyId = $this->resolveRequestedAcademicYearId($pdo, $schoolId, $academicYearId);
+        if ($targetAyId !== null) {
+            $stmt = $pdo->prepare("
+                SELECT c.*, ay.name AS academic_year_name
+                FROM classes c
+                LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
+                WHERE c.school_id = :school_id AND c.academic_year_id = :ay_id
+                ORDER BY c.name ASC, c.id ASC
+            ");
+            $stmt->execute([':school_id' => $schoolId, ':ay_id' => $targetAyId]);
+            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
         }
 
         $res = $this->teacherRepo->getClasses($teacherId, $schoolId);
         if (empty($res)) {
-            $pdo = $this->teacherRepo->getPdo();
             $stmt = $pdo->prepare("
                 SELECT c.*, ay.name AS academic_year_name 
                 FROM classes c 
@@ -215,15 +259,75 @@ class TeacherService extends BaseService
         return $res;
     }
 
+    private function isPrincipal(\PDO $pdo, array $user): bool
+    {
+        $role = strtoupper((string)($user['role'] ?? ''));
+        if ($role === 'PRINCIPAL' || $role === 'SCHOOL_ADMIN' || $role === 'ADMIN') {
+            return true;
+        }
+        if (!empty($user['is_principal'])) {
+            return true;
+        }
+        $schoolId = (int)($user['school_id'] ?? 0);
+        $userId = (int)($user['id'] ?? 0);
+        if ($schoolId <= 0 || $userId <= 0) {
+            return false;
+        }
+        $phone = trim((string)($user['phone'] ?? ''));
+        if ($phone === '') {
+            $stmt = $pdo->prepare("SELECT phone FROM users WHERE id = :id LIMIT 1");
+            $stmt->execute([':id' => $userId]);
+            $phone = (string)$stmt->fetchColumn();
+        }
+        if ($phone === '') {
+            return false;
+        }
+        $stmtStaff = $pdo->prepare("
+            SELECT is_principal, role 
+            FROM staff 
+            WHERE school_id = :sid AND phone = :phone AND status = 'ACTIVE' 
+            ORDER BY id DESC 
+            LIMIT 1
+        ");
+        $stmtStaff->execute([':sid' => $schoolId, ':phone' => $phone]);
+        $staff = $stmtStaff->fetch(\PDO::FETCH_ASSOC);
+        if ($staff) {
+            if (!empty($staff['is_principal']) || strtoupper((string)$staff['role']) === 'PRINCIPAL') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private function validateClassTeacherAssignment(\PDO $pdo, array $user, int $classId): void
     {
         $schoolId = (int)$user['school_id'];
         
-        $stmtUser = $pdo->prepare("SELECT phone, role FROM users WHERE id = :id AND school_id = :sid LIMIT 1");
+        $stmtUser = $pdo->prepare("SELECT id, phone, email, role FROM users WHERE id = :id AND school_id = :sid LIMIT 1");
         $stmtUser->execute([':id' => $user['id'], ':sid' => $schoolId]);
-        $userObj = $stmtUser->fetch();
-        if (!$userObj || ($userObj['role'] !== 'TEACHER' && $userObj['role'] !== 'SCHOOL_ADMIN' && $userObj['role'] !== 'ADMIN')) {
+        $userObj = $stmtUser->fetch(\PDO::FETCH_ASSOC);
+        if (!$userObj || (!in_array($userObj['role'], ['TEACHER', 'PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN'], true))) {
             throw new \App\Shared\Exceptions\ForbiddenException("Access denied.");
+        }
+
+        $mergedUser = array_merge($user, $userObj);
+
+        // Principal / School Admin has oversight over all classes
+        if ($this->isPrincipal($pdo, $mergedUser)) {
+            return;
+        }
+
+        // Must be assigned as the class teacher for this class (check in the class's own academic year)
+        $stmtClassAy = $pdo->prepare("SELECT academic_year_id FROM classes WHERE id = :cid AND school_id = :sid LIMIT 1");
+        $stmtClassAy->execute([':cid' => $classId, ':sid' => $schoolId]);
+        $classAyVal = $stmtClassAy->fetchColumn();
+        $classAyId = ($classAyVal !== false && $classAyVal !== null) ? (int)$classAyVal : null;
+
+        $assigned = $this->getTeacherAssignedClasses($pdo, $mergedUser, $classAyId);
+        $assignedClassIds = array_map(function($c) { return (int)$c['id']; }, $assigned);
+
+        if (!in_array($classId, $assignedClassIds, true)) {
+            throw new \App\Shared\Exceptions\ForbiddenException("You are not assigned as the class teacher for this class.");
         }
     }
 
@@ -249,12 +353,14 @@ class TeacherService extends BaseService
             ];
         }
 
-        // 2. Resolve all classes assigned to this class teacher
+        // 2. Resolve all classes assigned to this class teacher in the active academic year
         $stmtClass = $pdo->prepare("
             SELECT c.id, c.name, c.section, c.academic_year_id
             FROM class_teacher_assignments cta
             JOIN classes c ON cta.class_id = c.id
+            JOIN academic_years ay ON c.academic_year_id = ay.id
             WHERE cta.teacher_id = :tid AND cta.school_id = :sid
+              AND (ay.status = 'ACTIVE' OR ay.is_current = 1)
             ORDER BY c.name ASC, c.section ASC
         ");
         $stmtClass->execute([':tid' => $staffId, ':sid' => $schoolId]);
@@ -475,6 +581,19 @@ class TeacherService extends BaseService
             $this->validateClassTeacherAssignment($pdo, $user, $classId);
         }
 
+        $stmtYearStatus = $pdo->prepare("
+            SELECT ay.status
+            FROM classes c
+            LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
+            WHERE c.id = :class_id AND c.school_id = :school_id
+            LIMIT 1
+        ");
+        $stmtYearStatus->execute([':class_id' => $classId, ':school_id' => $schoolId]);
+        $ayStatus = strtoupper(trim((string)($stmtYearStatus->fetchColumn() ?: '')));
+        $statusFilter = $ayStatus === 'ARCHIVED'
+            ? "s.status IN ('ACTIVE', 'Alumni')"
+            : "s.status = 'ACTIVE'";
+
         $stmt = $pdo->prepare("
             SELECT s.*,
                    CASE 
@@ -486,7 +605,8 @@ class TeacherService extends BaseService
                    c.name AS class_name, c.section
             FROM students s
             LEFT JOIN classes c ON s.class_id = c.id
-            WHERE s.class_id = :class_id AND s.school_id = :school_id AND s.status = 'ACTIVE'
+            WHERE s.class_id = :class_id AND s.school_id = :school_id AND {$statusFilter}
+              AND (s.academic_year_id = c.academic_year_id OR c.academic_year_id IS NULL OR s.academic_year_id IS NULL)
             ORDER BY CASE WHEN s.roll_no IS NULL OR s.roll_no = '' THEN 1 ELSE 0 END, CAST(s.roll_no AS UNSIGNED) ASC, name
         ");
         $stmt->execute([':class_id' => $classId, ':school_id' => $schoolId]);
@@ -524,9 +644,13 @@ class TeacherService extends BaseService
 
             if ($workingYear) {
                 $startDate = $workingYear['start_date'];
+                $endDate = $workingYear['end_date'] ?? null;
                 $today = date('Y-m-d');
                 if ($date < $startDate) {
                     throw new ValidationException(['date' => "Cannot mark attendance before the academic year started ($startDate)."]);
+                }
+                if ($endDate && $date > $endDate) {
+                    throw new ValidationException(['date' => "Cannot mark attendance after the academic year ended ($endDate)."]);
                 }
                 if ($date > $today) {
                     throw new ValidationException(['date' => "Cannot mark attendance for a future date."]);
@@ -569,7 +693,7 @@ class TeacherService extends BaseService
                 }
                 $pdo->commit();
 
-                $this->dispatchAbsentNotifications($pdo, $schoolId, $absentStudentIds);
+                $this->dispatchAbsentNotifications($pdo, $schoolId, $absentStudentIds, $date);
 
                 return ['success' => true, 'date' => $date, 'count' => count($records)];
             } catch (\Throwable $e) {
@@ -631,15 +755,19 @@ class TeacherService extends BaseService
         ]);
 
         if (strtolower((string)$status) === 'absent') {
-            $this->dispatchAbsentNotifications($pdo, $schoolId, [$studentId]);
+            $this->dispatchAbsentNotifications($pdo, $schoolId, [$studentId], $date);
         }
 
         return ['success' => true, 'date' => $date, 'status' => $status];
     }
 
-    private function dispatchAbsentNotifications(PDO $pdo, int $schoolId, array $absentStudentIds): void
+    private function dispatchAbsentNotifications(PDO $pdo, int $schoolId, array $absentStudentIds, ?string $attendanceDate = null): void
     {
         if (empty($absentStudentIds)) return;
+        $normalizedDate = $attendanceDate !== null ? substr(trim($attendanceDate), 0, 10) : date('Y-m-d');
+        if ($normalizedDate !== date('Y-m-d')) {
+            return;
+        }
         try {
             $dispatcher = new \App\Shared\Notifications\PushDispatcher(
                 $pdo,
@@ -712,6 +840,9 @@ class TeacherService extends BaseService
         if ($classId !== null && !empty($user)) {
             $pdo = $this->attendanceRepo->getPdo();
             $this->validateClassTeacherAssignment($pdo, $user, $classId);
+        }
+        if (!empty($user['school_id']) && empty($filters['school_id'])) {
+            $filters['school_id'] = (int)$user['school_id'];
         }
         return $this->attendanceRepo->findByMarker($teacherId, $filters);
     }
@@ -838,7 +969,7 @@ class TeacherService extends BaseService
         $stmtUser = $pdo->prepare("SELECT phone, role FROM users WHERE id = :id LIMIT 1");
         $stmtUser->execute([':id' => $userId]);
         $userObj = $stmtUser->fetch();
-        if (!$userObj || $userObj['role'] !== 'TEACHER') {
+        if (!$userObj || !in_array($userObj['role'], ['TEACHER', 'PRINCIPAL'])) {
             return $defaultSalaryResponse;
         }
         $phone = $userObj['phone'];
@@ -872,16 +1003,41 @@ class TeacherService extends BaseService
         // Find previous academic year & previous staff record
         $stmtPrevYear = $pdo->prepare("
             SELECT * FROM academic_years 
-            WHERE school_id = :sid AND id < :ayid 
-            ORDER BY id DESC LIMIT 1
+            WHERE school_id = :sid AND start_date < :curr_start_date 
+            ORDER BY start_date DESC LIMIT 1
         ");
-        $stmtPrevYear->execute([':sid' => $schoolId, ':ayid' => $currYearId]);
+        $stmtPrevYear->execute([':sid' => $schoolId, ':curr_start_date' => $workingYear['start_date']]);
         $prevYear = $stmtPrevYear->fetch();
         $prevStaff = null;
         if ($prevYear) {
-            $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND phone = :phone LIMIT 1");
-            $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':phone' => $phone]);
-            $prevStaff = $stmtPrevStaff->fetch();
+            $rawCurrEmpId = trim((string)($currStaff['employee_id'] ?? ''));
+            if ($rawCurrEmpId !== '') {
+                $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND employee_id = :emp_id LIMIT 1");
+                $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':emp_id' => $rawCurrEmpId]);
+                $prevStaff = $stmtPrevStaff->fetch();
+            }
+            if (!$prevStaff && !empty($phone)) {
+                $digits = preg_replace('/[^0-9]/', '', $phone);
+                $last10 = strlen($digits) >= 10 ? substr($digits, -10) : '';
+                if ($last10 !== '') {
+                    $stmtPrevStaff = $pdo->prepare("
+                        SELECT * FROM staff
+                        WHERE school_id = :sid AND academic_year_id = :ayid
+                          AND (phone = :phone OR (phone IS NOT NULL AND RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) = :last10))
+                        LIMIT 1
+                    ");
+                    $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':phone' => $phone, ':last10' => $last10]);
+                } else {
+                    $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND phone = :phone LIMIT 1");
+                    $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':phone' => $phone]);
+                }
+                $prevStaff = $stmtPrevStaff->fetch();
+            }
+            if (!$prevStaff && !empty($currStaff['email'])) {
+                $stmtPrevStaff = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND academic_year_id = :ayid AND LOWER(TRIM(email)) = LOWER(TRIM(:email)) LIMIT 1");
+                $stmtPrevStaff->execute([':sid' => $schoolId, ':ayid' => (int)$prevYear['id'], ':email' => $currStaff['email']]);
+                $prevStaff = $stmtPrevStaff->fetch();
+            }
         }
         $prevStaffId = $prevStaff ? (int)$prevStaff['id'] : $currStaffId;
         $staffIds = array_filter(array_unique([$currStaffId, $prevStaffId]));
@@ -889,9 +1045,15 @@ class TeacherService extends BaseService
             $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND employee_id = :emp_id");
             $stmtAllStaff->execute([':sid' => $schoolId, ':emp_id' => $currStaff['employee_id']]);
             $staffIds = array_filter(array_unique(array_merge($staffIds, $stmtAllStaff->fetchAll(PDO::FETCH_COLUMN))));
-        } else if (!empty($currStaff['name'])) {
-            $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND name = :name");
-            $stmtAllStaff->execute([':sid' => $schoolId, ':name' => $currStaff['name']]);
+        }
+        if (!empty($phone)) {
+            $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND phone = :phone");
+            $stmtAllStaff->execute([':sid' => $schoolId, ':phone' => $phone]);
+            $staffIds = array_filter(array_unique(array_merge($staffIds, $stmtAllStaff->fetchAll(PDO::FETCH_COLUMN))));
+        }
+        if (!empty($currStaff['email'])) {
+            $stmtAllStaff = $pdo->prepare("SELECT id FROM staff WHERE school_id = :sid AND LOWER(TRIM(email)) = LOWER(TRIM(:email))");
+            $stmtAllStaff->execute([':sid' => $schoolId, ':email' => $currStaff['email']]);
             $staffIds = array_filter(array_unique(array_merge($staffIds, $stmtAllStaff->fetchAll(PDO::FETCH_COLUMN))));
         }
         $inStaffIds = implode(',', array_map('intval', $staffIds));
@@ -978,12 +1140,15 @@ class TeacherService extends BaseService
             }
         }
 
-        // 5. Handle previous academic year
+        // 5. Handle previous academic year (only if the teacher actually existed in that previous year)
         $prevPayments = [];
         $hasUnpaidPrev = false;
         $prevYearName = '';
+        $prevAcademicMonths = [];
+        $oldPaidMonthsMap = [];
+        $prevSalary = $currSalary;
 
-        if ($prevYear) {
+        if ($prevYear && $prevStaff) {
             $prevYearId = (int)$prevYear['id'];
             $prevYearName = $prevYear['name'];
             $prevSalary = (float)($prevStaff['salary'] ?? $currSalary);
@@ -1004,13 +1169,21 @@ class TeacherService extends BaseService
                   AND staff_id IN ({$inStaffIds}) 
                   AND (
                       (academic_year_id = :prev_ayid AND payment_month NOT LIKE 'Previous Year - %')
-                      " . ($nextAyId > 0 ? "OR (academic_year_id = :next_ayid AND payment_month LIKE 'Previous Year - %')" : "") . "
+                      OR (
+                          academic_year_id IN (
+                              SELECT id FROM academic_years 
+                              WHERE school_id = :sid_ay AND start_date > :prev_start_date
+                          )
+                          AND payment_month LIKE 'Previous Year - %'
+                      )
                   )
             ");
-            $paramsOldPaid = [':sid' => $schoolId, ':prev_ayid' => $prevYearId];
-            if ($nextAyId > 0) {
-                $paramsOldPaid[':next_ayid'] = $nextAyId;
-            }
+            $paramsOldPaid = [
+                ':sid' => $schoolId,
+                ':prev_ayid' => $prevYearId,
+                ':sid_ay' => $schoolId,
+                ':prev_start_date' => $prevYear['start_date']
+            ];
             $stmtOldPaid->execute($paramsOldPaid);
             $oldPaidRecords = $stmtOldPaid->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
@@ -1078,27 +1251,7 @@ class TeacherService extends BaseService
                         'status' => 'Paid'
                     ];
                 } else {
-                    $monthSalary = $prevSalary;
-                    if (!empty($prevJoiningDateStr)) {
-                        try {
-                            $joiningDateObj = new \DateTime($prevJoiningDateStr);
-                            $joiningYM = $joiningDateObj->format('Y-m');
-                            $ayStartYear = (int)date('Y', strtotime($prevYear['start_date'] ?? date('Y-04-01')));
-                            $mNum = $monthMap[$month] ?? '01';
-                            $mIdx = array_search($month, ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March']);
-                            $mYear = ($mIdx !== false && $mIdx >= 9) ? ($ayStartYear + 1) : $ayStartYear;
-                            $targetYM = sprintf("%04d-%02d", $mYear, (int)$mNum);
-
-                            if ($targetYM === $joiningYM) {
-                                $daysInMonth = (int)$joiningDateObj->format('t');
-                                $dayNum = (int)$joiningDateObj->format('d');
-                                $workedDays = ($daysInMonth - $dayNum) + 1;
-                                if ($workedDays < $daysInMonth && $workedDays > 0) {
-                                    $monthSalary = round(($workedDays / $daysInMonth) * $prevSalary);
-                                }
-                            }
-                        } catch (\Exception $e) {}
-                    }
+                    $monthSalary = $this->calculateStaffMonthlySalary($pdo, $schoolId, (int)$prevStaff['id'], $prevSalary, $month, $prevYear);
 
                     $prevPayments[] = [
                         'id' => 0,
@@ -1111,8 +1264,6 @@ class TeacherService extends BaseService
                 }
             }
         }
-
-        $prevSalary = $prevStaff ? (float)($prevStaff['salary'] ?? 0.0) : $currSalary;
 
         return [
             'academic_year' => $workingYear ? $workingYear['name'] : '—',
@@ -1163,14 +1314,15 @@ class TeacherService extends BaseService
         $totalDaysInMonth = (int)date('t', strtotime($startDate));
         $endDate = sprintf("%04d-%02d-%02d", $mYear, (int)$mNum, $totalDaysInMonth);
 
+        $stmtStaff = $pdo->prepare("SELECT joining_date FROM staff WHERE id = :st_id LIMIT 1");
+        $stmtStaff->execute([':st_id' => $staffId]);
+        $joiningDateRaw = $stmtStaff->fetchColumn();
+        $joiningDateStr = !empty($joiningDateRaw) ? substr((string)$joiningDateRaw, 0, 10) : '';
+
         $currentDate = date('Y-m-d');
         if ($currentDate <= $endDate) {
             // Month is currently in progress or in the future -> Return base salary (or joining month prorated salary)
-            $stmtStaff = $pdo->prepare("SELECT joining_date FROM staff WHERE id = :st_id LIMIT 1");
-            $stmtStaff->execute([':st_id' => $staffId]);
-            $joiningDateStr = $stmtStaff->fetchColumn();
-
-            if (!empty($joiningDateStr)) {
+            if ($joiningDateStr !== '') {
                 try {
                     $joiningDateObj = new \DateTime((string)$joiningDateStr);
                     $joiningYM = $joiningDateObj->format('Y-m');
@@ -1213,16 +1365,19 @@ class TeacherService extends BaseService
         $stmtLeave->execute([':sid' => $schoolId, ':st_id' => $staffId, ':sdate' => $startDate, ':edate' => $endDate]);
         $leaveCount = (int)$stmtLeave->fetchColumn();
 
-        // 4. Count Sundays in month
+        // 4. Count Sundays in month (excluding pre-joining dates)
         $sundayCount = 0;
         for ($d = 1; $d <= $totalDaysInMonth; $d++) {
             $dtStr = sprintf("%04d-%02d-%02d", $mYear, (int)$mNum, $d);
+            if ($joiningDateStr !== '' && $dtStr < $joiningDateStr) {
+                continue;
+            }
             if (date('N', strtotime($dtStr)) == 7) {
                 $sundayCount++;
             }
         }
 
-        // 5. Count Holidays in month (excluding Sundays)
+        // 5. Count Holidays in month (excluding Sundays and pre-joining dates)
         $stmtHol = $pdo->prepare("
             SELECT date FROM holidays 
             WHERE school_id = :sid AND date >= :sdate AND date <= :edate
@@ -1231,6 +1386,9 @@ class TeacherService extends BaseService
         $holidays = $stmtHol->fetchAll(PDO::FETCH_COLUMN);
         $holidayCount = 0;
         foreach ($holidays as $hDate) {
+            if ($joiningDateStr !== '' && $hDate < $joiningDateStr) {
+                continue;
+            }
             if (date('N', strtotime($hDate)) != 7) {
                 $holidayCount++;
             }
@@ -1259,28 +1417,46 @@ class TeacherService extends BaseService
     {
         $pdo = $this->teacherRepo->getPdo();
 
-        // 1. Get user phone
-        $stmtUser = $pdo->prepare("SELECT phone FROM users WHERE id = :id LIMIT 1");
+        // 1. Get user phone & email
+        $stmtUser = $pdo->prepare("SELECT phone, email FROM users WHERE id = :id LIMIT 1");
         $stmtUser->execute([':id' => $userId]);
-        $phone = $stmtUser->fetchColumn();
-        if (!$phone) {
-            throw new NotFoundException('User not found');
-        }
+        $uRow = $stmtUser->fetch(PDO::FETCH_ASSOC);
+        $phone = $uRow['phone'] ?? '';
+        $cleanPhone = preg_replace('/\D/', '', $phone);
+        $last10 = strlen($cleanPhone) >= 10 ? substr($cleanPhone, -10) : $cleanPhone;
 
         // 2. Fetch staff payment details
         $stmt = $pdo->prepare("
-            SELECT sp.*, st.name AS staff_name, st.employee_id, sch.name AS school_name, sch.logo_path
+            SELECT sp.*, st.id AS staff_id, st.name AS staff_name, st.employee_id, st.role, st.department, st.salary AS base_salary, st.joining_date,
+                   sch.name AS school_name, sch.logo_path,
+                   ay.start_date AS ay_start_date, ay.end_date AS ay_end_date, ay.name AS ay_name
             FROM staff_payments sp
             JOIN staff st ON sp.staff_id = st.id
             JOIN schools sch ON sp.school_id = sch.id
-            WHERE sp.id = :id AND sp.school_id = :sid AND st.phone = :phone
+            LEFT JOIN academic_years ay ON sp.academic_year_id = ay.id
+            WHERE sp.id = :id AND sp.school_id = :sid
             LIMIT 1
         ");
-        $stmt->execute([':id' => $paymentId, ':sid' => $schoolId, ':phone' => $phone]);
+        $stmt->execute([':id' => $paymentId, ':sid' => $schoolId]);
         $payment = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$payment) {
             throw new NotFoundException('Salary payment record not found');
         }
+
+        // Verify this payment belongs to this teacher (or teacher's associated staff record)
+        $staffIds = $this->getTeacherStaffIds($pdo, ['id' => $userId, 'school_id' => $schoolId, 'phone' => $phone, 'email' => $uRow['email'] ?? '']);
+        if (!in_array((int)$payment['staff_id'], $staffIds, true) && (string)$payment['phone'] !== (string)$phone && substr(preg_replace('/\D/', '', (string)($payment['phone'] ?? '')), -10) !== $last10) {
+            // Also allow if user is Principal or School Admin
+            $stmtRole = $pdo->prepare("SELECT role FROM users WHERE id = :id LIMIT 1");
+            $stmtRole->execute([':id' => $userId]);
+            $userRole = $stmtRole->fetchColumn();
+            if ($userRole !== 'PRINCIPAL' && $userRole !== 'SCHOOL_ADMIN' && $userRole !== 'ADMIN') {
+                throw new NotFoundException('Salary payment record not found for this user');
+            }
+        }
+
+        // Compute attendance breakdown & deductions
+        $details = $this->computeSalaryBreakdownDetails($pdo, $payment);
 
         // 3. Generate PDF content
         $pdf = new SimplePdf();
@@ -1306,12 +1482,32 @@ class TeacherService extends BaseService
             "Logo Path: " . ($payment['logo_path'] ?? ''),
             "---",
             "Employee Name: " . $payment['staff_name'],
-            "Employee ID: " . ($payment['employee_id'] ?? '—'),
-            "Month: " . $payment['payment_month'],
-            "Amount Disbursed: INR " . number_format((float)$payment['amount_paid'], 2),
-            "Disbursed Date: " . $paymentDateFormatted,
-            "---",
+            "Employee ID: " . ($payment['employee_id'] ?: '—'),
+            "Designation: " . ($payment['role'] ?: 'Teacher'),
+            "Department: " . ($payment['department'] ?: 'General'),
+            "Academic Year: " . ($payment['ay_name'] ?: ($details['year'] . '-' . ($details['year'] + 1))),
+            "Month: " . $payment['payment_month'] . ' ' . $details['year'],
+            "Payment Month: " . $payment['payment_month'],
+            "Payment Date: " . $paymentDateFormatted,
+            "Transaction ID: TXN-SL-" . str_pad((string)$payment['id'], 5, '0', STR_PAD_LEFT),
             "Status: PAID",
+            "---",
+            "Base Salary: " . number_format($details['base_salary'], 2),
+            "Total Days: " . $details['total_days'] . " Days",
+            "Paid Days: " . $details['paid_days'] . " Days",
+            "Present Days: " . $details['present_count'] . " Days",
+            "Paid Leaves: " . $details['paid_leave_count'] . " Day(s)",
+            "Unpaid Leaves: " . $details['unpaid_leave_count'] . " Day(s)",
+            "Sundays & Holidays: " . ($details['sunday_count'] + $details['holiday_count']) . " Days",
+            "Absent Days: " . $details['pure_absent_count'] . " Days",
+            "Absent Dates: " . ($details['pure_absent_dates_display'] ?: 'None'),
+            "Unpaid Leave Dates: " . ($details['unpaid_leave_dates_display'] ?: 'None'),
+            "Paid Leave Dates: " . ($details['paid_leave_dates_display'] ?: 'None'),
+            "All Unpaid Dates: " . $details['absent_dates_display'],
+            "Attendance Deduction: " . number_format($details['attendance_deduction'], 2),
+            "Late Penalty Deduction: " . number_format($details['late_penalty_deduction'], 2),
+            "Amount Disbursed: " . number_format((float)$payment['amount_paid'], 2),
+            "Disbursed Date: " . $paymentDateFormatted,
             "---",
             "This is a computer-generated salary slip. No signature is required."
         ];
@@ -1322,6 +1518,199 @@ class TeacherService extends BaseService
         return [
             'data' => $pdfData,
             'filename' => $filename
+        ];
+    }
+
+    public function computeSalaryBreakdownDetails(PDO $pdo, array $payment): array
+    {
+        $schoolId = (int)$payment['school_id'];
+        $staffId = (int)$payment['staff_id'];
+        $month = trim($payment['payment_month'] ?? '');
+        $baseSalary = (float)($payment['base_salary'] ?? $payment['amount_paid'] ?? 0.0);
+        $joiningDate = $payment['joining_date'] ?? null;
+
+        $monthMapNums = [
+            'January' => '01', 'February' => '02', 'March' => '03',
+            'April' => '04', 'May' => '05', 'June' => '06',
+            'July' => '07', 'August' => '08', 'September' => '09',
+            'October' => '10', 'November' => '11', 'December' => '12'
+        ];
+        $allAcademicMonths = [
+            'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March'
+        ];
+        $ayStartYear = !empty($payment['ay_start_date']) ? (int)date('Y', strtotime($payment['ay_start_date'])) : (int)date('Y');
+        $mNum = $monthMapNums[$month] ?? (!empty($payment['payment_date']) ? date('m', strtotime($payment['payment_date'])) : '01');
+        $mYearIndex = array_search($month, $allAcademicMonths);
+        $mYear = ($mYearIndex !== false && $mYearIndex >= 9) ? ($ayStartYear + 1) : $ayStartYear;
+        $ymPrefix = sprintf("%04d-%02d", $mYear, (int)$mNum);
+
+        $startDate = "{$ymPrefix}-01";
+        $totalDaysInMonth = (int)date('t', strtotime($startDate));
+        $endDate = sprintf("%04d-%02d-%02d", $mYear, (int)$mNum, $totalDaysInMonth);
+
+        // Settings
+        $stmtSett = $pdo->prepare("SELECT allowed_leaves, late_penalty_amount FROM teacher_attendance_settings WHERE school_id = :sid LIMIT 1");
+        $stmtSett->execute([':sid' => $schoolId]);
+        $settRow = $stmtSett->fetch(PDO::FETCH_ASSOC);
+        $allowedLeaves = (isset($settRow['allowed_leaves']) && $settRow['allowed_leaves'] !== '') ? (int)$settRow['allowed_leaves'] : 0;
+        $latePenaltyAmount = (float)($settRow['late_penalty_amount'] ?? 0.0);
+
+        // Holidays
+        $stmtHol = $pdo->prepare("SELECT date, name FROM holidays WHERE school_id = :sid AND date >= :sdate AND date <= :edate");
+        $stmtHol->execute([':sid' => $schoolId, ':sdate' => $startDate, ':edate' => $endDate]);
+        $holidayRows = $stmtHol->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $holidayMap = [];
+        foreach ($holidayRows as $h) {
+            $holidayMap[$h['date']] = $h['name'];
+        }
+
+        // Attendance
+        $stmtAtt = $pdo->prepare("SELECT date, status, is_late FROM teacher_attendance WHERE school_id = :sid AND staff_id = :st_id AND date >= :sdate AND date <= :edate ORDER BY date ASC");
+        $stmtAtt->execute([':sid' => $schoolId, ':st_id' => $staffId, ':sdate' => $startDate, ':edate' => $endDate]);
+        $attRows = $stmtAtt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $attendanceMap = [];
+        foreach ($attRows as $a) {
+            $attendanceMap[$a['date']] = $a;
+        }
+
+        $presentDates = [];
+        $leaveDates = [];
+        $absentDates = [];
+        $sundayDates = [];
+        $holidayDates = [];
+        $lateDates = [];
+        $preJoiningDates = [];
+
+        for ($d = 1; $d <= $totalDaysInMonth; $d++) {
+            $dateStr = sprintf("%04d-%02d-%02d", $mYear, (int)$mNum, $d);
+
+            if (!empty($joiningDate) && $dateStr < $joiningDate) {
+                $preJoiningDates[] = $dateStr;
+                continue;
+            }
+
+            if (date('N', strtotime($dateStr)) == 7) {
+                $sundayDates[] = $dateStr;
+                continue;
+            }
+
+            if (isset($holidayMap[$dateStr])) {
+                $holidayDates[] = $dateStr;
+                continue;
+            }
+
+            if (isset($attendanceMap[$dateStr])) {
+                $rec = $attendanceMap[$dateStr];
+                if ($rec['status'] === 'Present') {
+                    $presentDates[] = $dateStr;
+                    if (!empty($rec['is_late'])) {
+                        $lateDates[] = $dateStr;
+                    }
+                } elseif ($rec['status'] === 'Leave') {
+                    $leaveDates[] = $dateStr;
+                } else {
+                    $absentDates[] = $dateStr;
+                }
+            } else {
+                $absentDates[] = $dateStr;
+            }
+        }
+
+        $presentCount = count($presentDates);
+        $leaveCount = count($leaveDates);
+        $sundayCount = count($sundayDates);
+        $holidayCount = count($holidayDates);
+        $preJoiningCount = count($preJoiningDates);
+
+        $paidLeaveDays = min($leaveCount, $allowedLeaves);
+        $unpaidLeaveDays = max(0, $leaveCount - $allowedLeaves);
+        
+        $paidLeaveDates = [];
+        $unpaidLeaveDates = [];
+        if ($paidLeaveDays > 0) {
+            $paidLeaveDates = array_slice($leaveDates, 0, $paidLeaveDays);
+        }
+        if ($unpaidLeaveDays > 0) {
+            $unpaidLeaveDates = array_slice($leaveDates, $paidLeaveDays);
+        }
+        
+        $allUnpaidDates = array_merge($absentDates, $unpaidLeaveDates);
+        sort($allUnpaidDates);
+
+        $paidDays = $presentCount + $paidLeaveDays + $sundayCount + $holidayCount;
+        
+        $latePenaltyDeduction = 0.0;
+        if ($latePenaltyAmount > 0 && count($lateDates) > 0) {
+            $latePenaltyDeduction = count($lateDates) * $latePenaltyAmount;
+        }
+        
+        $amountPaid = (float)($payment['amount_paid'] ?? 0.0);
+        $totalDeduction = max(0.0, $baseSalary - $amountPaid);
+        $attendanceDeduction = max(0.0, $totalDeduction - $latePenaltyDeduction);
+
+        $monthShort = substr($month, 0, 3);
+
+        $formattedPureAbsentDates = [];
+        foreach ($absentDates as $ad) {
+            $formattedPureAbsentDates[] = date('d', strtotime($ad));
+        }
+        $pureAbsentDatesDisplay = !empty($formattedPureAbsentDates)
+            ? implode(', ', $formattedPureAbsentDates) . ' ' . $monthShort
+            : '';
+
+        $formattedUnpaidLeaveDates = [];
+        foreach ($unpaidLeaveDates as $uld) {
+            $formattedUnpaidLeaveDates[] = date('d', strtotime($uld));
+        }
+        $unpaidLeaveDatesDisplay = !empty($formattedUnpaidLeaveDates)
+            ? implode(', ', $formattedUnpaidLeaveDates) . ' ' . $monthShort
+            : '';
+
+        $formattedPaidLeaveDates = [];
+        foreach ($paidLeaveDates as $pld) {
+            $formattedPaidLeaveDates[] = date('d', strtotime($pld));
+        }
+        $paidLeaveDatesDisplay = !empty($formattedPaidLeaveDates)
+            ? implode(', ', $formattedPaidLeaveDates) . ' ' . $monthShort
+            : '';
+
+        $formattedAbsentDates = [];
+        foreach ($allUnpaidDates as $ud) {
+            $formattedAbsentDates[] = date('d', strtotime($ud));
+        }
+        $absentDatesDisplay = !empty($formattedAbsentDates) 
+            ? implode(', ', $formattedAbsentDates) . ' ' . $monthShort
+            : 'None (Full Attendance)';
+
+        return [
+            'base_salary' => $baseSalary,
+            'total_days' => $totalDaysInMonth,
+            'paid_days' => $paidDays,
+            'present_count' => $presentCount,
+            'leave_count' => $leaveCount,
+            'allowed_leaves' => $allowedLeaves,
+            'paid_leave_count' => $paidLeaveDays,
+            'paid_leave_dates' => $paidLeaveDates,
+            'paid_leave_dates_display' => $paidLeaveDatesDisplay,
+            'unpaid_leave_count' => $unpaidLeaveDays,
+            'unpaid_leave_dates' => $unpaidLeaveDates,
+            'unpaid_leave_dates_display' => $unpaidLeaveDatesDisplay,
+            'pure_absent_count' => count($absentDates),
+            'pure_absent_dates' => $absentDates,
+            'pure_absent_dates_display' => $pureAbsentDatesDisplay,
+            'sunday_count' => $sundayCount,
+            'holiday_count' => $holidayCount,
+            'pre_joining_count' => $preJoiningCount,
+            'absent_count' => count($allUnpaidDates),
+            'absent_dates_list' => $allUnpaidDates,
+            'absent_dates_display' => $absentDatesDisplay,
+            'late_count' => count($lateDates),
+            'late_penalty_amount' => $latePenaltyAmount,
+            'late_penalty_deduction' => $latePenaltyDeduction,
+            'attendance_deduction' => $attendanceDeduction,
+            'amount_paid' => $amountPaid,
+            'month' => $month,
+            'year' => $mYear
         ];
     }
 
@@ -1371,105 +1760,123 @@ class TeacherService extends BaseService
         return array_values(array_unique(array_filter($ids)));
     }
 
-    public function getTeacherAssignedClasses(PDO $pdo, array $user): array
+    public function getTeacherAssignedClasses(PDO $pdo, array $user, ?int $academicYearId = null): array
     {
         $schoolId = (int)($user['school_id'] ?? 0);
+        $role = strtoupper((string)($user['role'] ?? ''));
+        $isPrincipalOrAdmin = in_array($role, ['PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN'], true) || $this->isPrincipal($pdo, $user);
+        $targetAyId = $this->resolveRequestedAcademicYearId($pdo, $schoolId, $academicYearId);
+
+        $filterUnsectioned = function(array $list): array {
+            $hasSections = [];
+            foreach ($list as $c) {
+                $name = strtolower(trim((string)($c['name'] ?? '')));
+                $sec = trim((string)($c['section'] ?? ''));
+                if ($sec !== '') {
+                    $hasSections[$name] = true;
+                }
+            }
+            $res = [];
+            foreach ($list as $c) {
+                $name = strtolower(trim((string)($c['name'] ?? '')));
+                $sec = trim((string)($c['section'] ?? ''));
+                if ($sec === '' && !empty($hasSections[$name])) {
+                    continue; // Skip unsectioned duplicate since sectioned entries exist
+                }
+                $res[] = $c;
+            }
+            return $res;
+        };
+
+        $ayCondition = $targetAyId !== null
+            ? "c.academic_year_id = :ay_id"
+            : "(ay.status = 'ACTIVE' OR ay.is_current = 1)";
+
+        // Principal / School Admin can access all school classes in the working academic year
+        if ($isPrincipalOrAdmin) {
+            $stmtAll = $pdo->prepare("
+                SELECT DISTINCT c.id, c.name, c.section, c.academic_year_id
+                FROM classes c
+                JOIN academic_years ay ON c.academic_year_id = ay.id
+                WHERE c.school_id = :sid
+                  AND {$ayCondition}
+                ORDER BY c.name ASC, c.section ASC
+            ");
+            $params = [':sid' => $schoolId];
+            if ($targetAyId !== null) {
+                $params[':ay_id'] = $targetAyId;
+            }
+            $stmtAll->execute($params);
+            $allSchoolClasses = $stmtAll->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            if (!empty($allSchoolClasses)) {
+                return $filterUnsectioned($allSchoolClasses);
+            }
+            return [];
+        }
+
         $staffIds = $this->getTeacherStaffIds($pdo, $user);
         if (empty($staffIds)) {
             return [];
         }
 
-        // Fetch active working academic year ID
-        $stmtAy = $pdo->prepare("SELECT id FROM academic_years WHERE school_id = :sid AND (status = 'ACTIVE' OR is_current = 1) ORDER BY start_date DESC LIMIT 1");
-        $stmtAy->execute([':sid' => $schoolId]);
-        $activeAyId = (int)($stmtAy->fetchColumn() ?: 0);
-
         $inClause = implode(',', array_map('intval', $staffIds));
 
-        // 1. Fetch direct class assignments belonging to active academic year
+        // 1. Fetch direct class assignments belonging to working academic year
         $stmtAssign = $pdo->prepare("
             SELECT DISTINCT c.id, c.name, c.section, c.academic_year_id
             FROM class_teacher_assignments cta
             JOIN classes c ON cta.class_id = c.id
             JOIN academic_years ay ON c.academic_year_id = ay.id
             WHERE cta.school_id = :sid AND cta.teacher_id IN ({$inClause})
-              AND (ay.status = 'ACTIVE' OR ay.is_current = 1)
+              AND {$ayCondition}
             ORDER BY c.name ASC, c.section ASC
         ");
-        $stmtAssign->execute([':sid' => $schoolId]);
+        $paramsAssign = [':sid' => $schoolId];
+        if ($targetAyId !== null) {
+            $paramsAssign[':ay_id'] = $targetAyId;
+        }
+        $stmtAssign->execute($paramsAssign);
         $activeClasses = $stmtAssign->fetchAll(PDO::FETCH_ASSOC) ?: [];
-        if (!empty($activeClasses)) {
-            return $activeClasses;
-        }
-
-        // 2. Auto-heal: If teacher has assignments in older academic year classes, resolve corresponding class in active academic year
-        if ($activeAyId > 0) {
-            $stmtOlder = $pdo->prepare("
-                SELECT DISTINCT cta.teacher_id, c.name, c.section
-                FROM class_teacher_assignments cta
-                JOIN classes c ON cta.class_id = c.id
-                WHERE cta.school_id = :sid AND cta.teacher_id IN ({$inClause})
-            ");
-            $stmtOlder->execute([':sid' => $schoolId]);
-            $olderAssignments = $stmtOlder->fetchAll(PDO::FETCH_ASSOC) ?: [];
-
-            if (!empty($olderAssignments)) {
-                $stmtFindActive = $pdo->prepare("
-                    SELECT id, name, section, academic_year_id
-                    FROM classes
-                    WHERE school_id = :sid AND academic_year_id = :ayid
-                      AND LOWER(name) = LOWER(:name)
-                      AND (section = :sec OR (section IS NULL AND :sec_null = 1))
-                    LIMIT 1
-                ");
-                $stmtInsCta = $pdo->prepare("
-                    INSERT INTO class_teacher_assignments (school_id, class_id, teacher_id)
-                    VALUES (:sid, :cid, :tid)
-                    ON DUPLICATE KEY UPDATE teacher_id = VALUES(teacher_id)
-                ");
-
-                $resolvedClasses = [];
-                foreach ($olderAssignments as $oa) {
-                    $cName = trim((string)$oa['name']);
-                    $cSec = $oa['section'];
-                    $stmtFindActive->execute([
-                        ':sid' => $schoolId,
-                        ':ayid' => $activeAyId,
-                        ':name' => $cName,
-                        ':sec' => $cSec,
-                        ':sec_null' => ($cSec === null || $cSec === '') ? 1 : 0
-                    ]);
-                    $activeClassRow = $stmtFindActive->fetch(PDO::FETCH_ASSOC);
-                    if ($activeClassRow) {
-                        $cid = (int)$activeClassRow['id'];
-                        $tid = (int)$oa['teacher_id'];
-                        try {
-                            $stmtInsCta->execute([':sid' => $schoolId, ':cid' => $cid, ':tid' => $tid]);
-                        } catch (\Throwable $t) {}
-
-                        $resolvedClasses[$cid] = $activeClassRow;
-                    }
-                }
-                if (!empty($resolvedClasses)) {
-                    return array_values($resolvedClasses);
-                }
-            }
-        }
-
-        return [];
+        return $filterUnsectioned($activeClasses);
     }
 
     private function getTeacherClassId(PDO $pdo, array $user, ?int $requestAyId = null, ?int $passedClassId = null): ?int
     {
-        $assigned = $this->getTeacherAssignedClasses($pdo, $user);
+        $assigned = $this->getTeacherAssignedClasses($pdo, $user, $requestAyId);
+        $role = strtoupper((string)($user['role'] ?? ''));
+        $isPrincipalOrAdmin = in_array($role, ['PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN'], true) || $this->isPrincipal($pdo, $user);
+
+        // Only principal or school admin can fall back to all school classes if not assigned
+        if (empty($assigned) && $isPrincipalOrAdmin) {
+            $schoolId = (int)($user['school_id'] ?? 0);
+            $targetAyId = $this->resolveRequestedAcademicYearId($pdo, $schoolId, $requestAyId);
+            $ayCondition = $targetAyId !== null
+                ? "c.academic_year_id = :ay_id"
+                : "(ay.is_current = 1 OR ay.status = 'ACTIVE')";
+            $stmt = $pdo->prepare("
+                SELECT c.id, c.name, c.section, c.academic_year_id 
+                FROM classes c 
+                JOIN academic_years ay ON c.academic_year_id = ay.id 
+                WHERE c.school_id = :sid 
+                  AND {$ayCondition}
+                ORDER BY c.name ASC, c.section ASC
+            ");
+            $params = [':sid' => $schoolId];
+            if ($targetAyId !== null) {
+                $params[':ay_id'] = $targetAyId;
+            }
+            $stmt->execute($params);
+            $assigned = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        }
+
         if (empty($assigned)) {
-            return null;
+            return ($passedClassId !== null && $passedClassId > 0 && $isPrincipalOrAdmin) ? (int)$passedClassId : null;
         }
 
         $assignedIds = array_map(function($c) { return (int)$c['id']; }, $assigned);
 
         if ($passedClassId !== null && $passedClassId > 0) {
-            if (in_array((int)$passedClassId, $assignedIds, true)) {
+            if (in_array((int)$passedClassId, $assignedIds, true) || $isPrincipalOrAdmin) {
                 return (int)$passedClassId;
             }
             return null;
@@ -1487,12 +1894,25 @@ class TeacherService extends BaseService
             throw new ValidationException([], 'You have no assigned class.');
         }
 
-        // Fetch active working academic year
-        $stmtAy = $pdo->prepare("SELECT id FROM academic_years WHERE school_id = :sid AND (status = 'ACTIVE' OR is_current = 1) ORDER BY start_date DESC LIMIT 1");
-        $stmtAy->execute([':sid' => $schoolId]);
-        $academicYearId = (int)($stmtAy->fetchColumn() ?: 0);
+        // 1. Fetch active working academic year (prefer class's academic year)
+        $academicYearId = 0;
+        if ($classId > 0) {
+            $stmtClassAy = $pdo->prepare("SELECT academic_year_id FROM classes WHERE id = :cid LIMIT 1");
+            $stmtClassAy->execute([':cid' => $classId]);
+            $academicYearId = (int)($stmtClassAy->fetchColumn() ?: 0);
+        }
+        if ($academicYearId <= 0) {
+            $stmtAy = $pdo->prepare("SELECT id FROM academic_years WHERE school_id = :sid AND (status = 'ACTIVE' OR is_current = 1) ORDER BY start_date DESC LIMIT 1");
+            $stmtAy->execute([':sid' => $schoolId]);
+            $academicYearId = (int)($stmtAy->fetchColumn() ?: 0);
+        }
+        if ($academicYearId <= 0) {
+            $stmtAy = $pdo->prepare("SELECT id FROM academic_years WHERE school_id = :sid ORDER BY start_date DESC LIMIT 1");
+            $stmtAy->execute([':sid' => $schoolId]);
+            $academicYearId = (int)($stmtAy->fetchColumn() ?: 0);
+        }
 
-        // Resolve academic year's assigned report card template code
+        // 2. Resolve academic year's assigned report card template code
         $tplCode = null;
         if ($academicYearId > 0) {
             $stmtAyTpl = $pdo->prepare("
@@ -1527,25 +1947,40 @@ class TeacherService extends BaseService
             $stmtSchoolTpl->execute([':sid' => $schoolId]);
             $tplCode = $stmtSchoolTpl->fetchColumn();
         }
-        $tplCode = strtolower((string)($tplCode ?: 'modern'));
+        $tplCode = strtolower((string)($tplCode ?: 'cbse_classic'));
 
+        // 3. Auto-seed default session exams if needed
         if ($academicYearId > 0) {
             $refSA = new \ReflectionClass(\App\Domain\SchoolAdmin\Services\SchoolAdminService::class);
             $schoolAdminService = $refSA->newInstanceWithoutConstructor();
             $schoolAdminService->autoSeedDefaultSessionExams($pdo, $schoolId, $academicYearId);
         }
 
-        if ($tplCode === 'cbse_classic') {
+        // Check if there are any child exams (sub-tests) or CBSE family template in this school
+        $stmtHasChildren = $pdo->prepare("SELECT COUNT(*) FROM examinations WHERE school_id = :sid AND parent_id IS NOT NULL");
+        $stmtHasChildren->execute([':sid' => $schoolId]);
+        $hasChildren = ((int)$stmtHasChildren->fetchColumn()) > 0;
+
+        $isCbseFamily = ($tplCode === 'cbse_classic' || str_starts_with($tplCode, 'cbse_') || $hasChildren);
+
+        if ($isCbseFamily) {
             $sqlTerm = "
-                SELECT e.id, e.name, e.description
+                SELECT e.id, e.name, e.description, COALESCE(e.template_code, 'cbse_classic') AS template_code
                 FROM examinations e
                 WHERE e.school_id = :school_id
                   AND e.parent_id IS NULL
-                  AND (e.template_code = 'cbse_classic' OR (e.template_code IS NULL AND (LOWER(e.name) LIKE '%first term%' OR LOWER(e.name) LIKE '%second term%')))
+                  AND (
+                    e.template_code = 'cbse_classic' 
+                    OR e.template_code LIKE 'cbse_%' 
+                    OR e.template_code IS NULL 
+                    OR LOWER(e.name) LIKE '%first term%' 
+                    OR LOWER(e.name) LIKE '%second term%'
+                    OR EXISTS (SELECT 1 FROM examinations c WHERE c.parent_id = e.id)
+                  )
             ";
             $paramsTerm = [':school_id' => $schoolId];
             if ($academicYearId > 0) {
-                $sqlTerm .= " AND e.academic_year_id = :ayid";
+                $sqlTerm .= " AND (e.academic_year_id = :ayid OR e.academic_year_id IS NULL OR e.academic_year_id = 0)";
                 $paramsTerm[':ayid'] = $academicYearId;
             }
             $sqlTerm .= " ORDER BY 
@@ -1560,8 +1995,12 @@ class TeacherService extends BaseService
             $termExams = $stmtTerm->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
             $sqlSubs = "
-                SELECT e.id, e.parent_id, e.name, e.start_date, e.end_date, e.max_marks, e.status AS exam_status,
+                SELECT e.id, e.parent_id, e.name, 
+                       COALESCE(e.start_date, (SELECT MIN(ep.exam_date) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep_s OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ")) AS start_date,
+                       COALESCE(e.end_date, (SELECT MAX(ep.exam_date) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep_e OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ")) AS end_date,
+                       e.max_marks, e.status AS exam_status,
                        COALESCE(MAX(ecs.scheme_published), 0) AS scheme_published,
+                       COALESCE(MAX(ecs.admit_card_published), 0) AS admit_card_published,
                        (SELECT COUNT(*) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep1 OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ") AS papers_count,
                        COALESCE(MAX(CASE WHEN ecs.status = 'Published' THEN 1 ELSE 0 END), 0) AS result_status_val
                 FROM examinations e
@@ -1569,21 +2008,29 @@ class TeacherService extends BaseService
                 LEFT JOIN examinations p ON e.parent_id = p.id
                 WHERE e.school_id = :school_id 
                   AND e.parent_id IS NOT NULL
-                  AND e.status = 'Published'
+                  AND (
+                    e.status = 'Published' 
+                    OR COALESCE(ecs.scheme_published, 0) = 1 
+                    OR COALESCE(ecs.admit_card_published, 0) = 1 
+                    OR ecs.status = 'Published'
+                    OR (SELECT COUNT(*) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep_c OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ") > 0
+                  )
                   AND (
                     (e.start_date IS NOT NULL AND e.start_date != '' AND e.start_date != '0000-00-00')
                     OR (SELECT COUNT(*) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep2 OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ") > 0
                   )
-                  AND (e.template_code = 'cbse_classic' OR p.template_code = 'cbse_classic' OR e.template_code IS NULL)
             ";
             $paramsSubs = [':school_id' => $schoolId];
             if ($classId) {
                 $paramsSubs[':class_id'] = $classId;
                 $paramsSubs[':class_id_ep1'] = $classId;
                 $paramsSubs[':class_id_ep2'] = $classId;
+                $paramsSubs[':class_id_ep_s'] = $classId;
+                $paramsSubs[':class_id_ep_e'] = $classId;
+                $paramsSubs[':class_id_ep_c'] = $classId;
             }
             if ($academicYearId > 0) {
-                $sqlSubs .= " AND e.academic_year_id = :ayid";
+                $sqlSubs .= " AND (e.academic_year_id = :ayid OR e.academic_year_id IS NULL OR e.academic_year_id = 0)";
                 $paramsSubs[':ayid'] = $academicYearId;
             }
             $sqlSubs .= " GROUP BY e.id, e.parent_id, e.name, e.start_date, e.end_date, e.max_marks, e.status";
@@ -1600,7 +2047,7 @@ class TeacherService extends BaseService
                 $st['parent_id'] = (int)$st['parent_id'];
                 $hasAddedPapers = ((int)($st['papers_count'] ?? 0)) > 0;
                 $st['scheme_published'] = (((int)$st['scheme_published'] === 1) && $hasAddedPapers) ? 1 : 0;
-                $st['admit_card_published'] = $hasAddedPapers ? 1 : 0;
+                $st['admit_card_published'] = (((int)($st['admit_card_published'] ?? 0) === 1) || $hasAddedPapers) ? 1 : 0;
                 $st['result_published'] = (int)($st['result_status_val'] ?? 0);
                 unset($st['result_status_val']);
                 unset($st['papers_count']);
@@ -1618,44 +2065,57 @@ class TeacherService extends BaseService
                 $subTestsByParent[$st['parent_id']][] = $st;
             }
 
-            $resultList = [];
-            foreach ($termExams as $term) {
-                $termId = (int)$term['id'];
-                $subs = $subTestsByParent[$termId] ?? [];
+            if (!empty($termExams)) {
+                $resultList = [];
+                foreach ($termExams as $term) {
+                    $termId = (int)$term['id'];
+                    $subs = $subTestsByParent[$termId] ?? [];
 
-                $resultList[] = [
-                    'id' => $termId,
-                    'name' => $term['name'],
-                    'description' => $term['description'] ?? '',
-                    'template_code' => 'cbse_classic',
-                    'is_terminal' => true,
-                    'sub_tests' => $subs
-                ];
+                    $resultList[] = [
+                        'id' => $termId,
+                        'name' => $term['name'],
+                        'description' => $term['description'] ?? '',
+                        'template_code' => 'cbse_classic',
+                        'is_terminal' => true,
+                        'sub_tests' => $subs
+                    ];
+                }
+
+                return $resultList;
             }
-
-            return $resultList;
         }
 
-        // Fetch all examinations for this school (Modern School Report / flat flow)
+        // Fetch all examinations for this school (Modern School Report / flat flow fallback)
         $sql = "
-            SELECT DISTINCT e.id, e.name, e.start_date, e.end_date, e.status AS exam_status,
+            SELECT DISTINCT e.id, e.name, 
+                   COALESCE(e.start_date, (SELECT MIN(ep.exam_date) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep_s OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ")) AS start_date,
+                   COALESCE(e.end_date, (SELECT MAX(ep.exam_date) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep_e OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ")) AS end_date,
+                   e.status AS exam_status,
                    COALESCE(MAX(ecs.scheme_published), 0) AS scheme_published,
+                   COALESCE(MAX(ecs.admit_card_published), 0) AS admit_card_published,
                    COALESCE(MAX(CASE WHEN ecs.status = 'Published' THEN 1 ELSE 0 END), 0) AS result_status_val,
                    COALESCE(e.template_code, 'modern') AS template_code
             FROM examinations e
             LEFT JOIN examination_class_status ecs ON e.id = ecs.exam_id " . ($classId ? "AND ecs.class_id = :class_id" : "") . "
             WHERE e.school_id = :school_id
-              AND e.parent_id IS NULL
-              AND e.status = 'Published'
-              AND (e.template_code != 'cbse_classic' OR e.template_code IS NULL)
+              AND (
+                e.status = 'Published' 
+                OR COALESCE(ecs.scheme_published, 0) = 1 
+                OR COALESCE(ecs.admit_card_published, 0) = 1 
+                OR ecs.status = 'Published' 
+                OR (SELECT COUNT(*) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_ep_c OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ") > 0
+              )
         ";
         $params = [':school_id' => $schoolId];
         if ($classId) {
             $params[':class_id'] = $classId;
+            $params[':class_id_ep_s'] = $classId;
+            $params[':class_id_ep_e'] = $classId;
+            $params[':class_id_ep_c'] = $classId;
         }
 
         if ($academicYearId > 0) {
-            $sql .= " AND e.academic_year_id = :ayid";
+            $sql .= " AND (e.academic_year_id = :ayid OR e.academic_year_id IS NULL OR e.academic_year_id = 0)";
             $params[':ayid'] = $academicYearId;
         }
 
@@ -1676,6 +2136,7 @@ class TeacherService extends BaseService
         foreach ($exams as &$e) {
             $e['id'] = (int)$e['id'];
             $e['scheme_published'] = (int)$e['scheme_published'];
+            $e['admit_card_published'] = (int)($e['admit_card_published'] ?? 0);
             $e['result_published'] = (int)($e['result_status_val'] ?? 0);
             $e['template_code'] = $e['template_code'] ?: 'modern';
             unset($e['result_status_val']);
@@ -1726,12 +2187,19 @@ class TeacherService extends BaseService
 
         // Fetch Exam basic info
         $stmtExam = $pdo->prepare("
-            SELECT e.name, e.start_date, e.end_date 
+            SELECT e.name, 
+                   COALESCE(e.start_date, (SELECT MIN(ep.exam_date) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_s OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ")) AS start_date,
+                   COALESCE(e.end_date, (SELECT MAX(ep.exam_date) FROM examination_papers ep WHERE ep.exam_id = e.id " . ($classId ? "AND (ep.class_id = :class_id_e OR ep.class_id IS NULL OR ep.class_id = 0)" : "") . ")) AS end_date
             FROM examinations e
             WHERE e.id = :id AND e.school_id = :sid
             LIMIT 1
         ");
-        $stmtExam->execute([':id' => $examId, ':sid' => $schoolId]);
+        $paramsExam = [':id' => $examId, ':sid' => $schoolId];
+        if ($classId) {
+            $paramsExam[':class_id_s'] = $classId;
+            $paramsExam[':class_id_e'] = $classId;
+        }
+        $stmtExam->execute($paramsExam);
         $exam = $stmtExam->fetch(PDO::FETCH_ASSOC);
         if (!$exam) {
             throw new NotFoundException('Examination not found.');
@@ -1751,7 +2219,9 @@ class TeacherService extends BaseService
                     SELECT c.id, c.name, c.section
                     FROM class_teacher_assignments cta
                     JOIN classes c ON cta.class_id = c.id
+                    JOIN academic_years ay ON c.academic_year_id = ay.id
                     WHERE cta.teacher_id = :tid AND cta.school_id = :sid
+                      AND (ay.status = 'ACTIVE' OR ay.is_current = 1)
                     ORDER BY c.name ASC, c.section ASC
                 ");
                 $stmtClassAssignments->execute([':tid' => $staffId, ':sid' => $schoolId]);
@@ -1795,7 +2265,7 @@ class TeacherService extends BaseService
         $stmtScheme = $pdo->prepare("
             SELECT ep.id, ep.subject_id, ep.exam_date, ep.start_time, ep.end_time, ep.max_marks, ep.passing_marks, ep.room,
                    CASE WHEN ep.max_marks = 0 THEN 'grade' ELSE 'marks' END AS evaluation_type,
-                   s.name AS subject_name, ep.class_id
+                   UPPER(s.name) AS subject_name, ep.class_id
             FROM examination_papers ep
             JOIN subjects s ON ep.subject_id = s.id
             WHERE ep.exam_id = :exam_id AND ep.class_id = :class_id
@@ -1942,10 +2412,10 @@ class TeacherService extends BaseService
 
         // Fetch Paper Details
         if ($classId > 0) {
-            $stmtPaper = $pdo->prepare("SELECT ep.*, s.name AS subject_name FROM examination_papers ep JOIN subjects s ON ep.subject_id = s.id WHERE ep.exam_id = :exam_id AND (ep.class_id = :class_id OR ep.class_id IS NULL OR ep.class_id = 0) AND ep.subject_id = :subid LIMIT 1");
+            $stmtPaper = $pdo->prepare("SELECT ep.*, UPPER(s.name) AS subject_name FROM examination_papers ep JOIN subjects s ON ep.subject_id = s.id WHERE ep.exam_id = :exam_id AND (ep.class_id = :class_id OR ep.class_id IS NULL OR ep.class_id = 0) AND ep.subject_id = :subid LIMIT 1");
             $stmtPaper->execute([':exam_id' => $examId, ':class_id' => $classId, ':subid' => $subjectId]);
         } else {
-            $stmtPaper = $pdo->prepare("SELECT ep.*, s.name AS subject_name FROM examination_papers ep JOIN subjects s ON ep.subject_id = s.id WHERE ep.exam_id = :exam_id AND ep.subject_id = :subid LIMIT 1");
+            $stmtPaper = $pdo->prepare("SELECT ep.*, UPPER(s.name) AS subject_name FROM examination_papers ep JOIN subjects s ON ep.subject_id = s.id WHERE ep.exam_id = :exam_id AND ep.subject_id = :subid LIMIT 1");
             $stmtPaper->execute([':exam_id' => $examId, ':subid' => $subjectId]);
         }
         $paper = $stmtPaper->fetch(PDO::FETCH_ASSOC);
@@ -1968,7 +2438,7 @@ class TeacherService extends BaseService
 
         // Fetch Class Students
         $stmtStudents = $pdo->prepare("
-            SELECT id, roll_no, name 
+            SELECT id, roll_no, name, sr_no, photo_path 
             FROM students 
             WHERE class_id = :cid AND school_id = :sid AND (status = 'ACTIVE' OR status IS NULL)
             ORDER BY CAST(roll_no AS UNSIGNED) ASC, name ASC
@@ -2001,6 +2471,8 @@ class TeacherService extends BaseService
                 'student_id' => $studentId,
                 'student_name' => $s['name'],
                 'roll_no' => $s['roll_no'] ?? '',
+                'sr_no' => $s['sr_no'] ?? '',
+                'photo_path' => $s['photo_path'] ?? '',
                 'marks_obtained' => ($rawMarks !== null && $rawMarks !== '') ? ($isGradePaper ? (string)$rawMarks : (float)$rawMarks) : null,
                 'is_absent' => (int)$m['is_absent'],
                 'remarks' => $m['remarks'] ?: ''
@@ -2133,9 +2605,38 @@ class TeacherService extends BaseService
         $role = strtoupper($user['role'] ?? 'TEACHER');
         $pdo = $this->teacherRepo->getPdo();
 
+        $isPrincipal = $this->isPrincipal($pdo, $user);
+
+        if ($isPrincipal) {
+            $stmt = $pdo->prepare("
+                SELECT * FROM dashboard_notifications
+                WHERE school_id = :school_id 
+                  AND (user_id = :user_id OR (user_id IS NULL AND (user_role = 'PRINCIPAL' OR user_role = 'TEACHER')))
+                  AND (link != '/notice' OR link IS NULL)
+                  AND (event_key != 'ANNOUNCEMENT_PUBLISHED' OR event_key IS NULL)
+                  AND (category != 'ANNOUNCEMENT' OR category IS NULL)
+                  AND (event_key NOT IN ('EXAM_ADMIT_CARD_PUBLISHED', 'EXAM_ADMIT_CARD_UNPUBLISHED') OR event_key IS NULL)
+                  AND (LOWER(COALESCE(title, '')) NOT LIKE '%admit card%')
+                ORDER BY id DESC
+                LIMIT :limit OFFSET :offset
+            ");
+            $stmt->bindValue(':school_id', $schoolId, PDO::PARAM_INT);
+            $stmt->bindValue(':user_id', $userId, PDO::PARAM_INT);
+            $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+            $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+            $stmt->execute();
+            return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        }
+
         $stmt = $pdo->prepare("
             SELECT * FROM dashboard_notifications
-            WHERE school_id = :school_id AND (user_id = :user_id OR (user_role = :role AND user_id IS NULL))
+            WHERE school_id = :school_id 
+              AND (user_id = :user_id OR (user_role = :role AND user_id IS NULL))
+              AND (link != '/notice' OR link IS NULL)
+              AND (event_key != 'ANNOUNCEMENT_PUBLISHED' OR event_key IS NULL)
+              AND (category != 'ANNOUNCEMENT' OR category IS NULL)
+              AND (event_key NOT IN ('EXAM_ADMIT_CARD_PUBLISHED', 'EXAM_ADMIT_CARD_UNPUBLISHED') OR event_key IS NULL)
+              AND (LOWER(COALESCE(title, '')) NOT LIKE '%admit card%')
             ORDER BY id DESC
             LIMIT :limit OFFSET :offset
         ");
@@ -2154,29 +2655,76 @@ class TeacherService extends BaseService
         $userId = (int)($user['id'] ?? 0);
         $role = strtoupper($user['role'] ?? 'TEACHER');
         $pdo = $this->teacherRepo->getPdo();
+        $isPrincipal = $this->isPrincipal($pdo, $user);
 
         if ($id > 0) {
+            $roleCond = $isPrincipal
+                ? "(user_id = :user_id OR (user_id IS NULL AND (user_role = 'PRINCIPAL' OR user_role = 'TEACHER')))"
+                : "(user_id = :user_id OR (user_role = :role AND user_id IS NULL))";
+
             $stmt = $pdo->prepare("
                 UPDATE dashboard_notifications
                 SET is_read = 1
-                WHERE id = :id AND school_id = :school_id AND (user_id = :user_id OR (user_role = :role AND user_id IS NULL))
+                WHERE id = :id AND school_id = :school_id AND $roleCond
             ");
-            $stmt->execute([
+            $params = [
                 ':id' => $id,
                 ':school_id' => $schoolId,
                 ':user_id' => $userId,
-                ':role' => $role
-            ]);
+            ];
+            if (!$isPrincipal) {
+                $params[':role'] = $role;
+            }
+            $stmt->execute($params);
         } else {
-            $eventKey = $body['event_key'] ?? '';
-            $link = $body['link'] ?? '';
-            $title = $body['title'] ?? '';
+            $module = strtolower(trim((string)($body['module'] ?? '')));
+            $eventKey = (string)($body['event_key'] ?? '');
+            $link = (string)($body['link'] ?? '');
+            $title = (string)($body['title'] ?? '');
 
-            if (!empty($eventKey) || !empty($link) || !empty($title)) {
-                $query = "UPDATE dashboard_notifications SET is_read = 1 WHERE school_id = :sid AND is_read = 0 AND (user_id = :uid OR (user_role = :role AND user_id IS NULL))";
-                $params = [':sid' => $schoolId, ':uid' => $userId, ':role' => $role];
+            if (!empty($module) || !empty($eventKey) || !empty($link) || !empty($title)) {
+                $query = "UPDATE dashboard_notifications SET is_read = 1 WHERE school_id = :sid AND is_read = 0";
+                $params = [':sid' => $schoolId, ':uid' => $userId];
 
-                if (!empty($eventKey)) {
+                if ($isPrincipal) {
+                    $query .= " AND (user_id = :uid OR (user_id IS NULL AND (user_role = 'TEACHER' OR user_role = 'PRINCIPAL')))";
+                } else {
+                    $query .= " AND (user_id = :uid OR (user_id IS NULL AND user_role = :role))";
+                    $params[':role'] = $role;
+                }
+
+                if ($module === 'timetable') {
+                    $query .= " AND (event_key LIKE '%TIMETABLE%' OR event_key = 'SUBSTITUTE_ASSIGNED' OR category = 'TIMETABLE' OR (COALESCE(category, '') != 'EXAM' AND (event_key IS NULL OR event_key NOT LIKE '%EXAM%') AND (link LIKE '%timetable%' OR LOWER(COALESCE(title, '')) LIKE '%timetable%' OR LOWER(COALESCE(title, '')) LIKE '%time table%')))";
+                } elseif ($module === 'salary') {
+                    $query .= " AND (event_key = 'SALARY_DISBURSED' OR event_key LIKE '%SALARY%' OR link LIKE '%salary%' OR LOWER(COALESCE(title, '')) LIKE '%salary%' OR category IN ('Finance', 'SALARY'))";
+                } elseif ($module === 'fee_reminder' || $module === 'fee-reminder' || $module === 'fee_follow_up' || $module === 'fee-follow-up') {
+                    $query .= " AND (event_key LIKE '%FEE_REMINDER%' OR event_key LIKE '%FEE_FOLLOWUP%' OR category = 'FEE_REMINDER' OR link LIKE '%fee-reminder%' OR link LIKE '%fee-follow-up%' OR LOWER(COALESCE(title, '')) LIKE '%fee reminder%' OR LOWER(COALESCE(title, '')) LIKE '%fee follow-up%' OR LOWER(COALESCE(title, '')) LIKE '%due today%')";
+                } elseif ($module === 'tar') {
+                    $query .= " AND (event_key = 'LATE_TEACHERS_ALERT' OR link LIKE '%teacher-attendance%' OR link LIKE '%/tar%' OR LOWER(COALESCE(title, '')) LIKE '%late teacher%')";
+                } elseif ($module === 'achievements' || $module === 'achievement') {
+                    $query .= " AND (event_key LIKE '%ACHIEVEMENT%' OR category = 'ACHIEVEMENT' OR link LIKE '%achievement%' OR LOWER(COALESCE(title, '')) LIKE '%achievement%' OR LOWER(COALESCE(title, '')) LIKE '%certificate%' OR LOWER(COALESCE(title, '')) LIKE '%champion%' OR LOWER(COALESCE(title, '')) LIKE '%topper%')";
+                } elseif ($module === 'homework' || $module === 'assignments') {
+                    $query .= " AND (event_key LIKE '%HOMEWORK%' OR category = 'HOMEWORK' OR link LIKE '%homework%' OR LOWER(COALESCE(title, '')) LIKE '%homework%')";
+                } elseif ($module === 'test_series' || $module === 'test-series') {
+                    $query .= " AND (event_key LIKE '%TEST_SERIES%' OR link LIKE '%test-series%' OR LOWER(COALESCE(title, '')) LIKE '%test series%')";
+                } elseif ($module === 'attendance') {
+                    $query .= " AND (COALESCE(event_key, '') != 'LATE_TEACHERS_ALERT' AND (link IS NULL OR (link NOT LIKE '%teacher-attendance%' AND link NOT LIKE '%/tar%')) AND (event_key = 'ATTENDANCE_MARKED_ABSENT' OR category = 'ATTENDANCE' OR link LIKE '%attendance%' OR LOWER(COALESCE(title, '')) LIKE '%absent%' OR LOWER(COALESCE(title, '')) LIKE '%attendance%'))";
+                } elseif ($module === 'fees_portal' || $module === 'fees-portal' || $module === 'discount' || $module === 'discount_request' || $module === 'manage_discount') {
+                    $query .= " AND (event_key LIKE 'DISCOUNT_REQUEST_%' OR link LIKE '%fees-portal%' OR LOWER(COALESCE(title, '')) LIKE '%discount request%')";
+                } elseif ($module === 'fees' || $module === 'fee' || $module === 'fees_card' || $module === 'fees-card') {
+                    $query .= " AND (COALESCE(event_key, '') NOT IN ('SALARY_DISBURSED', 'FEE_FOLLOWUP_DUE_TODAY', 'FEE_FOLLOWUP_OVERDUE', 'EXPENSE_APPROVAL_REQUEST', 'FINANCIAL_REPORT_APPROVAL_REQUEST') AND (event_key LIKE 'FEE_%' OR event_key LIKE 'DISCOUNT_REQUEST_%' OR category = 'FEES' OR link LIKE '%fees%' OR LOWER(COALESCE(title, '')) LIKE '%discount request%' OR LOWER(COALESCE(title, '')) LIKE '%fee deposited%' OR LOWER(COALESCE(title, '')) LIKE '%fee payment%'))";
+                } elseif ($module === 'expense' || $module === 'expenses') {
+                    $query .= " AND (event_key LIKE '%EXPENSE%' OR link LIKE '%expense%' OR LOWER(COALESCE(title, '')) LIKE '%expense%')";
+                } elseif ($module === 'financial_report' || $module === 'financial-report' || $module === 'financial-reports' || $module === 'revenue') {
+                    $query .= " AND (event_key LIKE '%FINANCIAL_REPORT%' OR link LIKE '%financial-report%' OR link LIKE '%revenue%' OR LOWER(COALESCE(title, '')) LIKE '%financial report%' OR LOWER(COALESCE(title, '')) LIKE '%settlement%')";
+                } elseif ($module === 'exams' || $module === 'exam') {
+                    $query .= " AND (event_key LIKE '%EXAM%' OR category = 'EXAM' OR (COALESCE(category, '') != 'TIMETABLE' AND (link LIKE '%exam%' OR LOWER(COALESCE(title, '')) LIKE '%exam%' OR LOWER(COALESCE(title, '')) LIKE '%examination%' OR LOWER(COALESCE(title, '')) LIKE '%report card%' OR LOWER(COALESCE(title, '')) LIKE '%scheme%' OR LOWER(COALESCE(title, '')) LIKE '%datesheet%')))";
+                    $query .= " AND (event_key NOT IN ('EXAM_ADMIT_CARD_PUBLISHED', 'EXAM_ADMIT_CARD_UNPUBLISHED') OR event_key IS NULL) AND (LOWER(COALESCE(title, '')) NOT LIKE '%admit card%')";
+                } elseif ($module === 'leave' || $module === 'leaves' || $module === 'leave_request' || $module === 'leave-request') {
+                    $query .= " AND (event_key LIKE '%LEAVE%' OR event_key = 'HOLIDAY_ANNOUNCED' OR category = 'LEAVE' OR category = 'LEAVE_MANAGEMENT' OR (COALESCE(category, '') NOT IN ('EXAM', 'TIMETABLE', 'HOMEWORK', 'ACHIEVEMENT', 'FEES') AND (link LIKE '%leave%' OR LOWER(COALESCE(title, '')) LIKE '%leave%' OR LOWER(COALESCE(title, '')) LIKE '%holiday%')))";
+                } elseif ($module === 'all' || $module === 'notifications') {
+                    $query .= " AND (link != '/notice' OR link IS NULL) AND (event_key != 'ANNOUNCEMENT_PUBLISHED' OR event_key IS NULL) AND (category != 'ANNOUNCEMENT' OR category IS NULL)";
+                } elseif (!empty($eventKey)) {
                     $query .= " AND event_key = :ekey";
                     $params[':ekey'] = $eventKey;
                 } elseif (!empty($link)) {
@@ -2201,17 +2749,25 @@ class TeacherService extends BaseService
         $userId = (int)($user['id'] ?? 0);
         $role = strtoupper($user['role'] ?? 'TEACHER');
         $pdo = $this->teacherRepo->getPdo();
+        $isPrincipal = $this->isPrincipal($pdo, $user);
+
+        $roleCond = $isPrincipal
+            ? "(user_id = :user_id OR (user_id IS NULL AND (user_role = 'PRINCIPAL' OR user_role = 'TEACHER')))"
+            : "(user_id = :user_id OR (user_role = :role AND user_id IS NULL))";
 
         $stmt = $pdo->prepare("
             DELETE FROM dashboard_notifications
-            WHERE id = :id AND school_id = :school_id AND (user_id = :user_id OR (user_role = :role AND user_id IS NULL))
+            WHERE id = :id AND school_id = :school_id AND $roleCond
         ");
-        $stmt->execute([
+        $params = [
             ':id' => $id,
             ':school_id' => $schoolId,
             ':user_id' => $userId,
-            ':role' => $role
-        ]);
+        ];
+        if (!$isPrincipal) {
+            $params[':role'] = $role;
+        }
+        $stmt->execute($params);
         return ['status' => 'success'];
     }
 }

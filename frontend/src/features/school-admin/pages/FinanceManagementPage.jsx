@@ -116,7 +116,7 @@ function CustomSelect({ options, value, onChange, placeholder = "Select...", dis
                     onChange(opt.value);
                     setIsOpen(false);
                   }}
-                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors hover:bg-primary/10 ${isSelected ? 'bg-primary/10 text-primary font-bold' : 'text-text-primary'}`}
+                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors cursor-pointer hover:bg-[#FAF6EC] dark:hover:bg-zinc-900/50 ${isSelected ? 'text-primary font-bold' : 'text-text-primary'}`}
                 >
                   {opt.label}
                 </button>
@@ -137,7 +137,7 @@ export default function FinanceManagementPage() {
 
   useEffect(() => {
     const tab = location.state?.tab || new URLSearchParams(location.search).get('tab');
-    if (tab && ['expenses', 'additional-fee', 'late-payment-penalty'].includes(tab)) {
+    if (tab && ['expenses', 'admission-fee', 'annual-fee', 'additional-fee', 'late-payment-penalty', 'transport-fee'].includes(tab)) {
       setActiveTab(tab);
     }
   }, [location]);
@@ -276,6 +276,7 @@ export default function FinanceManagementPage() {
   const [expenseBillPath, setExpenseBillPath] = useState(null);
   const [expenseBillUploading, setExpenseBillUploading] = useState(false);
   const [expenseBillError, setExpenseBillError] = useState('');
+  const [expenseFormError, setExpenseFormError] = useState('');
   const [previewingBillUrl, setPreviewingBillUrl] = useState(null);
 
   // Delete Expense Confirmation
@@ -300,6 +301,116 @@ export default function FinanceManagementPage() {
 
   // Delete Additional Fee Confirmation
   const [deletingFeeTypeId, setDeletingFeeTypeId] = useState(null);
+
+  // Admission Fee Configuration State
+  const [admissionFeeConfig, setAdmissionFeeConfig] = useState(null);
+  const [isAdmissionFeeModalOpen, setIsAdmissionFeeModalOpen] = useState(false);
+  const [admissionFeeApplyType, setAdmissionFeeApplyType] = useState('school'); // 'school' | 'classes'
+  const [admissionFeeAmount, setAdmissionFeeAmount] = useState('');
+  const [admissionFeeClassAmountsMap, setAdmissionFeeClassAmountsMap] = useState({});
+  const [admissionFeeSubmitting, setAdmissionFeeSubmitting] = useState(false);
+  const [admissionFeeFormErrors, setAdmissionFeeFormErrors] = useState({});
+  const [isAdmissionFeeConfirmOpen, setIsAdmissionFeeConfirmOpen] = useState(false);
+
+  const handleAdmissionFeeModalOpen = () => {
+    setAdmissionFeeApplyType('school');
+    setAdmissionFeeAmount('');
+    const initialMap = {};
+    uniqueClasses.forEach(uc => {
+      initialMap[uc.name] = '';
+    });
+    setAdmissionFeeClassAmountsMap(initialMap);
+    setAdmissionFeeFormErrors({});
+    setIsAdmissionFeeConfirmOpen(false);
+    setIsAdmissionFeeModalOpen(true);
+  };
+
+  const handleAdmissionFeeInitialSubmit = (e) => {
+    if (e) e.preventDefault();
+    const errors = {};
+    if (admissionFeeApplyType === 'school') {
+      if (!admissionFeeAmount || parseFloat(admissionFeeAmount) <= 0) {
+        errors.amount = 'Admission Fee amount must be greater than 0.';
+      } else if (parseFloat(admissionFeeAmount) > 10000000) {
+        errors.amount = 'Admission Fee amount exceeds system maximum.';
+      }
+    } else {
+      if (!uniqueClasses || uniqueClasses.length === 0) {
+        errors.classes = 'No classes available for Class-Wise configuration.';
+      } else {
+        const missingClasses = [];
+        const invalidClasses = [];
+        uniqueClasses.forEach(uc => {
+          const val = admissionFeeClassAmountsMap[uc.name];
+          if (val === undefined || val === null || val.trim() === '') {
+            missingClasses.push(uc.name);
+          } else {
+            const amt = parseFloat(val);
+            if (isNaN(amt) || amt <= 0) {
+              invalidClasses.push(uc.name);
+            }
+          }
+        });
+        if (missingClasses.length > 0) {
+          errors.classes = `Fee amount for all classes is mandatory. Missing for: ${missingClasses.join(', ')}`;
+        } else if (invalidClasses.length > 0) {
+          errors.classes = `Fee amount must be greater than zero for all classes. Invalid for: ${invalidClasses.join(', ')}`;
+        }
+      }
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setAdmissionFeeFormErrors(errors);
+      return;
+    }
+
+    setAdmissionFeeFormErrors({});
+    setIsAdmissionFeeConfirmOpen(true);
+  };
+
+  const handleSaveAdmissionFee = async () => {
+    setError('');
+    setSuccess('');
+    setAdmissionFeeSubmitting(true);
+    try {
+      const classAmountsPayload = {};
+      if (admissionFeeApplyType === 'classes') {
+        uniqueClasses.forEach(uc => {
+          const val = admissionFeeClassAmountsMap[uc.name];
+          if (val && val.trim() !== '' && parseFloat(val) > 0) {
+            classAmountsPayload[uc.name] = parseFloat(val);
+          }
+        });
+      }
+
+      await schoolService.createAdmissionFee({
+        apply_type: admissionFeeApplyType,
+        amount: admissionFeeAmount,
+        class_amounts: classAmountsPayload
+      });
+      setSuccess('Admission Fee configured successfully.');
+      setIsAdmissionFeeConfirmOpen(false);
+      setIsAdmissionFeeModalOpen(false);
+      await loadData();
+    } catch (err) {
+      const errData = err?.data || err?.response?.data;
+      let errorMsg = 'Failed to configure admission fee.';
+      if (errData?.errors && typeof errData.errors === 'object') {
+        const errorVals = Object.values(errData.errors).filter(Boolean);
+        if (errorVals.length > 0) {
+          errorMsg = errorVals.join(' ');
+        }
+      } else if (errData?.message && errData.message !== 'Validation failed.') {
+        errorMsg = errData.message;
+      } else if (err?.message && err.message !== 'Validation failed.') {
+        errorMsg = err.message;
+      }
+      setError(errorMsg);
+      setIsAdmissionFeeConfirmOpen(false);
+    } finally {
+      setAdmissionFeeSubmitting(false);
+    }
+  };
 
   // Annual Fee Form & Confirmation Dialog State
   const [isAnnualFeeModalOpen, setIsAnnualFeeModalOpen] = useState(false);
@@ -412,18 +523,18 @@ export default function FinanceManagementPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [clsList, ayList, typesList, transList, studList] = await Promise.all([
+      const [clsList, ayList, typesList, transList, admFeeCfg] = await Promise.all([
         schoolService.getClasses(),
         schoolService.getAcademicYears(),
         schoolService.getAdditionalFeeTypes(),
         schoolService.getTransportFees(),
-        schoolService.getStudents({ limit: 1000 })
+        schoolService.getAdmissionFee().catch(() => ({ configured: false }))
       ]);
       setClasses(clsList || []);
       setAcademicYears(ayList || []);
       setFeeTypes(typesList || []);
       setTransportFees(transList || []);
-      setStudentsList(studList || []);
+      setAdmissionFeeConfig(admFeeCfg || { configured: false });
 
       // Fetch expenses
       await loadExpensesList();
@@ -434,6 +545,15 @@ export default function FinanceManagementPage() {
       setLoading(false);
     }
   };
+
+  // Lazily load students only when transport modal or individual student fee modal is opened
+  useEffect(() => {
+    if ((isTransportModalOpen || (isApplyFeeModalOpen && applyType === 'student')) && studentsList.length === 0) {
+      schoolService.getStudents({ limit: 1000 })
+        .then(res => setStudentsList(res || []))
+        .catch(err => console.error('Failed to load students for modal', err));
+    }
+  }, [isTransportModalOpen, isApplyFeeModalOpen, applyType]);
 
   const loadTransportFeesList = async () => {
     try {
@@ -747,6 +867,11 @@ export default function FinanceManagementPage() {
   }, [activeTab, lppSubView]);
 
   const { isReadOnly, isDraft, currentYear } = useAcademicYear();
+  const isInactiveAcademicYear = Boolean(
+    isDraft ||
+    isReadOnly ||
+    (currentYear && currentYear.status && currentYear.status.toUpperCase() !== 'ACTIVE')
+  );
 
   useEffect(() => {
     loadData();
@@ -962,6 +1087,11 @@ export default function FinanceManagementPage() {
     setSuccess('');
     setActiveExpenseDropdownId(null);
 
+    if (isInactiveAcademicYear) {
+      setError('Operational expenses can only be recorded and managed in the active academic year.');
+      return;
+    }
+
     if (expenseToEdit) {
       if (expenseToEdit.is_locked) {
         alert('This expense has already been included in a generated financial report and can no longer be modified.');
@@ -969,7 +1099,13 @@ export default function FinanceManagementPage() {
       }
       setEditingExpense(expenseToEdit);
       setExpenseDesc(expenseToEdit.description || '');
-      setExpenseAmount(expenseToEdit.amount || '');
+      const rawAmt = expenseToEdit.amount;
+      const numAmt = Number(rawAmt);
+      const formattedAmt =
+        rawAmt !== null && rawAmt !== undefined && rawAmt !== '' && !isNaN(numAmt)
+          ? (Number.isInteger(numAmt) ? String(numAmt) : String(rawAmt))
+          : '';
+      setExpenseAmount(formattedAmt);
       setExpenseDate(expenseToEdit.expense_date || '');
       setExpenseBillPath(expenseToEdit.bill_attachment_path || null);
     } else {
@@ -980,6 +1116,7 @@ export default function FinanceManagementPage() {
       setExpenseBillPath(null);
     }
     setExpenseBillError('');
+    setExpenseFormError('');
     setIsExpenseModalOpen(true);
   };
 
@@ -1031,17 +1168,30 @@ export default function FinanceManagementPage() {
 
   const handleSaveExpense = async (e) => {
     e.preventDefault();
-    if (!expenseDesc.trim() || !expenseAmount || !expenseDate) {
-      alert('Please fill in all mandatory fields.');
+    setExpenseFormError('');
+    const trimmedDesc = expenseDesc.trim();
+    const trimmedAmount = String(expenseAmount ?? '').trim();
+
+    if (!trimmedDesc || !trimmedAmount || !expenseDate) {
+      setExpenseFormError('Please fill in all mandatory fields.');
       return;
     }
-    if (parseFloat(expenseAmount) <= 0) {
-      alert('Amount must be positive.');
+    if (trimmedDesc.length < 3) {
+      setExpenseFormError('Description must be at least 3 characters.');
+      return;
+    }
+    if (!/^\d+$/.test(trimmedAmount)) {
+      setExpenseFormError('Amount must be a positive whole number without decimals.');
+      return;
+    }
+    const parsedAmount = parseInt(trimmedAmount, 10);
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      setExpenseFormError('Amount must be greater than 0.');
       return;
     }
     const todayStr = getLocalDateString();
     if (expenseDate > todayStr) {
-      alert('Expense date cannot be in the future.');
+      setExpenseFormError('Expense date cannot be in the future.');
       return;
     }
 
@@ -1050,8 +1200,8 @@ export default function FinanceManagementPage() {
     setSuccess('');
 
     const payload = {
-      description: expenseDesc.trim(),
-      amount: parseFloat(expenseAmount),
+      description: trimmedDesc,
+      amount: parsedAmount,
       expense_date: expenseDate,
       bill_attachment_path: expenseBillPath
     };
@@ -1070,7 +1220,7 @@ export default function FinanceManagementPage() {
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       console.error(err);
-      setError(err.message || 'Failed to save expense entry.');
+      setExpenseFormError(err.message || 'Failed to save expense entry.');
     } finally {
       setExpenseSubmitting(false);
     }
@@ -1206,14 +1356,11 @@ export default function FinanceManagementPage() {
         }
       } else {
         const activeClassAmounts = {};
-        const missingClasses = [];
         const invalidClasses = [];
 
         uniqueClasses.forEach(uc => {
           const val = classAmountsMap[uc.name];
-          if (val === undefined || val === null || val.trim() === '') {
-            missingClasses.push(uc.name);
-          } else {
+          if (val !== undefined && val !== null && val.trim() !== '') {
             if (!/^[1-9]\d*$/.test(val.trim())) {
               invalidClasses.push(uc.name);
             } else {
@@ -1225,10 +1372,10 @@ export default function FinanceManagementPage() {
           }
         });
 
-        if (missingClasses.length > 0) {
-          errors.classAmounts = `Fee amount for all classes is mandatory. Missing for: ${missingClasses.join(', ')}`;
-        } else if (invalidClasses.length > 0) {
-          errors.classAmounts = `Fee amount must be a positive whole number (no decimals or negative values) for all classes. Invalid for: ${invalidClasses.join(', ')}`;
+        if (invalidClasses.length > 0) {
+          errors.classAmounts = `Fee amount must be a positive whole number (no decimals or negative values). Invalid for: ${invalidClasses.join(', ')}`;
+        } else if (Object.keys(activeClassAmounts).length === 0) {
+          errors.classAmounts = 'Please enter an amount for at least one class.';
         } else {
           payload.class_amounts = activeClassAmounts;
         }
@@ -1301,7 +1448,7 @@ export default function FinanceManagementPage() {
     if (isFetchingMoreFees) return;
     const target = e.target;
     if (target.scrollHeight - target.scrollTop <= target.clientHeight + 60) {
-      if (visibleFeesCount < filteredFeeTypes.length) {
+      if (visibleFeesCount < filteredAdditionalFeeTypes.length) {
         setIsFetchingMoreFees(true);
         setTimeout(() => {
           setVisibleFeesCount(prev => prev + 25);
@@ -1311,10 +1458,15 @@ export default function FinanceManagementPage() {
     }
   };
 
-  // Filter Fee Types List based on Description keyword match
-  const filteredFeeTypes = feeTypes.filter(ft => {
-    // Exclude system-generated internal fee types
-    if (ft.name === 'Transport Fees' || ft.name === 'Admission Fee' || ft.category === 'System Generated') {
+  // Filter Fee Types List based on Description keyword match (Excludes Annual Fee)
+  const filteredAdditionalFeeTypes = feeTypes.filter(ft => {
+    // Exclude system-generated internal fee types and Annual Fee
+    if (
+      ft.name === 'Transport Fees' || 
+      ft.name === 'Admission Fee' || 
+      ft.category === 'System Generated' ||
+      ft.name?.trim().toLowerCase() === 'annual fee'
+    ) {
       return false;
     }
 
@@ -1326,6 +1478,10 @@ export default function FinanceManagementPage() {
     
     return words.every(word => feeName.includes(word));
   });
+  const filteredFeeTypes = filteredAdditionalFeeTypes;
+
+  // Annual Fee configuration record (if configured in current academic year)
+  const annualFeeRecord = feeTypes.find(ft => ft.name?.trim().toLowerCase() === 'annual fee');
 
   const filteredTransportFees = transportFees.filter(tf => {
     const term = transportSearch.toLowerCase().trim();
@@ -1341,7 +1497,7 @@ export default function FinanceManagementPage() {
   });
 
   const paginatedExpenses = expenses.slice(0, visibleExpensesCount);
-  const paginatedFees = filteredFeeTypes.slice(0, visibleFeesCount);
+  const paginatedFees = filteredAdditionalFeeTypes.slice(0, visibleFeesCount);
 
   // Compute dynamic monthly totals for expenses listing
   const filteredTotalExpensesAmount = expenses.reduce((sum, exp) => sum + parseFloat(exp.amount || 0), 0);
@@ -1385,7 +1541,27 @@ export default function FinanceManagementPage() {
             💸 Expenses
           </button>
           <button 
-            onClick={() => { setActiveTab('additional-fee'); setError(''); setSuccess(''); }}
+            onClick={() => { setActiveTab('admission-fee'); setError(''); setSuccess(''); setActiveFeeDropdownId(null); }}
+            className={`pb-3 text-xs font-bold uppercase tracking-wider border-b-2 px-4 transition-all ${
+              activeTab === 'admission-fee' 
+                ? 'border-primary text-primary' 
+                : 'border-transparent text-text-muted hover:text-text-primary'
+            }`}
+          >
+            🎓 Admission Fee
+          </button>
+          <button 
+            onClick={() => { setActiveTab('annual-fee'); setError(''); setSuccess(''); setActiveFeeDropdownId(null); }}
+            className={`pb-3 text-xs font-bold uppercase tracking-wider border-b-2 px-4 transition-all ${
+              activeTab === 'annual-fee' 
+                ? 'border-primary text-primary' 
+                : 'border-transparent text-text-muted hover:text-text-primary'
+            }`}
+          >
+            📅 Annual Fee
+          </button>
+          <button 
+            onClick={() => { setActiveTab('additional-fee'); setError(''); setSuccess(''); setActiveFeeDropdownId(null); }}
             className={`pb-3 text-xs font-bold uppercase tracking-wider border-b-2 px-4 transition-all ${
               activeTab === 'additional-fee' 
                 ? 'border-primary text-primary' 
@@ -1430,6 +1606,226 @@ export default function FinanceManagementPage() {
 
 
 
+      {/* Admission Fee View */}
+      {!loading && activeTab === 'admission-fee' && (
+        <div className="flex-1 flex flex-col min-h-0 space-y-4 overflow-y-auto pb-6">
+          {/* Info Banner */}
+          <div className="flex items-start gap-3 p-4 bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 rounded-2xl">
+            <Info className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-xs leading-relaxed font-medium">
+              Configure Admission Fee once per academic session for the entire school or class-wise. It automatically applies to every <strong>New Admission</strong> student enrolled in this academic year. Existing students are automatically excluded.
+            </p>
+          </div>
+
+          {admissionFeeConfig?.configured ? (
+            <div className="bg-surface border border-emerald-500/40 rounded-2xl p-6 shadow-2xs space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold uppercase tracking-wider">
+                    <CheckCircle className="h-3.5 w-3.5" />
+                    Configured For Current Session
+                  </div>
+                  <h3 className="text-xl font-bold text-text-primary tracking-tight font-display">Admission Fee</h3>
+                  <p className="text-xs text-text-secondary font-medium">
+                    Applies To: <span className="font-bold text-text-primary">{admissionFeeConfig.assigned_to || 'All New Admissions'}</span>
+                    {' · '}
+                    New Students Assigned: <span className="font-bold text-text-primary">{admissionFeeConfig.total_students || 0}</span>
+                  </p>
+                </div>
+                {admissionFeeConfig.apply_type === 'school' && (
+                  <div className="text-right">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-text-muted block">Configured Fee</span>
+                    <span className="text-2xl font-extrabold text-primary font-sans">
+                      {formatCurrency(admissionFeeConfig.amount)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Metrics */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-border pt-4">
+                <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/60 border border-border">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Total Billed</span>
+                  <p className="text-lg font-extrabold text-text-primary mt-0.5">{formatCurrency(admissionFeeConfig.total_amount || 0)}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Collected</span>
+                  <p className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">{formatCurrency(admissionFeeConfig.collected_amount || 0)}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-red-500/5 border border-red-500/20">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">Pending</span>
+                  <p className="text-lg font-extrabold text-red-600 dark:text-red-400 mt-0.5">{formatCurrency(admissionFeeConfig.pending_amount || 0)}</p>
+                </div>
+              </div>
+
+              {/* Class-Wise Allocation Table */}
+              {admissionFeeConfig.class_amounts && admissionFeeConfig.class_amounts.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary">Class-Wise Allocation</h4>
+                  <div className="border border-border rounded-xl overflow-hidden">
+                    <Table className="text-xs">
+                      <TableHeader className="bg-[#FAF6EC] dark:bg-zinc-900">
+                        <TableRow className="border-b border-border">
+                          <TableHead className="font-bold text-[11px] uppercase py-2.5 text-text-primary">CLASS</TableHead>
+                          <TableHead className="font-bold text-[11px] uppercase py-2.5 text-text-primary text-right">ADMISSION FEE (₹)</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody className="divide-y divide-border/60">
+                        {admissionFeeConfig.class_amounts.map((ca, idx) => (
+                          <TableRow key={`${ca.class_name}-${idx}`}>
+                            <TableCell className="font-bold text-text-primary py-2.5">
+                              {formatDisplayClassName(ca.class_name)}
+                            </TableCell>
+                            <TableCell className="text-right font-bold text-primary py-2.5">
+                              {formatCurrency(ca.amount)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/60 text-text-secondary text-xs font-medium">
+                <AlertCircle className="h-4 w-4 text-text-muted shrink-0" />
+                <span>Admission Fee is automatically applied to all New Admission students enrolled in this session and cannot be edited or deleted once configured.</span>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-surface border border-border rounded-2xl p-10 flex flex-col items-center text-center space-y-4 shadow-2xs">
+              <div className="w-14 h-14 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-600">
+                <Landmark className="h-6 w-6" />
+              </div>
+              <div className="space-y-1.5 max-w-md">
+                <h3 className="text-base font-bold text-text-primary">No Admission Fee Configured</h3>
+                <p className="text-xs text-text-secondary leading-relaxed">
+                  Configure Admission Fee once for this academic session. It will automatically apply to every new student enrolled during this academic year (existing students are automatically excluded).
+                </p>
+              </div>
+              <Button
+                onClick={handleAdmissionFeeModalOpen}
+                disabled={currentYear?.status === 'Archived'}
+                className="font-bold text-xs px-5 h-10 rounded-full flex items-center gap-2 mt-1"
+              >
+                <Plus className="h-4 w-4" />
+                Configure Admission Fee
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Annual Fee View */}
+      {!loading && activeTab === 'annual-fee' && (
+        <div className="flex-1 flex flex-col min-h-0 space-y-4 overflow-y-auto pb-6">
+          {/* Info Banner */}
+          <div className="flex items-start gap-3 p-4 bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 rounded-2xl">
+            <Info className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-xs leading-relaxed font-medium">
+              Configure Annual Fee once per academic session for the entire school or class-wise. It automatically applies to eligible students enrolled in this academic year. New admission students in the current year are automatically excluded.
+            </p>
+          </div>
+
+          {annualFeeRecord ? (
+            <div className="bg-surface border border-emerald-500/40 rounded-2xl p-6 shadow-2xs space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold uppercase tracking-wider">
+                    <CheckCircle className="h-3.5 w-3.5" />
+                    Configured For Current Session
+                  </div>
+                  <h3 className="text-xl font-bold text-text-primary tracking-tight font-display">Annual Fee</h3>
+                  <p className="text-xs text-text-secondary font-medium">
+                    Applies To: <span className="font-bold text-text-primary">{annualFeeRecord.assigned_to || 'For All Classes'}</span>
+                    {' · '}
+                    Eligible Students Assigned: <span className="font-bold text-text-primary">{annualFeeRecord.total_students || 0}</span>
+                  </p>
+                </div>
+                {(annualFeeRecord.assigned_to === 'For All Classes' || !annualFeeRecord.class_amounts || annualFeeRecord.class_amounts.length <= 1) && (
+                  <div className="text-right">
+                    <span className="text-[11px] uppercase tracking-wider font-bold text-text-muted block">Configured Fee</span>
+                    <span className="text-2xl font-extrabold text-primary font-sans">
+                      {formatCurrency(annualFeeRecord.amount)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Metrics */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-border pt-4">
+                <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/60 border border-border">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Total Billed</span>
+                  <p className="text-lg font-extrabold text-text-primary mt-0.5">{formatCurrency(annualFeeRecord.total_amount || 0)}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Collected</span>
+                  <p className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">{formatCurrency(annualFeeRecord.collected_amount || 0)}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-red-500/5 border border-red-500/20">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">Pending</span>
+                  <p className="text-lg font-extrabold text-red-600 dark:text-red-400 mt-0.5">{formatCurrency(annualFeeRecord.pending_amount || 0)}</p>
+                </div>
+              </div>
+
+              {/* Class-Wise Allocation Table */}
+              {annualFeeRecord.class_amounts && annualFeeRecord.class_amounts.length > 0 && annualFeeRecord.assigned_to === 'For Selected Classes' && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary">Class-Wise Allocation</h4>
+                  <div className="border border-border rounded-xl overflow-hidden">
+                    <Table className="text-xs">
+                      <TableHeader className="bg-[#FAF6EC] dark:bg-zinc-900">
+                        <TableRow className="border-b border-border">
+                          <TableHead className="font-bold text-[11px] uppercase py-2.5 text-text-primary">CLASS</TableHead>
+                          <TableHead className="font-bold text-[11px] uppercase py-2.5 text-text-primary text-right">ANNUAL FEE (₹)</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody className="divide-y divide-border/60">
+                        {annualFeeRecord.class_amounts.map((ca, idx) => (
+                          <TableRow key={`${ca.class_name}-${idx}`}>
+                            <TableCell className="font-bold text-text-primary py-2.5">
+                              {formatDisplayClassName(ca.class_name)}
+                            </TableCell>
+                            <TableCell className="text-right font-bold text-primary py-2.5">
+                              {formatCurrency(ca.amount)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/60 text-text-secondary text-xs font-medium">
+                <AlertCircle className="h-4 w-4 text-text-muted shrink-0" />
+                <span>Annual Fee is automatically applied to all eligible students enrolled in this session and cannot be edited or deleted once configured.</span>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-surface border border-border rounded-2xl p-10 flex flex-col items-center text-center space-y-4 shadow-2xs">
+              <div className="w-14 h-14 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-600">
+                <Calendar className="h-6 w-6" />
+              </div>
+              <div className="space-y-1.5 max-w-md">
+                <h3 className="text-base font-bold text-text-primary">No Annual Fee Configured</h3>
+                <p className="text-xs text-text-secondary leading-relaxed">
+                  Configure Annual Fee once for this academic session. It will automatically apply to every eligible student enrolled during this academic year (new admission students in the current session are automatically excluded).
+                </p>
+              </div>
+              <Button
+                onClick={handleAnnualFeeModalOpen}
+                disabled={currentYear?.status === 'Archived'}
+                className="font-bold text-xs px-5 h-10 rounded-full flex items-center gap-2 mt-1"
+              >
+                <Plus className="h-4 w-4" />
+                Configure Annual Fee
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tab 1: Expenses View */}
       {!loading && activeTab === 'expenses' && (
         <div className="flex-1 flex flex-col min-h-0 space-y-4">
@@ -1438,46 +1834,58 @@ export default function FinanceManagementPage() {
           <div className="relative z-30 flex-shrink-0 bg-zinc-50/50 dark:bg-zinc-900/50 border border-border p-5 rounded-2xl shadow-2xs space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-border pb-4">
               <div>
-                <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">Total Expenses for Selected Month</span>
+                <span className="text-[11px] text-text-muted font-bold uppercase tracking-wider">
+                  {isInactiveAcademicYear ? 'Total Expenses' : 'Total Expenses for Selected Month'}
+                </span>
                 <p className="text-xl font-bold text-red-500 font-sans mt-0.5">{formatCurrency(filteredTotalExpensesAmount)}</p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-              <div>
-                <Input aria-label="Search by Description..." 
-                  placeholder="Search by Description..." 
-                  value={expenseSearch} 
-                  onChange={e => setExpenseSearch(e.target.value)} 
-                  className="text-xs rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border"
-                />
+            {isInactiveAcademicYear ? (
+              <div className="flex items-start sm:items-center gap-3.5 p-4 bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 rounded-xl">
+                <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+                <div className="flex-1 min-w-0">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                    Active Academic Year Required
+                  </h4>
+                  <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">
+                    Operational expenses can only be recorded and managed in the active academic year. Please switch to the active academic year to add or manage expenses.
+                  </p>
+                </div>
               </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+                <div>
+                  <Input aria-label="Search by Description..." 
+                    placeholder="Search by Description..." 
+                    value={expenseSearch} 
+                    onChange={e => setExpenseSearch(e.target.value)} 
+                    className="text-xs rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border"
+                  />
+                </div>
 
-              <div>
-                <CustomSelect 
-                  value={selectedMonth} 
-                  onChange={val => setSelectedMonth(val)}
-                  className="w-full"
-                  options={[
-                    { value: 'ALL', label: 'All Months' },
-                    ...ACADEMIC_MONTHS.map(m => ({ value: m, label: m }))
-                  ]}
-                />
-              </div>
+                <div>
+                  <CustomSelect 
+                    value={selectedMonth} 
+                    onChange={val => setSelectedMonth(val)}
+                    className="w-full"
+                    options={[
+                      { value: 'ALL', label: 'All Months' },
+                      ...ACADEMIC_MONTHS.map(m => ({ value: m, label: m }))
+                    ]}
+                  />
+                </div>
 
-              {!isReadOnly && (
                 <div className="flex justify-end">
                   <Button 
-                    disabled={isDraft || currentYear?.status === 'Draft'}
-                    title={isDraft || currentYear?.status === 'Draft' ? 'Expenses cannot be added under a Draft Academic Year.' : ''}
-                    className="w-full md:w-auto font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-1.5 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full md:w-auto font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-1.5 shadow-2xs"
                     onClick={() => handleExpenseModalOpen(null)}
                   >
                     <Plus className="h-4 w-4" /> Add Expense
                   </Button>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Table Listing Area */}
@@ -1489,7 +1897,9 @@ export default function FinanceManagementPage() {
             >
               {expenses.length === 0 ? (
                 <div className="p-12 text-center text-text-muted text-xs font-bold leading-relaxed">
-                  No expense entries logged.
+                  {isInactiveAcademicYear
+                    ? 'Operational expenses cannot be recorded or managed in an inactive academic year. Switch to the active academic year to manage expenses.'
+                    : 'No expense entries logged.'}
                 </div>
               ) : (
                 <>
@@ -1557,10 +1967,11 @@ export default function FinanceManagementPage() {
                                 }}
                                 className="w-32 bg-surface border border-border shadow-md rounded-xl py-1.5 z-[9999] text-left text-xs text-text-primary animate-in fade-in duration-100"
                               >
-                                {isReadOnly || e.is_locked ? (
+                                {isReadOnly || isDraft || isInactiveAcademicYear || e.is_locked ? (
                                   <div className="px-3 py-1.5 text-text-muted font-bold italic flex flex-col">
                                     <span className="text-[11px] uppercase tracking-wider text-amber-600 flex items-center gap-0.5"><AlertTriangle className="h-3 w-3" /> Locked</span>
                                     {isReadOnly && <span className="text-[8px] text-text-muted mt-0.5">Archived Year</span>}
+                                    {isDraft && <span className="text-[8px] text-text-muted mt-0.5">Draft Year</span>}
                                   </div>
                                 ) : (
                                   <>
@@ -1600,6 +2011,8 @@ export default function FinanceManagementPage() {
         </div>
       )}
 
+
+
       {/* Tab 2: Additional Fee View */}
       {!loading && activeTab === 'additional-fee' && (
         <div className="flex-1 flex flex-col min-h-0 space-y-4 animate-in fade-in duration-200">
@@ -1623,12 +2036,6 @@ export default function FinanceManagementPage() {
                     onClick={handleApplyFeeModalOpen}
                   >
                     <Plus className="h-4 w-4" /> Additional Fee
-                  </Button>
-                  <Button 
-                    className="w-full sm:w-auto font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-1.5 shadow-2xs"
-                    onClick={handleAnnualFeeModalOpen}
-                  >
-                    <Plus className="h-4 w-4" /> Annual Fee
                   </Button>
                 </div>
               )}
@@ -2074,12 +2481,21 @@ export default function FinanceManagementPage() {
         </>}
       >
         <form onSubmit={handleSaveExpense} className="space-y-4">
+          {expenseFormError && (
+            <div className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-xl text-xs font-semibold text-red-600 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{expenseFormError}</span>
+            </div>
+          )}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-text-secondary uppercase">Description *</label>
             <Input id="restriction-applies-to" 
               placeholder="e.g. Electricity bill June" 
               value={expenseDesc} 
-              onChange={e => setExpenseDesc(e.target.value)} 
+              onChange={e => {
+                setExpenseDesc(e.target.value);
+                if (expenseFormError) setExpenseFormError('');
+              }} 
               required 
               className="rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border"
             />
@@ -2089,10 +2505,30 @@ export default function FinanceManagementPage() {
             <div className="space-y-1.5">
               <label htmlFor="amount" className="text-xs font-bold text-text-secondary uppercase">Amount (₹) *</label>
               <Input id="amount" 
-                type="number" 
-                placeholder="Rupees" 
-                value={expenseAmount} 
-                onChange={e => setExpenseAmount(e.target.value)} 
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                placeholder="e.g. 500"
+                value={expenseAmount}
+                onKeyDown={e => {
+                  if (['.', ',', '-', '+', 'e', 'E'].includes(e.key)) {
+                    e.preventDefault();
+                  }
+                }}
+                onPaste={e => {
+                  const pasted = e.clipboardData.getData('text').trim();
+                  if (!/^\d+$/.test(pasted)) {
+                    e.preventDefault();
+                    setExpenseFormError('Amount must be a positive whole number without decimals.');
+                  }
+                }}
+                onChange={e => {
+                  const val = e.target.value;
+                  if (val === '' || /^\d+$/.test(val)) {
+                    setExpenseAmount(val);
+                    if (expenseFormError) setExpenseFormError('');
+                  }
+                }}
                 required 
                 className="rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border"
               />
@@ -2103,7 +2539,10 @@ export default function FinanceManagementPage() {
               <Input 
                 type="date" 
                 value={expenseDate} 
-                onChange={e => setExpenseDate(e.target.value)} 
+                onChange={e => {
+                  setExpenseDate(e.target.value);
+                  if (expenseFormError) setExpenseFormError('');
+                }} 
                 max={getLocalDateString()}
                 required 
                 className="rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border"
@@ -2721,7 +3160,7 @@ export default function FinanceManagementPage() {
                               setStudentSearchVal(s.name);
                               setShowStudentDropdown(false);
                             }}
-                            className="p-2.5 hover:bg-hover cursor-pointer transition-colors text-left flex items-center justify-between border-b last:border-0 border-border"
+                            className="p-2.5 hover:bg-[#FAF6EC] dark:hover:bg-zinc-900/50 cursor-pointer transition-colors text-left flex items-center justify-between border-b last:border-0 border-border"
                           >
                             <div>
                               <div className="font-bold text-text-primary text-xs">{s.name}</div>
@@ -3186,6 +3625,162 @@ export default function FinanceManagementPage() {
             </p>
           </div>
           <p>Annual Fee will be applied only to eligible existing students. New admissions in the current academic session will automatically be excluded.</p>
+          <p className="font-bold text-text-primary">Are you sure you want to proceed?</p>
+        </div>
+      </Dialog>
+
+      {/* Configure Admission Fee Modal */}
+      <Dialog
+        isOpen={isAdmissionFeeModalOpen}
+        onClose={() => setIsAdmissionFeeModalOpen(false)}
+        title="Configure Admission Fee"
+        description="Set a one-time Admission Fee for this academic session (automatically applies to New Admissions only)."
+        footer={
+          <div className="flex justify-end gap-2.5">
+            <Button variant="outline" onClick={() => setIsAdmissionFeeModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleAdmissionFeeInitialSubmit}>
+              Next Step
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="p-3 bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 rounded-xl text-xs leading-relaxed font-medium">
+            Admission Fee will automatically apply to all New Admission students in this academic year. Existing students are automatically excluded. Once configured, it cannot be edited or deleted.
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-[11px] font-bold text-text-secondary uppercase tracking-wider block">Application Type *</label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => { setAdmissionFeeApplyType('school'); setAdmissionFeeFormErrors({}); }}
+                className={`p-3 rounded-xl border text-xs font-bold transition-all ${
+                  admissionFeeApplyType === 'school'
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-surface text-text-secondary hover:border-primary/40'
+                }`}
+              >
+                Entire School
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAdmissionFeeApplyType('classes'); setAdmissionFeeFormErrors({}); }}
+                className={`p-3 rounded-xl border text-xs font-bold transition-all ${
+                  admissionFeeApplyType === 'classes'
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-surface text-text-secondary hover:border-primary/40'
+                }`}
+              >
+                Class-Wise
+              </button>
+            </div>
+          </div>
+
+          {admissionFeeApplyType === 'school' ? (
+            <div className="space-y-1.5">
+              <label htmlFor="admission-fee-amount" className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                Admission Fee Amount (₹) *
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-2.5 text-xs font-bold text-text-muted">₹</span>
+                <Input
+                  id="admission-fee-amount"
+                  type="number"
+                  placeholder="2000"
+                  value={admissionFeeAmount}
+                  onChange={e => setAdmissionFeeAmount(e.target.value)}
+                  min="0"
+                  step="any"
+                  className="pl-7 text-xs"
+                />
+              </div>
+              {admissionFeeFormErrors.amount && (
+                <p className="text-[11px] text-red-500 font-bold mt-1">{admissionFeeFormErrors.amount}</p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">Class-Wise Fee Allocation *</label>
+                {admissionFeeFormErrors.classes && (
+                  <p className="text-[11px] text-red-500 font-bold">{admissionFeeFormErrors.classes}</p>
+                )}
+              </div>
+              <div className="border border-border rounded-xl overflow-hidden shadow-2xs">
+                <div className="max-h-[220px] overflow-y-auto scrollbar-thin">
+                  <Table className="text-xs">
+                    <TableHeader className="sticky top-0 bg-[#FAF6EC] dark:bg-zinc-900 z-10 shadow-2xs">
+                      <TableRow className="bg-[#FAF6EC] dark:bg-zinc-900 border-b border-border">
+                        <TableHead className="font-bold text-[11px] uppercase py-2.5 bg-[#FAF6EC] dark:bg-zinc-900 text-text-primary">CLASS</TableHead>
+                        <TableHead className="font-bold text-[11px] uppercase py-2.5 bg-[#FAF6EC] dark:bg-zinc-900 text-text-primary text-right w-40">ADMISSION FEE (₹)</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody className="divide-y divide-border/60">
+                      {uniqueClasses.map(uc => (
+                        <TableRow key={uc.name} className="hover:bg-primary/5 transition-colors">
+                          <TableCell className="font-bold text-xs py-2.5 text-text-primary">
+                            {uc.displayName || formatDisplayClassName(uc.name)}
+                          </TableCell>
+                          <TableCell className="text-right py-1.5">
+                            <Input
+                              id={`admission-fee-class-${uc.name}`}
+                              type="number"
+                              placeholder="Enter Amount"
+                              value={admissionFeeClassAmountsMap[uc.name] || ''}
+                              onChange={e => setAdmissionFeeClassAmountsMap({
+                                ...admissionFeeClassAmountsMap,
+                                [uc.name]: e.target.value
+                              })}
+                              min="0"
+                              step="any"
+                              className="h-8 w-28 ml-auto text-right text-xs rounded-full border border-border"
+                            />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </Dialog>
+
+      {/* Confirmation Dialog Before Admission Fee Creation */}
+      <Dialog
+        isOpen={isAdmissionFeeConfirmOpen}
+        onClose={() => setIsAdmissionFeeConfirmOpen(false)}
+        title="Confirm Admission Fee Configuration"
+        description="Please review the confirmation notice before saving Admission Fee."
+        footer={
+          <div className="flex justify-end gap-2.5">
+            <Button variant="outline" onClick={() => setIsAdmissionFeeConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleSaveAdmissionFee}
+              disabled={admissionFeeSubmitting}
+            >
+              {admissionFeeSubmitting ? 'Saving...' : 'Confirm & Save'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3.5 text-xs leading-relaxed text-text-secondary">
+          <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 rounded-xl space-y-1.5">
+            <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+              <span className="uppercase tracking-wider text-[11px]">Notice</span>
+            </div>
+            <p className="text-xs leading-relaxed font-medium">
+              Once configured for this academic year, Admission Fee cannot be edited or deleted.
+            </p>
+          </div>
+          <p>Admission Fee will automatically apply to all current and future New Admission students in this academic session. Existing students are automatically excluded.</p>
           <p className="font-bold text-text-primary">Are you sure you want to proceed?</p>
         </div>
       </Dialog>

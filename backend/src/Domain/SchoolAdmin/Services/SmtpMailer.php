@@ -29,7 +29,8 @@ class SmtpMailer
         // Read configuration
         $host = getenv('SMTP_HOST') ?: 'smtp.gmail.com';
         $port = (int)(getenv('SMTP_PORT') ?: 587);
-        $user = getenv('SMTP_USER') ?: 'shikshapilot@gmail.com';
+        // Credentials must come from the environment (.env / deploy secrets); never hardcode them here.
+        $user = getenv('SMTP_USER') ?: '';
         $pass = getenv('SMTP_PASS') ?: '';
         $fromName = getenv('SMTP_FROM_NAME') ?: 'ShikshaPilot';
 
@@ -43,7 +44,14 @@ class SmtpMailer
         }
 
         // Connect to server
-        $socket = @fsockopen($host, $port, $errno, $errstr, 4);
+        $ctx = stream_context_create([
+            'ssl' => [
+                'verify_peer' => false,
+                'verify_peer_name' => false,
+                'allow_self_signed' => true,
+            ]
+        ]);
+        $socket = @stream_socket_client("tcp://{$host}:{$port}", $errno, $errstr, 5, STREAM_CLIENT_CONNECT, $ctx);
         if (!$socket) {
             throw new RuntimeException("Failed to connect to SMTP server {$host}:{$port}. Error: {$errstr} ({$errno})");
         }
@@ -90,13 +98,15 @@ class SmtpMailer
             // Prepare Email Content with Attachments
             $boundary = md5(uniqid((string)time(), true));
 
+            $msgId = bin2hex(random_bytes(12)) . '@shikshapilot.com';
             $headers = [
                 "From: {$fromName} <{$user}>",
                 "To: {$to}",
+                "Date: " . date('r'),
+                "Message-ID: <{$msgId}>",
                 "Subject: =?UTF-8?B?" . base64_encode($subject) . "?=",
                 "MIME-Version: 1.0",
-                "Content-Type: multipart/mixed; boundary=\"{$boundary}\"",
-                "Connection: close"
+                "Content-Type: multipart/mixed; boundary=\"{$boundary}\""
             ];
 
             $emailContent = implode("\r\n", $headers) . "\r\n\r\n";

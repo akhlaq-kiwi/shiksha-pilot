@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Layout, FileText, Eye, CheckCircle2, Building, Trash2, Plus, Sparkles, ArrowLeft, Printer } from 'lucide-react';
+import { FileText, Eye, Building, Trash2, Plus, ArrowLeft, Printer } from 'lucide-react';
 import { Button } from '../../../common/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '../../../common/ui/card';
 import { Dialog } from '../../../common/ui/dialog';
@@ -7,156 +7,6 @@ import { Select } from '../../../common/ui/select';
 import { schoolService } from '../../../common/services/schoolService';
 import { platformService } from '../../../common/services/platformService';
 import ReportCardRenderer from '../../report-card-templates/ReportCardRenderer';
-
-// Mock sample student dataset for Super Admin live template preview
-const MOCK_PREVIEW_STUDENT_CARD = {
-  student_id: 101,
-  student_name: 'Aarav Sharma',
-  roll_no: '01',
-  admission_no: 'SR-2026-104',
-  class_name: 'Class 5',
-  class_section: 'A',
-  father_name: 'Vikram Sharma',
-  mother_name: 'Meenakshi Sharma',
-  date_of_birth: '2016-04-12',
-  subjects: [
-    { subject_name: 'English Language', marks_obtained: 94, max_marks: 100, passing_marks: 33, grade: 'A1', result: 'PASS' },
-    { subject_name: 'Mathematics', marks_obtained: 91, max_marks: 100, passing_marks: 33, grade: 'A1', result: 'PASS' },
-    { subject_name: 'Science & Tech', marks_obtained: 88, max_marks: 100, passing_marks: 33, grade: 'A2', result: 'PASS' },
-    { subject_name: 'Social Studies', marks_obtained: 85, max_marks: 100, passing_marks: 33, grade: 'A2', result: 'PASS' },
-    { subject_name: 'Hindi Literature', marks_obtained: 90, max_marks: 100, passing_marks: 33, grade: 'A1', result: 'PASS' },
-    { subject_name: 'Computer Applications', marks_obtained: 96, max_marks: 100, passing_marks: 33, grade: 'A1', result: 'PASS' }
-  ],
-  total_obtained: 544,
-  total_max: 600,
-  percentage: 90.67,
-  grade: 'A1',
-  class_rank: '1st',
-  section_rank: '1st',
-  result: 'PASS',
-  report_card_remark: 'Outstanding performance! Demonstrates exemplary academic dedication and leadership.',
-  attendance: { present_days: 178, working_days: 185, attendance_rate: 96.2 }
-};
-
-const MOCK_FINAL_SESSION_CARD = {
-  student: {
-    id: 101,
-    name: 'Aarav Sharma',
-    roll_no: '01',
-    admission_no: 'SR-2026-104',
-    class_name: 'Class 5',
-    section: 'A',
-    father_name: 'Vikram Sharma',
-    mother_name: 'Meenakshi Sharma',
-    dob: '2016-04-12'
-  },
-  school: {
-    name: 'ST. XAVIER ACADEMIC ACADEMY',
-    logo_path: null,
-    address: 'Civil Lines, Central Education Hub',
-    phone: '+91 98765 43210'
-  },
-  academic_year: { name: '2026–2027' },
-  exam: {
-    name: 'FINAL ACADEMIC REPORT CARD',
-    type: 'Annual Session Summary',
-    is_final_session_report: true
-  },
-  is_final_session_report: true,
-  session_exams: ['Quarterly Exam', 'Half Yearly Exam', 'Annual Exam'],
-  subjects: [
-    {
-      subject_name: 'English Language',
-      exam_scores: {
-        'Quarterly Exam': { max_marks: 100, marks_obtained: 92 },
-        'Half Yearly Exam': { max_marks: 100, marks_obtained: 94 },
-        'Annual Exam': { max_marks: 100, marks_obtained: 96 }
-      },
-      grand_total_max: 300,
-      grand_total_obtained: 282,
-      grade: 'A1',
-      result: 'PASS'
-    },
-    {
-      subject_name: 'Mathematics',
-      exam_scores: {
-        'Quarterly Exam': { max_marks: 100, marks_obtained: 88 },
-        'Half Yearly Exam': { max_marks: 100, marks_obtained: 91 },
-        'Annual Exam': { max_marks: 100, marks_obtained: 94 }
-      },
-      grand_total_max: 300,
-      grand_total_obtained: 273,
-      grade: 'A1',
-      result: 'PASS'
-    },
-    {
-      subject_name: 'Science & Tech',
-      exam_scores: {
-        'Quarterly Exam': { max_marks: 100, marks_obtained: 85 },
-        'Half Yearly Exam': { max_marks: 100, marks_obtained: 88 },
-        'Annual Exam': { max_marks: 100, marks_obtained: 90 }
-      },
-      grand_total_max: 300,
-      grand_total_obtained: 263,
-      grade: 'A2',
-      result: 'PASS'
-    },
-    {
-      subject_name: 'Social Studies',
-      exam_scores: {
-        'Quarterly Exam': { max_marks: 100, marks_obtained: 82 },
-        'Half Yearly Exam': { max_marks: 100, marks_obtained: 85 },
-        'Annual Exam': { max_marks: 100, marks_obtained: 88 }
-      },
-      grand_total_max: 300,
-      grand_total_obtained: 255,
-      grade: 'A2',
-      result: 'PASS'
-    },
-    {
-      subject_name: 'Hindi Literature',
-      exam_scores: {
-        'Quarterly Exam': { max_marks: 100, marks_obtained: 87 },
-        'Half Yearly Exam': { max_marks: 100, marks_obtained: 90 },
-        'Annual Exam': { max_marks: 100, marks_obtained: 92 }
-      },
-      grand_total_max: 300,
-      grand_total_obtained: 269,
-      grade: 'A1',
-      result: 'PASS'
-    },
-    {
-      subject_name: 'Computer Applications',
-      exam_scores: {
-        'Quarterly Exam': { max_marks: 100, marks_obtained: 94 },
-        'Half Yearly Exam': { max_marks: 100, marks_obtained: 96 },
-        'Annual Exam': { max_marks: 100, marks_obtained: 98 }
-      },
-      grand_total_max: 300,
-      grand_total_obtained: 288,
-      grade: 'A1',
-      result: 'PASS'
-    }
-  ],
-  exam_totals: {
-    'Quarterly Exam': { max_marks: 600, marks_obtained: 536 },
-    'Half Yearly Exam': { max_marks: 600, marks_obtained: 544 },
-    'Annual Exam': { max_marks: 600, marks_obtained: 558 }
-  },
-  summary: {
-    total_obtained: 1638,
-    total_max: 1800,
-    percentage: 91.0,
-    grade: 'A1',
-    gpa: '9.1',
-    class_rank: '1st',
-    section_rank: '1st',
-    result: 'PASS',
-    attendance: { present_days: 208, working_days: 220, attendance_rate: 94.55 },
-    promotion_status: 'PROMOTED TO CLASS 6',
-    teacher_remark: 'Outstanding performance! Demonstrates exemplary academic dedication and leadership throughout the session.'
-  }
-};
 
 const MOCK_CBSE_CLASSIC_CARD = {
   student: {
@@ -342,8 +192,8 @@ export default function ReportCardTemplatesPage() {
 
   // Modals state
   const [previewTemplate, setPreviewTemplate] = useState(null);
-  const [previewMode, setPreviewMode] = useState('final_session'); // 'final_session' | 'single_exam'
-  const [assignModalTemplate, setAssignModalTemplate] = useState(null);
+  const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState(2);
   const [selectedSchoolId, setSelectedSchoolId] = useState('');
   const [assigning, setAssigning] = useState(false);
 
@@ -371,6 +221,13 @@ export default function ReportCardTemplatesPage() {
     }
   };
 
+  const handleOpenAssignModal = (tpl = null) => {
+    const defaultTplId = tpl?.id || templates.find(t => Number(t.id) === 9 || t.is_system_default)?.id || 9;
+    setSelectedTemplateId(Number(defaultTplId));
+    setSelectedSchoolId('');
+    setIsAssignModalOpen(true);
+  };
+
   const handleOpenAssignedSchoolsModal = async (tpl) => {
     setViewAssignedSchoolsTemplate(tpl);
     setLoadingAssignedSchools(true);
@@ -385,7 +242,7 @@ export default function ReportCardTemplatesPage() {
         if (sTplId) {
           return sTplId === Number(tpl.id);
         }
-        return Boolean(tpl.is_system_default) && (Number(tpl.id) === 1);
+        return Boolean(tpl.is_system_default) && (Number(tpl.id) === 2);
       });
       setAssignedSchoolsList(filtered);
     } finally {
@@ -395,14 +252,16 @@ export default function ReportCardTemplatesPage() {
 
   const handleAssignSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedSchoolId || !assignModalTemplate) return;
+    if (!selectedSchoolId || !selectedTemplateId) return;
     setAssigning(true);
     setMessage('');
     try {
-      await schoolService.assignReportCardTemplateToSchool(selectedSchoolId, assignModalTemplate.id);
-      setMessage(`Template "${assignModalTemplate.name}" assigned successfully!`);
-      setAssignModalTemplate(null);
+      await schoolService.assignReportCardTemplateToSchool(selectedSchoolId, selectedTemplateId);
+      const chosenTpl = templates.find(t => Number(t.id) === Number(selectedTemplateId));
+      setMessage(`Template "${chosenTpl?.name || 'Selected Template'}" assigned successfully!`);
+      setIsAssignModalOpen(false);
       setSelectedSchoolId('');
+      setSelectedTemplateId(2);
       fetchInitialData();
     } catch (err) {
       setError(err.message || 'Failed to assign template.');
@@ -424,8 +283,6 @@ export default function ReportCardTemplatesPage() {
 
   // Full Page Dedicated Live Preview View (No Modal)
   if (previewTemplate) {
-    const isClassic = (previewTemplate.code === 'cbse_classic');
-
     return (
       <div className="space-y-6 animate-in fade-in duration-200">
         {/* Top Sticky Header */}
@@ -449,38 +306,11 @@ export default function ReportCardTemplatesPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            {!isClassic && (
-              <div className="flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('final_session')}
-                  className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${
-                    previewMode === 'final_session' 
-                      ? 'bg-amber-500 text-white shadow-xs' 
-                      : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  🏆 Final Academic Session Report (Multi-Exam Breakdown)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('single_exam')}
-                  className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${
-                    previewMode === 'single_exam' 
-                      ? 'bg-primary text-white shadow-xs' 
-                      : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  📄 Single Exam Report (Half Yearly)
-                </button>
-              </div>
-            )}
-
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <Button
               type="button"
               onClick={() => window.print()}
-              className="flex items-center gap-2 text-xs font-bold"
+              className="flex items-center gap-2 text-xs font-bold whitespace-nowrap"
             >
               <Printer className="h-4 w-4" /> Print Preview
             </Button>
@@ -488,7 +318,7 @@ export default function ReportCardTemplatesPage() {
               type="button"
               variant="outline"
               onClick={() => setPreviewTemplate(null)}
-              className="text-xs font-bold"
+              className="text-xs font-bold whitespace-nowrap"
             >
               Close Preview
             </Button>
@@ -496,21 +326,13 @@ export default function ReportCardTemplatesPage() {
         </div>
 
         {/* Full Page Report Card View */}
-        <div className="w-full py-8 bg-zinc-200 dark:bg-zinc-900 rounded-2xl flex justify-center items-start shadow-inner overflow-x-auto min-h-[calc(100vh-160px)]">
-          <div className="shadow-2xl bg-white rounded-2xl overflow-hidden border border-zinc-300">
+        <div className="w-full py-4 md:py-8 px-2 md:px-4 bg-zinc-200 dark:bg-zinc-900 rounded-2xl flex justify-start md:justify-center items-start shadow-inner overflow-x-auto min-h-[calc(100vh-160px)]">
+          <div className="shrink-0 shadow-2xl bg-white rounded-2xl overflow-hidden border border-zinc-300">
             <ReportCardRenderer
-              card={
-                isClassic
-                  ? MOCK_CBSE_CLASSIC_CARD
-                  : (previewMode === 'final_session' ? MOCK_FINAL_SESSION_CARD : MOCK_PREVIEW_STUDENT_CARD)
-              }
+              card={MOCK_CBSE_CLASSIC_CARD}
               schoolProfile={MOCK_SCHOOL_PROFILE}
               currentYear={{ name: '2026–2027' }}
-              exam={
-                isClassic
-                  ? { name: 'ACADEMIC PERFORMANCE REPORT', type: 'Term Assessment' }
-                  : (previewMode === 'final_session' ? { name: 'FINAL ACADEMIC REPORT CARD', is_final_session_report: true } : { name: 'Half Yearly Examination' })
-              }
+              exam={{ name: 'ACADEMIC PERFORMANCE REPORT', type: 'Term Assessment' }}
               forcedTemplateCode={previewTemplate.code}
               customConfig={previewTemplate.layout_config}
             />
@@ -532,6 +354,13 @@ export default function ReportCardTemplatesPage() {
             Super Admin Portal — Create, preview, and assign school-wise custom report card visual layouts.
           </p>
         </div>
+        <Button
+          onClick={() => handleOpenAssignModal()}
+          className="flex items-center gap-2 text-xs font-bold shadow-xs cursor-pointer self-start sm:self-auto"
+        >
+          <Building className="h-4 w-4" />
+          Assign Template to School
+        </Button>
       </div>
 
       {error && (
@@ -612,7 +441,7 @@ export default function ReportCardTemplatesPage() {
                 <Button variant="outline" className="flex-1 h-8 text-xs font-bold flex items-center gap-1.5" onClick={() => setPreviewTemplate(tpl)}>
                   <Eye className="h-3.5 w-3.5" /> Live Preview
                 </Button>
-                <Button className="flex-1 h-8 text-xs font-bold flex items-center gap-1.5" onClick={() => { setAssignModalTemplate(tpl); setSelectedSchoolId(''); }}>
+                <Button className="flex-1 h-8 text-xs font-bold flex items-center gap-1.5" onClick={() => handleOpenAssignModal(tpl)}>
                   <Building className="h-3.5 w-3.5" /> Assign to School
                 </Button>
               </div>
@@ -622,35 +451,56 @@ export default function ReportCardTemplatesPage() {
       </div>
 
       {/* ASSIGN TEMPLATE TO SCHOOL DIALOG MODAL */}
-      <Dialog isOpen={Boolean(assignModalTemplate)} onClose={() => setAssignModalTemplate(null)} title={`Assign "${assignModalTemplate?.name}"`}>
-        {assignModalTemplate && (
-          <form onSubmit={handleAssignSubmit} className="space-y-4 pt-2">
-            <p className="text-xs text-text-secondary leading-relaxed">
-              Select a school to assign <strong>{assignModalTemplate.name}</strong> as its official report card template.
+      <Dialog isOpen={isAssignModalOpen} onClose={() => setIsAssignModalOpen(false)} title="Assign Report Card Template to School">
+        <form onSubmit={handleAssignSubmit} className="space-y-4 pt-2">
+          <p className="text-xs text-text-secondary leading-relaxed">
+            Select a school and choose which report card template layout should be officially assigned. By default, <strong>Classic CBSE Style</strong> is pre-selected.
+          </p>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-text-secondary uppercase">
+              Select School <span className="text-red-500">*</span>
+            </label>
+            <Select value={selectedSchoolId} onChange={e => setSelectedSchoolId(e.target.value)} required className="w-full">
+              <option value="">-- Choose School --</option>
+              {schools.map(s => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.code || `ID: ${s.id}`})
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-text-secondary uppercase">
+              Report Card Template <span className="text-red-500">*</span>
+            </label>
+            <Select
+              value={selectedTemplateId}
+              onChange={e => setSelectedTemplateId(Number(e.target.value))}
+              required
+              className="w-full"
+            >
+              {templates.map(t => (
+                <option key={t.id} value={t.id}>
+                  {t.name} {Number(t.id) === 2 || t.is_system_default ? '★ (System Default)' : ''}
+                </option>
+              ))}
+            </Select>
+            <p className="text-[11px] text-text-muted">
+              By default, <strong>Classic CBSE Style</strong> is selected as the primary system template.
             </p>
+          </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-text-secondary uppercase">Select School</label>
-              <Select value={selectedSchoolId} onChange={e => setSelectedSchoolId(e.target.value)} required className="w-full">
-                <option value="">-- Choose School --</option>
-                {schools.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.code || `ID: ${s.id}`})
-                  </option>
-                ))}
-              </Select>
-            </div>
-
-            <div className="flex justify-end gap-2 border-t border-border pt-4">
-              <Button type="button" variant="secondary" onClick={() => setAssignModalTemplate(null)} disabled={assigning}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={assigning || !selectedSchoolId}>
-                {assigning ? 'Assigning...' : 'Confirm Assignment'}
-              </Button>
-            </div>
-          </form>
-        )}
+          <div className="flex justify-end gap-2 border-t border-border pt-4">
+            <Button type="button" variant="secondary" onClick={() => setIsAssignModalOpen(false)} disabled={assigning}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={assigning || !selectedSchoolId || !selectedTemplateId}>
+              {assigning ? 'Assigning...' : 'Confirm Assignment'}
+            </Button>
+          </div>
+        </form>
       </Dialog>
 
       {/* VIEW ASSIGNED SCHOOLS LIST DIALOG MODAL */}
@@ -667,8 +517,7 @@ export default function ReportCardTemplatesPage() {
               onClick={() => {
                 const t = viewAssignedSchoolsTemplate;
                 setViewAssignedSchoolsTemplate(null);
-                setAssignModalTemplate(t);
-                setSelectedSchoolId('');
+                handleOpenAssignModal(t);
               }}
               className="text-xs font-bold flex items-center gap-1.5"
             >

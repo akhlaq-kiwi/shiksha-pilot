@@ -49,6 +49,8 @@ use App\Domain\Teacher\Services\TeacherService;
 use App\Domain\Teacher\Controllers\TeacherController;
 use App\Domain\Teacher\Services\HomeworkService;
 use App\Domain\Teacher\Controllers\HomeworkController;
+use App\Domain\TestSeries\Services\TestSeriesService;
+use App\Domain\TestSeries\Controllers\TestSeriesController;
 
 // ── Domain: Student ───────────────────────────────────────────────────────────
 use App\Domain\Student\Repositories\StudentDataRepository;
@@ -59,6 +61,10 @@ use App\Domain\Student\Controllers\VocabularyController;
 
 // ── Shared: Push notifications ────────────────────────────────────────────────
 use App\Shared\Storage\StorageService;
+use App\Domain\Platform\Services\DatabaseBackupService;
+use App\Domain\Platform\Controllers\DatabaseBackupController;
+use App\Domain\Platform\Services\AppVersionService;
+use App\Domain\Platform\Controllers\AppVersionController;
 use App\Shared\Notifications\FcmClient;
 use App\Shared\Notifications\PushDispatcher;
 use App\Shared\Notifications\DeviceTokenService;
@@ -213,6 +219,36 @@ class App
             PlatformController::class => function ($c) {
                 return new PlatformController(
                     $c->get(PlatformService::class),
+                    $c->get(TokenService::class),
+                );
+            },
+
+            DatabaseBackupService::class => function ($c) {
+                return new DatabaseBackupService(
+                    $c->get(Connection::class)->getPdo(),
+                    $c->get(StorageService::class),
+                    $c->get('settings')['db'],
+                    $c->get(AuditLogRepository::class),
+                );
+            },
+
+            DatabaseBackupController::class => function ($c) {
+                return new DatabaseBackupController(
+                    $c->get(DatabaseBackupService::class),
+                    $c->get(TokenService::class),
+                );
+            },
+
+            AppVersionService::class => function ($c) {
+                return new AppVersionService(
+                    $c->get(Connection::class)->getPdo(),
+                    $c->get(AuditLogRepository::class),
+                );
+            },
+
+            AppVersionController::class => function ($c) {
+                return new AppVersionController(
+                    $c->get(AppVersionService::class),
                     $c->get(TokenService::class),
                 );
             },
@@ -372,6 +408,21 @@ class App
                 );
             },
 
+            // ── Test Series ───────────────────────────────────────────────────
+            TestSeriesService::class => function ($c) {
+                return new TestSeriesService(
+                    $c->get(Connection::class)->getPdo(),
+                    $c->get(StorageService::class),
+                );
+            },
+
+            TestSeriesController::class => function ($c) {
+                return new TestSeriesController(
+                    $c->get(TokenService::class),
+                    $c->get(TestSeriesService::class),
+                );
+            },
+
             // ── Shared: Push notifications ───────────────────────────────
             FcmClient::class => function ($c) {
                 return new FcmClient($c->get(Connection::class)->getPdo());
@@ -413,7 +464,7 @@ class App
             $response = $handler->handle($request);
             return $response
                 ->withHeader('Access-Control-Allow-Origin', '*')
-                ->withHeader('Access-Control-Allow-Headers', 'X-Requested-With, Content-Type, Accept, Origin, Authorization')
+                ->withHeader('Access-Control-Allow-Headers', 'X-Requested-With, Content-Type, Accept, Origin, Authorization, X-Student-Id, X-Academic-Year-Id')
                 ->withHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS')
                 ->withHeader('Access-Control-Allow-Credentials', 'true');
         });

@@ -300,7 +300,7 @@ export default function StudentParentPortal() {
         footer={<FeeDueWidget feeStatus={data.feeStatus} onPayNow={handlePayNow} />}
       />
 
-      <div className="flex-1 min-w-0 p-6 md:p-8 max-w-7xl mx-auto w-full">
+      <div className="flex-1 min-w-0 p-3.5 sm:p-6 md:p-8 max-w-7xl mx-auto w-full">
         {currentPage === 'dashboard' && (
           <DashboardPage
             homework={data.homework}

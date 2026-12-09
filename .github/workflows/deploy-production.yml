@@ -98,6 +98,35 @@ jobs:
             AWS_ROOT_FOLDER="sp"
           fi
 
+          # Session tokens are HMAC-signed with JWT_SECRET; the backend refuses
+          # to start without a strong one, so fail the deploy here instead.
+          PROD_JWT="${{ secrets.PROD_JWT_SECRET }}"
+          if [ ${#PROD_JWT} -lt 32 ]; then
+            echo "::error::PROD_JWT_SECRET must be set and at least 32 characters (e.g. openssl rand -hex 32)."
+            exit 1
+          fi
+
+          # SMTP credentials come only from secrets. Fail fast if they are missing
+          # rather than deploying a backend that cannot send email.
+          PROD_SMTP_U="${{ secrets.PROD_SMTP_USER }}"
+          PROD_SMTP_P="${{ secrets.PROD_SMTP_PASS }}"
+          if [ -z "$PROD_SMTP_U" ] || [ -z "$PROD_SMTP_P" ]; then
+            echo "::error::PROD_SMTP_USER and PROD_SMTP_PASS secrets must both be set."
+            exit 1
+          fi
+          PROD_SMTP_HOST="${{ secrets.PROD_SMTP_HOST }}"
+          if [ -z "$PROD_SMTP_HOST" ]; then
+            PROD_SMTP_HOST="smtp.gmail.com"
+          fi
+          PROD_SMTP_PORT="${{ secrets.PROD_SMTP_PORT }}"
+          if [ -z "$PROD_SMTP_PORT" ]; then
+            PROD_SMTP_PORT="587"
+          fi
+          PROD_SMTP_FROM="${{ secrets.PROD_SMTP_FROM_NAME }}"
+          if [ -z "$PROD_SMTP_FROM" ]; then
+            PROD_SMTP_FROM="ShikshaPilot"
+          fi
+
           # Backend .env assembled entirely from secrets
           cat > "$TEMP_DIR/api/.env" <<EOF
           APP_ENV=production
@@ -111,11 +140,11 @@ jobs:
 
           JWT_SECRET=${{ secrets.PROD_JWT_SECRET }}
 
-          SMTP_HOST=${{ secrets.PROD_SMTP_HOST }}
-          SMTP_PORT=${{ secrets.PROD_SMTP_PORT }}
-          SMTP_USER=${{ secrets.PROD_SMTP_USER }}
-          SMTP_PASS=${{ secrets.PROD_SMTP_PASS }}
-          SMTP_FROM_NAME=${{ secrets.PROD_SMTP_FROM_NAME }}
+          SMTP_HOST=$PROD_SMTP_HOST
+          SMTP_PORT=$PROD_SMTP_PORT
+          SMTP_USER=$PROD_SMTP_U
+          SMTP_PASS=$PROD_SMTP_P
+          SMTP_FROM_NAME=$PROD_SMTP_FROM
 
           STORAGE_DRIVER=$STORAGE_DRIVER
           AWS_ACCESS_KEY_ID=${{ secrets.PROD_AWS_ACCESS_KEY_ID }}
@@ -186,7 +215,7 @@ jobs:
         run: |
           set -e
           REMOTE_PATH="${{ secrets.PROD_REMOTE_PATH }}"
-          EXTRACT_CMD="cd $REMOTE_PATH && rm -rf assets api index.html && tar --warning=no-unknown-keyword -xzf deploy.tar.gz && rm deploy.tar.gz && echo 'Running composer install...' && composer install --no-dev --optimize-autoloader --working-dir=$REMOTE_PATH/api && echo 'Running migrations...' && php api/src/Database/migrate.php"
+          EXTRACT_CMD="cd $REMOTE_PATH && rm -rf _deploy_staging && mkdir -p _deploy_staging && tar --warning=no-unknown-keyword -xzf deploy.tar.gz -C _deploy_staging && rm deploy.tar.gz && echo 'Running composer install in staging...' && composer install --no-dev --optimize-autoloader --working-dir=$REMOTE_PATH/_deploy_staging/api && if [ -d api/public/uploads ]; then mkdir -p _deploy_staging/api/public && cp -a api/public/uploads _deploy_staging/api/public/; fi && rm -rf api_old && ([ -d api ] && mv api api_old || true) && mv _deploy_staging/api api && mkdir -p assets && ([ -d _deploy_staging/assets ] && cp -a _deploy_staging/assets/. assets/ || true) && rm -rf _deploy_staging/assets && cp -a _deploy_staging/. . && rm -rf _deploy_staging && ([ -d api_old ] && { [ -f api_old/.htaccess ] && mv api_old/.htaccess api_old/.htaccess.orig; printf 'Require all denied\\n' > api_old/.htaccess; } || true) && echo 'Previous backend kept in api_old/ (web access denied) for rollback until the next deploy.' && echo 'Running migrations...' && php api/src/Database/migrate.php"
           sshpass -e ssh -o StrictHostKeyChecking=no -p "${{ secrets.PROD_SSH_PORT }}" \
             "${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}" "$EXTRACT_CMD"
 

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'package:school_hub/services/http_service.dart' as http;
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:school_hub/main.dart';
 
 class TeacherAttendanceHistoryScreen extends StatefulWidget {
   final String baseUrl;
@@ -20,6 +21,7 @@ class TeacherAttendanceHistoryScreen extends StatefulWidget {
 
 class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistoryScreen> {
   bool _isLoading = true;
+  String? _errorText;
   String _teacherName = '';
   String _empId = '';
   String _ayName = '';
@@ -44,9 +46,29 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
     super.dispose();
   }
 
+  void _handleSessionExpired() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('auth_token');
+    await prefs.remove('user_role');
+    await prefs.remove('user_name');
+    await prefs.remove('user_phone');
+    await prefs.remove('user_id');
+    if (mounted) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => const LoginScreen(
+            initialErrorMessage: 'Your session has expired. Please sign in again.',
+          ),
+        ),
+        (route) => false,
+      );
+    }
+  }
+
   Future<void> _loadHistory() async {
     setState(() {
       _isLoading = true;
+      _errorText = null;
     });
 
     try {
@@ -96,13 +118,19 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
         } else {
           if (mounted) {
             setState(() {
+              _errorText = body['message']?.toString() ?? 'Failed to load attendance history.';
               _isLoading = false;
             });
           }
         }
       } else {
+        if (response.statusCode == 401) {
+          _handleSessionExpired();
+          return;
+        }
         if (mounted) {
           setState(() {
+            _errorText = 'Failed to load attendance history.';
             _isLoading = false;
           });
         }
@@ -110,6 +138,7 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
     } catch (e) {
       if (mounted) {
         setState(() {
+          _errorText = http.formatErrorMessage(e);
           _isLoading = false;
         });
       }
@@ -196,6 +225,10 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
           );
         }
       } else {
+        if (response.statusCode == 401) {
+          _handleSessionExpired();
+          return;
+        }
         final errorMsg = body['message'] ?? 'Invalid or unverified QR Code.';
         if (mounted) {
           _showErrorDialog(errorMsg);
@@ -204,7 +237,7 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
     } catch (e) {
       if (mounted) Navigator.pop(context);
       if (mounted) {
-        _showErrorDialog("Network error: ${e.toString()}");
+        _showErrorDialog(http.formatErrorMessage(e));
       }
     }
   }
@@ -575,15 +608,18 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final currentMonthName = _months.isNotEmpty && _selectedMonthIndex < _months.length
         ? _months[_selectedMonthIndex]['month_name']
         : 'Month';
 
     return Scaffold(
+      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
       appBar: AppBar(
-        title: const Text("Teacher Attendance"),
-        backgroundColor: Colors.indigo.shade800,
-        foregroundColor: Colors.white,
+        title: const Text("Teacher Attendance", style: TextStyle(fontWeight: FontWeight.w900)),
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+        foregroundColor: isDark ? Colors.white : const Color(0xFF1E293B),
+        elevation: 0,
         actions: [
           IconButton(
             icon: const Icon(Icons.camera_alt_rounded, size: 34),
@@ -602,12 +638,12 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                   // Month Navigation & Title Header
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    color: Colors.indigo.shade50,
+                    color: isDark ? const Color(0xFF1E293B) : Colors.indigo.shade50,
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.chevron_left_rounded, size: 28),
+                          icon: Icon(Icons.chevron_left_rounded, size: 28, color: isDark ? Colors.white : Colors.indigo.shade900),
                           onPressed: _selectedMonthIndex > 0
                               ? () {
                                   _pageController.previousPage(
@@ -621,15 +657,15 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                           child: Text(
                             "Attendance for $currentMonthName",
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.bold,
-                              color: Colors.indigo,
+                              color: isDark ? Colors.white : Colors.indigo,
                             ),
                           ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.chevron_right_rounded, size: 28),
+                          icon: Icon(Icons.chevron_right_rounded, size: 28, color: isDark ? Colors.white : Colors.indigo.shade900),
                           onPressed: _selectedMonthIndex < _months.length - 1
                               ? () {
                                   _pageController.nextPage(
@@ -648,12 +684,33 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                     child: _months.isEmpty
                         ? ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
-                            children: const [
-                              SizedBox(height: 120),
-                              Center(
-                                child: Text(
-                                  "No attendance records found for this academic year.",
-                                  style: TextStyle(color: Colors.grey),
+                            children: [
+                              const SizedBox(height: 120),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 24),
+                                child: Column(
+                                  children: [
+                                    if (_errorText != null) ...[
+                                      Icon(Icons.wifi_off_rounded, size: 42, color: Colors.red.shade400),
+                                      const SizedBox(height: 12),
+                                    ],
+                                    Text(
+                                      _errorText ?? "No attendance records found for this academic year.",
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: _errorText != null ? Colors.red.shade700 : Colors.grey,
+                                        fontWeight: _errorText != null ? FontWeight.w600 : FontWeight.normal,
+                                      ),
+                                    ),
+                                    if (_errorText != null) ...[
+                                      const SizedBox(height: 14),
+                                      ElevatedButton.icon(
+                                        onPressed: _loadHistory,
+                                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                                        label: const Text('Try Again'),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                             ],
@@ -721,12 +778,12 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                                       decoration: BoxDecoration(
-                                        color: Colors.white,
+                                        color: isDark ? const Color(0xFF1E293B) : Colors.white,
                                         borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(color: Colors.grey.shade200),
+                                        border: Border.all(color: isDark ? const Color(0xFF334155) : Colors.grey.shade200),
                                         boxShadow: [
                                           BoxShadow(
-                                            color: Colors.black.withOpacity(0.03),
+                                            color: Colors.black.withOpacity(isDark ? 0.2 : 0.03),
                                             blurRadius: 6,
                                             offset: const Offset(0, 2),
                                           ),
@@ -739,8 +796,8 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                             decoration: BoxDecoration(
                                               color: statusType == 'sunday' || statusType == 'holiday'
-                                                  ? Colors.purple.shade50
-                                                  : Colors.indigo.shade50,
+                                                  ? (isDark ? Colors.purple.shade900.withOpacity(0.4) : Colors.purple.shade50)
+                                                  : (isDark ? Colors.indigo.shade900.withOpacity(0.4) : Colors.indigo.shade50),
                                               borderRadius: BorderRadius.circular(10),
                                             ),
                                             child: Column(
@@ -751,8 +808,8 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                                                     fontSize: 18,
                                                     fontWeight: FontWeight.bold,
                                                     color: statusType == 'sunday' || statusType == 'holiday'
-                                                        ? Colors.purple.shade900
-                                                        : Colors.indigo.shade900,
+                                                        ? (isDark ? Colors.purple.shade200 : Colors.purple.shade900)
+                                                        : (isDark ? Colors.indigo.shade200 : Colors.indigo.shade900),
                                                   ),
                                                 ),
                                                 Text(
@@ -760,8 +817,8 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                                                   style: TextStyle(
                                                     fontSize: 10,
                                                     color: statusType == 'sunday' || statusType == 'holiday'
-                                                        ? Colors.purple.shade700
-                                                        : Colors.indigo.shade700,
+                                                        ? (isDark ? Colors.purple.shade300 : Colors.purple.shade700)
+                                                        : (isDark ? Colors.indigo.shade300 : Colors.indigo.shade700),
                                                   ),
                                                 ),
                                               ],
@@ -773,7 +830,7 @@ class _TeacherAttendanceHistoryScreenState extends State<TeacherAttendanceHistor
                                           Expanded(
                                             child: Text(
                                               dayName,
-                                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
                                             ),
                                           ),
 

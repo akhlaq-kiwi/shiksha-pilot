@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
-import 'package:http/http.dart' as http;
+import 'package:school_hub/services/http_service.dart' as http;
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:printing/printing.dart';
@@ -13,11 +13,20 @@ import '../screens/leave_list_screen.dart';
 import '../screens/timetable_screen.dart';
 import '../screens/notification_center_screen.dart';
 import '../screens/fees_card_screen.dart';
+import '../screens/fees_portal_screen.dart';
 import '../screens/salary_card_screen.dart';
 import '../screens/exam_list_screen.dart';
 import '../screens/homework_list_screen.dart';
 import '../screens/achievements_screen.dart';
 import '../screens/attendance_screen.dart';
+import '../screens/principal_tar_screen.dart';
+import '../screens/notice_screen.dart';
+import '../screens/expense_screen.dart';
+import '../screens/revenue_screen.dart';
+import '../screens/fee_reminder_screen.dart';
+import '../screens/test_series_screen.dart';
+import '../services/fee_reminder_service.dart';
+import '../services/financial_report_service.dart';
 import '../services/attendance_service.dart';
 import '../services/leave_service.dart';
 import '../services/exam_service.dart';
@@ -31,6 +40,40 @@ class NotificationHelper {
   static Uint8List? _lastDownloadedBytes;
   static String? _lastDownloadedFileName;
   static bool _channelsCreated = false;
+  static const String _deliveredIdsKey = 'delivered_notif_ids';
+
+  static Future<bool> isDelivered(int notifId) async {
+    if (notifId <= 0) return false;
+    final prefs = await SharedPreferences.getInstance();
+    final delivered = prefs.getStringList(_deliveredIdsKey) ?? const [];
+    return delivered.contains(notifId.toString());
+  }
+
+  static Future<void> markDelivered(int notifId, {String? userRole}) async {
+    if (notifId <= 0) return;
+    final prefs = await SharedPreferences.getInstance();
+    final delivered = List<String>.from(prefs.getStringList(_deliveredIdsKey) ?? const []);
+    final idStr = notifId.toString();
+    if (!delivered.contains(idStr)) {
+      delivered.add(idStr);
+      if (delivered.length > 250) {
+        delivered.removeRange(0, delivered.length - 250);
+      }
+      await prefs.setStringList(_deliveredIdsKey, delivered);
+    }
+    final role = (userRole ?? prefs.getString('user_role') ?? '').trim();
+    if (role.isNotEmpty) {
+      final roleUpper = role.toUpperCase();
+      final selectedSid = prefs.getInt('selected_student_id');
+      final String lastKey = ((roleUpper == 'STUDENT' || roleUpper == 'PARENT') && selectedSid != null)
+          ? 'last_notified_id_${role}_$selectedSid'
+          : 'last_notified_id_$role';
+      final currentLast = prefs.getInt(lastKey) ?? 0;
+      if (notifId > currentLast) {
+        await prefs.setInt(lastKey, notifId);
+      }
+    }
+  }
 
   static Future<void> init() async {
     // zonedSchedule needs the timezone database loaded, and Asia/Kolkata set
@@ -60,10 +103,22 @@ class NotificationHelper {
             // Handle file download notification click
             if (notif['type'] == 'download_complete') {
               if (_lastDownloadedBytes != null && _lastDownloadedFileName != null) {
-                await Printing.layoutPdf(
-                  onLayout: (format) async => _lastDownloadedBytes!,
-                  name: _lastDownloadedFileName!,
-                );
+                final isPdf = _lastDownloadedFileName!.toLowerCase().endsWith('.pdf');
+                if (isPdf) {
+                  await Printing.layoutPdf(
+                    onLayout: (format) async => _lastDownloadedBytes!,
+                    name: _lastDownloadedFileName!,
+                  );
+                } else {
+                  const platform = MethodChannel('com.shikshapilot.schoolhub/battery');
+                  try {
+                    await platform.invokeMethod('openFile', {
+                      'fileName': _lastDownloadedFileName,
+                    });
+                  } catch (e) {
+                    debugPrint('Error opening downloaded file: $e');
+                  }
+                }
               }
               return;
             }
@@ -165,10 +220,40 @@ class NotificationHelper {
     final body = message.notification?.body ?? data['body'] ?? '';
     if (title.isEmpty && body.isEmpty) return;
 
+    final prefs = await SharedPreferences.getInstance();
+    final userRole = prefs.getString('user_role')?.toUpperCase() ?? '';
+    if (userRole == 'SCHOOL_ADMIN') {
+      final catStr = (data['category'] ?? '').toString().toUpperCase();
+      final evtStr = (data['event_key'] ?? '').toString().toUpperCase();
+      final linkStr = (data['link'] ?? data['target_screen'] ?? '').toString().toLowerCase();
+      final titleStr = title.toLowerCase();
+      final msgStr = body.toLowerCase();
+      if (catStr == 'LEAVE' ||
+          catStr == 'LEAVE_MANAGEMENT' ||
+          evtStr.contains('LEAVE') ||
+          linkStr.contains('leave') ||
+          titleStr.contains('leave') ||
+          msgStr.contains('leave')) {
+        return;
+      }
+    }
+
+    final int? remoteNotifId = int.tryParse(
+      (data['notification_id'] ?? data['id'] ?? '').toString(),
+    );
+    if (remoteNotifId != null && remoteNotifId > 0) {
+      if (await isDelivered(remoteNotifId)) {
+        return;
+      }
+      await markDelivered(remoteNotifId, userRole: prefs.getString('user_role'));
+    }
+
     final category = NotificationCategory.byId(data['category']);
 
     await _flutterLocalNotificationsPlugin.show(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      id: (remoteNotifId != null && remoteNotifId > 0)
+          ? remoteNotifId
+          : DateTime.now().millisecondsSinceEpoch ~/ 1000,
       title: title,
       body: body,
       notificationDetails: NotificationDetails(android: androidDetailsFor(category)),
@@ -179,6 +264,7 @@ class NotificationHelper {
         'event_key': data['event_key'] ?? '',
         'category': category.id,
         'id': data['notification_id'] ?? data['id'] ?? '',
+        'student_id': data['student_id'] ?? '',
       }),
     );
   }
@@ -205,21 +291,67 @@ class NotificationHelper {
       final String eventKey = (notif['event_key'] ?? '').toString();
       final String link = (notif['link'] ?? '').toString();
       final String title = (notif['title'] ?? notif['message'] ?? '').toString();
+      final String evtUpper = eventKey.toUpperCase();
+      final String linkLower = link.toLowerCase();
+      final String titleLower = title.toLowerCase();
 
-      final isSchoolStaff = userRole.toUpperCase() == 'SCHOOL_ADMIN' || userRole.toUpperCase() == 'SUPER_ADMIN';
-      final path = isSchoolStaff 
+      String derivedModule = (notif['module'] ?? '').toString().trim().toLowerCase();
+      if (derivedModule.isEmpty && (notifId == null || notifId <= 0)) {
+        if (evtUpper.contains('TIMETABLE') || evtUpper == 'SUBSTITUTE_ASSIGNED' || linkLower.contains('timetable') || titleLower.contains('timetable')) {
+          derivedModule = 'timetable';
+        } else if (evtUpper.contains('EXAM') || linkLower.contains('exam') || titleLower.contains('exam') || titleLower.contains('admit card') || titleLower.contains('report card')) {
+          derivedModule = 'exams';
+        } else if (evtUpper.contains('LEAVE') || evtUpper == 'HOLIDAY_ANNOUNCED' || linkLower.contains('leave') || titleLower.contains('leave') || titleLower.contains('holiday')) {
+          derivedModule = 'leaves';
+        } else if (evtUpper == 'LATE_TEACHERS_ALERT' || linkLower.contains('teacher-attendance') || linkLower.contains('/tar') || titleLower.contains('late teacher')) {
+          derivedModule = 'tar';
+        } else if (evtUpper.contains('HOMEWORK') || linkLower.contains('homework') || titleLower.contains('homework')) {
+          derivedModule = 'homework';
+        } else if (evtUpper.contains('TEST_SERIES') || linkLower.contains('test-series') || titleLower.contains('test series')) {
+          derivedModule = 'test_series';
+        } else if (evtUpper.contains('ACHIEVEMENT') || linkLower.contains('achievement') || titleLower.contains('achievement') || titleLower.contains('certificate') || titleLower.contains('champion') || titleLower.contains('topper')) {
+          derivedModule = 'achievements';
+        } else if (evtUpper.contains('FEE_REMINDER') || evtUpper.contains('FEE_FOLLOWUP') || linkLower.contains('fee-reminder') || linkLower.contains('fee-follow-up') || titleLower.contains('fee reminder') || titleLower.contains('fee follow-up') || titleLower.contains('due today')) {
+          derivedModule = 'fee_reminder';
+        } else if (evtUpper == 'DISCOUNT_REQUEST_APPROVED' || evtUpper == 'DISCOUNT_REQUEST_REJECTED' || linkLower.contains('fees-portal') || titleLower.contains('discount request')) {
+          derivedModule = 'fees_portal';
+        } else if (evtUpper.contains('EXPENSE') || linkLower.contains('expense') || titleLower.contains('expense')) {
+          derivedModule = 'expense';
+        } else if (evtUpper.contains('FINANCIAL_REPORT') || linkLower.contains('financial-report') || linkLower.contains('revenue') || titleLower.contains('financial report') || titleLower.contains('settlement')) {
+          derivedModule = 'financial_report';
+        } else if (evtUpper == 'SALARY_DISBURSED' || linkLower.contains('salary') || titleLower.contains('salary')) {
+          derivedModule = 'salary';
+        } else if (evtUpper == 'ATTENDANCE_MARKED_ABSENT' || linkLower.contains('attendance') || titleLower.contains('absent') || titleLower.contains('attendance')) {
+          derivedModule = 'attendance';
+        } else if (evtUpper.startsWith('FEE_') || linkLower.contains('/student/fees') || linkLower.contains('fees-card') || titleLower.contains('fee')) {
+          derivedModule = 'fees';
+        }
+      }
+
+      final roleUpper = userRole.toUpperCase();
+      final bool isTeacherOrPrincipal = roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL';
+      final bool isSchoolAdmin = roleUpper == 'SCHOOL_ADMIN' || roleUpper == 'SUPER_ADMIN';
+      final bool isStudentSide = !isTeacherOrPrincipal && !isSchoolAdmin;
+      final path = isSchoolAdmin
           ? '/api/school/notifications/${notifId ?? 0}/read'
-          : '/api/student/notifications/${notifId ?? 0}/read';
+          : (isTeacherOrPrincipal
+              ? '/api/teacher/notifications/${notifId ?? 0}/read'
+              : '/api/student/notifications/${notifId ?? 0}/read');
 
-      final uri = Uri.parse('$baseUrl$path');
+      final uri = Uri.parse('$baseUrl$path').replace(
+        queryParameters: (isStudentSide && studentId != null)
+            ? {'student_id': studentId.toString()}
+            : null,
+      );
       final headers = {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
-        if (studentId != null) 'X-Student-Id': studentId.toString(),
+        if (isStudentSide && studentId != null) 'X-Student-Id': studentId.toString(),
       };
 
       final bodyPayload = json.encode({
         'id': notifId,
+        if (derivedModule.isNotEmpty) 'module': derivedModule,
         'event_key': eventKey,
         'link': link,
         'title': title,
@@ -238,9 +370,6 @@ class NotificationHelper {
     String userRole,
     int? studentId,
   ) {
-    // Automatically mark the notification as read in the backend DB
-    _markNotificationAsRead(notif, baseUrl, token, userRole, studentId);
-
     final title = (notif['title'] ?? '').toString().toLowerCase();
     final message = (notif['message'] ?? '').toString().toLowerCase();
     final link = (notif['link'] ?? '').toString().toLowerCase();
@@ -256,6 +385,9 @@ class NotificationHelper {
       if (idStr != null) {
         notifStudentId = int.tryParse(idStr);
       }
+      if (notifStudentId == null && notif['student_id'] != null) {
+        notifStudentId = int.tryParse(notif['student_id'].toString());
+      }
       final dateStr = uri.queryParameters['date'] ?? notif['date'];
       if (dateStr != null) {
         notifDate = DateTime.tryParse(dateStr.toString());
@@ -263,6 +395,9 @@ class NotificationHelper {
     } catch (e) {
       debugPrint('Failed to parse query params from notification link: $e');
     }
+
+    // Automatically mark the notification as read in the backend DB scoped to target student
+    _markNotificationAsRead(notif, baseUrl, token, userRole, notifStudentId ?? studentId);
 
     final eventKey = (notif['event_key'] ?? '').toString();
     if (eventKey.isNotEmpty) {
@@ -278,7 +413,21 @@ class NotificationHelper {
     }
 
     Widget targetScreen;
-    if (userRole.toUpperCase() == 'TEACHER' && (link.contains('salary') || title.contains('salary') || message.contains('salary') || eventKey == 'SALARY_DISBURSED')) {
+    if (eventKey == 'CLASS_TEACHER_ASSIGNED' || title.contains('class teacher') || message.contains('class teacher')) {
+      targetScreen = NotificationCenterScreen(
+        baseUrl: baseUrl,
+        token: token,
+        studentId: notifStudentId ?? studentId,
+        userRole: userRole,
+      );
+    } else if (link == '/notice' || link.contains('notice') || link.contains('announcement') || eventKey == 'ANNOUNCEMENT_PUBLISHED' || eventKey == NotificationEvent.announcementPublished) {
+      targetScreen = NoticeScreen(
+        baseUrl: baseUrl,
+        token: token,
+        userRole: userRole,
+        studentId: notifStudentId ?? studentId,
+      );
+    } else if (userRole.toUpperCase() == 'TEACHER' && (link.contains('salary') || title.contains('salary') || message.contains('salary') || eventKey == 'SALARY_DISBURSED')) {
       targetScreen = SalaryCardScreen(
         baseUrl: baseUrl,
         token: token,
@@ -290,11 +439,35 @@ class NotificationHelper {
         userRole: userRole,
         selectedStudentId: notifStudentId ?? studentId,
       );
+    } else if (link.contains('fees-portal') ||
+               eventKey == 'DISCOUNT_REQUEST_APPROVED' ||
+               eventKey == 'DISCOUNT_REQUEST_REJECTED' ||
+               title.contains('discount request') ||
+               message.contains('discount request')) {
+      targetScreen = FeesPortalScreen(
+        baseUrl: baseUrl,
+        token: token,
+        initialStudentId: notifStudentId ?? studentId,
+      );
     } else if (link.contains('fees') || title.contains('fee') || message.contains('fee')) {
       targetScreen = FeesCardScreen(
         baseUrl: baseUrl,
         token: token,
         studentId: notifStudentId ?? studentId,
+      );
+    } else if (link.contains('financial-report') || link.contains('financial_report') || link.contains('revenue') || title.contains('financial report') || message.contains('financial report') || eventKey == 'FINANCIAL_REPORT_APPROVAL_REQUEST') {
+      targetScreen = RevenueScreen(
+        reportService: FinancialReportService(
+          baseUrl: baseUrl,
+          token: token,
+        ),
+        userRole: userRole,
+      );
+    } else if (link.contains('expense') || title.contains('expense') || message.contains('expense') || eventKey == 'EXPENSE_APPROVAL_REQUEST') {
+      targetScreen = ExpenseScreen(
+        baseUrl: baseUrl,
+        token: token,
+        userRole: userRole,
       );
     } else if (link.contains('leaves') || title.contains('leave') || message.contains('leave') || title.contains('holiday') || message.contains('holiday')) {
       final isLeaveReqNotif = title.contains('approve') || title.contains('reject') || message.contains('approve') || message.contains('reject') || title.contains('request') || message.contains('request');
@@ -312,11 +485,18 @@ class NotificationHelper {
         selectedStudentId: notifStudentId ?? studentId,
         targetDate: notifDate,
       );
-    } else if (link.contains('homework') || title.contains('homework') || message.contains('homework') || link.contains('assignment') || title.contains('assignment') || message.contains('assignment')) {
+    } else if (!title.contains('class teacher') && !message.contains('class teacher') && (link.contains('homework') || title.contains('homework') || message.contains('homework') || link.contains('assignment') || title.contains('assignment') || message.contains('assignment'))) {
       targetScreen = HomeworkListScreen(
         baseUrl: baseUrl,
         userRole: userRole,
         selectedStudentId: notifStudentId ?? studentId,
+      );
+    } else if (link.contains('test-series') || title.contains('test series') || message.contains('test series') || eventKey == NotificationEvent.testSeriesPublished) {
+      targetScreen = TestSeriesScreen(
+        baseUrl: baseUrl,
+        token: token,
+        userRole: userRole,
+        studentId: notifStudentId ?? studentId,
       );
     } else if (link.contains('achievements') || title.toLowerCase().contains('achievement') || message.toLowerCase().contains('achievement')) {
       targetScreen = AchievementsScreen(
@@ -324,6 +504,22 @@ class NotificationHelper {
         token: token,
         userRole: userRole,
         studentId: notifStudentId ?? studentId,
+      );
+    } else if (link.contains('fee-reminder') || link.contains('fee-follow-up') || title.contains('fee reminder') || message.contains('fee reminder') || title.contains('fee follow-up') || message.contains('fee follow-up') || eventKey == 'FEE_FOLLOWUP_DUE_TODAY' || eventKey == NotificationEvent.feeFollowupDueToday) {
+      final isDueToday = eventKey == 'FEE_FOLLOWUP_DUE_TODAY' ||
+          eventKey == NotificationEvent.feeFollowupDueToday ||
+          link.contains('status=due_today') ||
+          title.contains('due today') ||
+          message.contains('due today');
+      targetScreen = FeeReminderScreen(
+        service: FeeReminderService(baseUrl: baseUrl, token: token),
+        userRole: userRole,
+        isFeeCollector: true,
+        initialStatusFilter: isDueToday ? 'DUE_TODAY' : 'ALL',
+      );
+    } else if (link.contains('teacher-attendance') || link.contains('tar') || title.contains('late teachers') || message.contains('were late') || eventKey == 'LATE_TEACHERS_ALERT') {
+      targetScreen = PrincipalTarScreen(
+        leaveService: leaveService,
       );
     } else if (link.contains('attendance') || title.contains('absent') || message.contains('absent') || eventKey.toLowerCase().contains('absent') || eventKey.toLowerCase().contains('attendance')) {
       targetScreen = AttendanceScreen(
@@ -336,6 +532,7 @@ class NotificationHelper {
         baseUrl: leaveService.baseUrl,
         token: leaveService.token,
         studentId: notifStudentId ?? studentId,
+        userRole: userRole,
       );
     }
 
@@ -360,6 +557,14 @@ class NotificationHelper {
     DateTime? targetDate,
   }) {
     switch (eventKey) {
+      case 'CLASS_TEACHER_ASSIGNED':
+        return NotificationCenterScreen(
+          baseUrl: baseUrl,
+          token: token,
+          studentId: studentId,
+          userRole: userRole,
+        );
+
       case NotificationEvent.leaveRequestSubmitted:
       case NotificationEvent.leaveCancelledByApplicant:
         return LeaveListScreen(
@@ -393,6 +598,14 @@ class NotificationHelper {
           baseUrl: baseUrl,
           userRole: userRole,
           selectedStudentId: studentId,
+        );
+
+      case NotificationEvent.testSeriesPublished:
+        return TestSeriesScreen(
+          baseUrl: baseUrl,
+          token: token,
+          userRole: userRole,
+          studentId: studentId,
         );
 
       case NotificationEvent.timetableUpdated:
@@ -431,6 +644,29 @@ class NotificationHelper {
           studentId: studentId,
         );
 
+      case NotificationEvent.feeFollowupDueToday:
+        return FeeReminderScreen(
+          service: FeeReminderService(baseUrl: baseUrl, token: token),
+          userRole: userRole,
+          isFeeCollector: true,
+          initialStatusFilter: 'DUE_TODAY',
+        );
+      case NotificationEvent.feeFollowupOverdue:
+        return FeeReminderScreen(
+          service: FeeReminderService(baseUrl: baseUrl, token: token),
+          userRole: userRole,
+          isFeeCollector: true,
+          initialStatusFilter: 'OVERDUE',
+        );
+
+      case 'DISCOUNT_REQUEST_APPROVED':
+      case 'DISCOUNT_REQUEST_REJECTED':
+        return FeesPortalScreen(
+          baseUrl: baseUrl,
+          token: token,
+          initialStudentId: studentId,
+        );
+
       case 'SALARY_DISBURSED':
         return SalaryCardScreen(
           baseUrl: baseUrl,
@@ -456,12 +692,22 @@ class NotificationHelper {
           selectedStudentId: studentId,
         );
 
+      case NotificationEvent.lateTeachersAlert:
+      case 'TAR_REPORT':
+        return PrincipalTarScreen(
+          leaveService: leaveService,
+        );
+
       case NotificationEvent.announcementPublished:
+        return NoticeScreen(
+          baseUrl: baseUrl,
+          token: token,
+          userRole: userRole,
+          studentId: studentId,
+        );
+
       case NotificationEvent.attendanceNotMarkedReminder:
-      case NotificationEvent.feeFollowupDueToday:
-      case NotificationEvent.feeFollowupOverdue:
-        // These have no dedicated mobile screen yet; the notification centre
-        // shows the full message, which is the useful destination.
+        // No dedicated mobile screen yet; NotificationCenterScreen shows full message.
         return NotificationCenterScreen(
           baseUrl: baseUrl,
           token: token,
@@ -506,15 +752,44 @@ class NotificationHelper {
 
   static Future<void> showNotification(dynamic notif, {int? badgeCount}) async {
     final prefs = await SharedPreferences.getInstance();
+    final userRole = prefs.getString('user_role')?.toUpperCase() ?? '';
+
+    // Suppress leave notifications for SCHOOL_ADMIN in mobile app
+    if (userRole == 'SCHOOL_ADMIN') {
+      final catStr = (notif['category'] ?? '').toString().toUpperCase();
+      final evtStr = (notif['event_key'] ?? '').toString().toUpperCase();
+      final linkStr = (notif['link'] ?? notif['target_screen'] ?? '').toString().toLowerCase();
+      final titleStr = (notif['title'] ?? '').toString().toLowerCase();
+      final msgStr = (notif['message'] ?? '').toString().toLowerCase();
+      if (catStr == 'LEAVE' ||
+          catStr == 'LEAVE_MANAGEMENT' ||
+          evtStr.contains('LEAVE') ||
+          linkStr.contains('leave') ||
+          titleStr.contains('leave') ||
+          msgStr.contains('leave')) {
+        return;
+      }
+    }
+
     final schoolName = prefs.getString('school_name') ?? 'Shiksha Pilot';
 
     final rawTitle = (notif['title'] ?? '').toString().trim();
     final title = rawTitle.isNotEmpty ? rawTitle : schoolName;
     final message = notif['message'] ?? '';
 
-    final int id = notif['id'] is int 
-        ? notif['id'] 
-        : int.tryParse(notif['id'].toString()) ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final int? parsedNotifId = notif['id'] is int
+        ? notif['id'] as int
+        : int.tryParse(notif['id']?.toString() ?? '');
+    if (parsedNotifId != null && parsedNotifId > 0) {
+      if (await isDelivered(parsedNotifId)) {
+        return;
+      }
+      await markDelivered(parsedNotifId, userRole: prefs.getString('user_role'));
+    }
+
+    final int id = (parsedNotifId != null && parsedNotifId > 0)
+        ? parsedNotifId
+        : DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
     final category = NotificationCategory.byId(notif['category']?.toString());
     final NotificationDetails platformChannelSpecifics =

@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:school_hub/services/http_service.dart' as http;
 import '../services/timetable_service.dart';
+import '../widgets/teacher_access_sheet.dart';
+import '../widgets/test_series_shared.dart';
+import 'principal_timetable_manage_screen.dart';
 
 class TimetableScreen extends StatefulWidget {
   final String baseUrl;
@@ -8,15 +13,17 @@ class TimetableScreen extends StatefulWidget {
   final String userRole;
   final int? selectedStudentId;
   final DateTime? targetDate;
+  final bool? isPrincipal;
 
   const TimetableScreen({
-    Key? key,
+    super.key,
     required this.baseUrl,
     required this.token,
     required this.userRole,
     this.selectedStudentId,
     this.targetDate,
-  }) : super(key: key);
+    this.isPrincipal,
+  });
 
   @override
   State<TimetableScreen> createState() => _TimetableScreenState();
@@ -33,21 +40,105 @@ class _TimetableScreenState extends State<TimetableScreen> {
   bool _isOffline = false;
   String _errorText = '';
 
-  // Stats for Teacher
-  int _totalPeriods = 0;
-  int _completedPeriods = 0;
-  int _remainingPeriods = 0;
+  late bool _isPrincipal;
+  bool _canManageTimetable = false;
 
   @override
   void initState() {
     super.initState();
+    _markTimetableNotificationsRead();
+    _isPrincipal = widget.isPrincipal ??
+        (widget.userRole.toUpperCase() == 'PRINCIPAL');
     _service = TimetableService(baseUrl: widget.baseUrl, token: widget.token);
-    _selectedDate = widget.targetDate ?? DateTime.now();
+    _checkTimetableAccess();
+    final initialDate = widget.targetDate ?? DateTime.now();
+    _selectedDate = DateTime(initialDate.year, initialDate.month, initialDate.day);
     // If target day is Sunday, default to Monday
     if (_selectedDate.weekday == DateTime.sunday) {
       _selectedDate = _selectedDate.add(const Duration(days: 1));
+      _selectedDate = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
     }
     _loadSchedule();
+  }
+
+  Future<void> _markTimetableNotificationsRead() async {
+    try {
+      final roleUpper = widget.userRole.toUpperCase();
+      final bool isSchoolStaff = (roleUpper == 'TEACHER' ||
+          roleUpper == 'PRINCIPAL' ||
+          roleUpper == 'SCHOOL_ADMIN' ||
+          roleUpper == 'SUPER_ADMIN');
+      final String path = isSchoolStaff
+          ? ((roleUpper == 'SCHOOL_ADMIN' || roleUpper == 'SUPER_ADMIN')
+              ? '/api/school/notifications/0/read'
+              : '/api/teacher/notifications/0/read')
+          : '/api/student/notifications/0/read';
+
+      final uri = Uri.parse('${widget.baseUrl}$path').replace(
+        queryParameters: (!isSchoolStaff && widget.selectedStudentId != null)
+            ? {'student_id': widget.selectedStudentId.toString()}
+            : null,
+      );
+      final headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${widget.token}',
+        if (!isSchoolStaff && widget.selectedStudentId != null) 'X-Student-Id': widget.selectedStudentId.toString(),
+      };
+
+      await http.post(
+        uri,
+        headers: headers,
+        body: json.encode({'module': 'timetable'}),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _checkTimetableAccess() async {
+    final prefs = await SharedPreferences.getInstance();
+    final roleUpper = widget.userRole.toUpperCase();
+    final isPrincLocal = (prefs.getBool('is_principal') ?? false) ||
+        (roleUpper == 'PRINCIPAL') ||
+        (widget.isPrincipal ?? false);
+    if (mounted && _isPrincipal != isPrincLocal) {
+      setState(() {
+        _isPrincipal = isPrincLocal;
+      });
+    }
+
+    if (roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL' || roleUpper == 'SCHOOL_ADMIN') {
+      try {
+        final access = await _service.getTimetableAccess();
+        if (!mounted) return;
+        setState(() {
+          _isPrincipal = access['is_principal'] == true || isPrincLocal;
+          _canManageTimetable = access['can_manage'] == true;
+        });
+      } catch (_) {}
+    }
+  }
+
+  void _openTimetablePermissionsSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => TimetablePermissionsSheet(service: _service),
+    );
+  }
+
+  void _openManageTimetableScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PrincipalTimetableManageScreen(
+          baseUrl: widget.baseUrl,
+          token: widget.token,
+        ),
+      ),
+    ).then((_) {
+      _checkTimetableAccess();
+      _loadSchedule();
+    });
   }
 
   @override
@@ -133,7 +224,6 @@ class _TimetableScreenState extends State<TimetableScreen> {
           setState(() {
             _periods = res['data'] ?? [];
             _isOffline = res['isOffline'] ?? false;
-            _calculateTeacherStats();
             _isLoading = false;
           });
 
@@ -144,25 +234,26 @@ class _TimetableScreenState extends State<TimetableScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorText = 'Failed to load timetable. Please check connection.';
+          _errorText = http.formatErrorMessage(e, fallback: 'Failed to load timetable.');
           _isLoading = false;
         });
       }
     }
   }
 
-  void _calculateTeacherStats() {
+  bool _isFreePeriod(dynamic p) => p['is_free'] == true || p['is_free'] == 1;
+
+  ({int total, int completed, int remaining}) _computeTeacherStats(DateTime now) {
     int total = 0;
     int completed = 0;
     int remaining = 0;
 
-    final now = DateTime.now();
     final todayStr = _formatDateYYYYMMDD(now);
     final selectedStr = _formatDateYYYYMMDD(_selectedDate);
     final isToday = selectedStr == todayStr;
 
     for (var p in _periods) {
-      if (p['is_free'] == true) continue;
+      if (_isFreePeriod(p)) continue;
       total++;
 
       final status = _getPeriodStatus(p['start_time'], p['end_time'], isToday, _selectedDate, now);
@@ -173,9 +264,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
       }
     }
 
-    _totalPeriods = total;
-    _completedPeriods = completed;
-    _remainingPeriods = remaining;
+    return (total: total, completed: completed, remaining: remaining);
   }
 
   void _scrollToCurrentPeriod() {
@@ -189,7 +278,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
     int currentIndex = -1;
     for (int i = 0; i < _periods.length; i++) {
       final p = _periods[i];
-      if (p['is_free'] == true) continue;
+      if (_isFreePeriod(p)) continue;
       final status = _getPeriodStatus(p['start_time'], p['end_time'], true, _selectedDate, now);
       if (status == 'Current') {
         currentIndex = i;
@@ -220,26 +309,32 @@ class _TimetableScreenState extends State<TimetableScreen> {
   ) {
     if (startTime == null || endTime == null) return 'Upcoming';
 
+    final selectedDay = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+    final todayDay = DateTime(now.year, now.month, now.day);
+
     // If it's a past day, all are completed
-    if (selectedDate.isBefore(DateTime(now.year, now.month, now.day))) {
+    if (selectedDay.isBefore(todayDay)) {
       return 'Completed';
     }
     // If it's a future day, all are upcoming
-    if (selectedDate.isAfter(DateTime(now.year, now.month, now.day))) {
+    if (selectedDay.isAfter(todayDay)) {
       return 'Upcoming';
     }
 
     try {
-      final startParts = startTime.toString().split(':');
-      final endParts = endTime.toString().split(':');
+      final startParts = startTime.toString().trim().split(':');
+      final endParts = endTime.toString().trim().split(':');
+      if (startParts.length < 2 || endParts.length < 2) {
+        return 'Upcoming';
+      }
 
-      final startMin = int.parse(startParts[0]) * 60 + int.parse(startParts[1]);
-      final endMin = int.parse(endParts[0]) * 60 + int.parse(endParts[1]);
+      final startMin = int.parse(startParts[0].trim()) * 60 + int.parse(startParts[1].trim());
+      final endMin = int.parse(endParts[0].trim()) * 60 + int.parse(endParts[1].trim());
       final currentMin = now.hour * 60 + now.minute;
 
-      if (currentMin > endMin) {
+      if (currentMin >= endMin) {
         return 'Completed';
-      } else if (currentMin >= startMin && currentMin <= endMin) {
+      } else if (currentMin >= startMin && currentMin < endMin) {
         return 'Current';
       } else {
         return 'Upcoming';
@@ -276,22 +371,25 @@ class _TimetableScreenState extends State<TimetableScreen> {
   }
 
   void _changeDate(int offset) {
-    DateTime target = _selectedDate.add(Duration(days: offset));
+    DateTime target = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day).add(Duration(days: offset));
     if (target.weekday == DateTime.sunday) {
       target = target.add(Duration(days: offset > 0 ? 1 : -1));
     }
     setState(() {
-      _selectedDate = target;
+      _selectedDate = DateTime(target.year, target.month, target.day);
     });
     _loadSchedule();
   }
 
+  DateTime get _mondayDate {
+    final diff = _selectedDate.weekday - DateTime.monday;
+    return DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day).subtract(Duration(days: diff));
+  }
+
   void _selectWeekday(int index) {
-    final currentDayOfWeek = _selectedDate.weekday; // Mon=1, Sat=6
-    final targetDayOfWeek = index + 1; // index 0 = Mon (1)
-    final diff = targetDayOfWeek - currentDayOfWeek;
+    final target = _mondayDate.add(Duration(days: index));
     setState(() {
-      _selectedDate = _selectedDate.add(Duration(days: diff));
+      _selectedDate = DateTime(target.year, target.month, target.day);
     });
     _loadSchedule();
   }
@@ -306,10 +404,10 @@ class _TimetableScreenState extends State<TimetableScreen> {
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: Colors.indigo.shade800,
+            colorScheme: const ColorScheme.light(
+              primary: Color(0xFFC26600),
               onPrimary: Colors.white,
-              onSurface: Colors.black87,
+              onSurface: Color(0xFF1E293B),
             ),
           ),
           child: child!,
@@ -317,17 +415,21 @@ class _TimetableScreenState extends State<TimetableScreen> {
       },
     );
 
-    if (picked != null && picked != _selectedDate) {
-      setState(() {
-        _selectedDate = picked;
-      });
-      _loadSchedule();
+    if (picked != null) {
+      final pickedDay = DateTime(picked.year, picked.month, picked.day);
+      if (pickedDay != _selectedDate) {
+        setState(() {
+          _selectedDate = pickedDay;
+        });
+        _loadSchedule();
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isTeacher = widget.userRole.toUpperCase() == 'TEACHER';
+    final roleUpper = widget.userRole.toUpperCase();
+    final isTeacher = roleUpper == 'TEACHER' || roleUpper == 'PRINCIPAL';
     final now = DateTime.now();
     final isTodaySelected = _formatDateYYYYMMDD(now) == _formatDateYYYYMMDD(_selectedDate);
     final dateStr = _formatDateYYYYMMDD(_selectedDate);
@@ -335,61 +437,65 @@ class _TimetableScreenState extends State<TimetableScreen> {
     final isSunday = _selectedDate.weekday == DateTime.sunday;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF9F6EE),
       appBar: AppBar(
         title: Text(
-          isTeacher ? "Today's Schedule" : "Today's Timetable",
-          style: const TextStyle(fontWeight: FontWeight.w900, color: Colors.white),
-        ),
-        backgroundColor: Colors.indigo.shade800,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.calendar_today_rounded, color: Colors.white),
-            onPressed: _pickDate,
+          isTeacher ? "TODAY'S SCHEDULE" : "TODAY'S TIMETABLE",
+          style: const TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.5,
+            color: Color(0xFF1E293B),
           ),
+        ),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Color(0xFF1E293B)),
+        actions: [
+          if (_isPrincipal) ...[
+            TextButton.icon(
+              onPressed: _openTimetablePermissionsSheet,
+              icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
+              label: const Text(
+                'Access',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: TsColors.accent,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.settings_outlined, color: Color(0xFF1E293B)),
+              tooltip: 'Manage Timetable',
+              onPressed: _openManageTimetableScreen,
+            ),
+          ] else if (isTeacher && _canManageTimetable) ...[
+            IconButton(
+              icon: const Icon(Icons.calendar_today_rounded, color: Color(0xFF1E293B)),
+              onPressed: _pickDate,
+            ),
+            IconButton(
+              icon: const Icon(Icons.settings_outlined, color: Color(0xFF1E293B)),
+              tooltip: 'Manage Timetable',
+              onPressed: _openManageTimetableScreen,
+            ),
+          ] else ...[
+            IconButton(
+              icon: const Icon(Icons.calendar_today_rounded, color: Color(0xFF1E293B)),
+              onPressed: _pickDate,
+            ),
+          ],
         ],
       ),
       body: Column(
         children: [
-          // Weekly Nav Row
-          Container(
-            color: Colors.indigo.shade800,
-            padding: const EdgeInsets.only(bottom: 12, left: 8, right: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: List.generate(6, (index) {
-                final dayShort = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][index];
-                // Check if this weekday matches current selected date
-                final isSelected = _selectedDate.weekday == (index + 1);
-
-                return InkWell(
-                  onTap: () => _selectWeekday(index),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isSelected ? Colors.white : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      dayShort,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: isSelected ? Colors.indigo.shade900 : Colors.white70,
-                      ),
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ),
+          // Weekly Nav Row (Mon-Sat identical to PrincipalTimetableManageScreen)
+          _buildWeekdaySelector(),
 
           // Date display bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            color: Colors.white,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -399,35 +505,36 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     Text(
                       _getWeekdayName(_selectedDate.weekday),
                       style: const TextStyle(
-                        fontSize: 18,
+                        fontSize: 22,
                         fontWeight: FontWeight.w900,
-                        color: Colors.black87,
+                        color: Color(0xFF1E293B),
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       _formatDateFriendly(_selectedDate),
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
-                        color: Colors.grey.shade600,
+                        color: Color(0xFF64748B),
                       ),
                     ),
                   ],
                 ),
                 if (isTodaySelected)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.indigo.shade50,
-                      borderRadius: BorderRadius.circular(8),
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(20),
                     ),
                     child: const Text(
                       'TODAY',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w900,
-                        color: Colors.indigo,
+                        color: Color(0xFFD97706),
+                        letterSpacing: 0.5,
                       ),
                     ),
                   ),
@@ -459,17 +566,17 @@ class _TimetableScreenState extends State<TimetableScreen> {
 
           // Teacher Summary Card
           if (isTeacher && _periods.isNotEmpty && !_isLoading && _errorText.isEmpty)
-            _buildTeacherSummaryCard(),
+            _buildTeacherSummaryCard(now),
 
           // Main List
           Expanded(
             child: RefreshIndicator(
-              color: Colors.indigo,
+              color: const Color(0xFFC26600),
               onRefresh: _loadSchedule,
               child: GestureDetector(
                 onHorizontalDragEnd: _onSwipe,
                 child: _isLoading
-                    ? const Center(child: CircularProgressIndicator(color: Colors.indigo))
+                    ? const Center(child: CircularProgressIndicator(color: Color(0xFFC26600)))
                     : _errorText.isNotEmpty
                         ? ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
@@ -483,11 +590,11 @@ class _TimetableScreenState extends State<TimetableScreen> {
                             : ListView.builder(
                                 controller: _scrollController,
                                 physics: const AlwaysScrollableScrollPhysics(),
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                                 itemCount: _periods.length,
                                 itemBuilder: (context, index) {
                                   final p = _periods[index];
-                                  if (p['is_free'] == true) {
+                                  if (_isFreePeriod(p)) {
                                     return _buildFreePeriodCard(p);
                                   }
                                   return isTeacher 
@@ -503,16 +610,77 @@ class _TimetableScreenState extends State<TimetableScreen> {
     );
   }
 
-  Widget _buildTeacherSummaryCard() {
+  Widget _buildWeekdaySelector() {
+    final monday = _mondayDate;
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(
+        children: List.generate(6, (idx) {
+          final dayShort = days[idx];
+          final date = monday.add(Duration(days: idx));
+          final isSelected = _selectedDate.weekday == (idx + 1);
+
+          return Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2.5),
+              child: InkWell(
+                onTap: () => _selectWeekday(idx),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  height: 54,
+                  decoration: BoxDecoration(
+                    color: isSelected ? const Color(0xFF1E293B) : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: isSelected ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+                      width: isSelected ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        dayShort,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                          color: isSelected ? Colors.white : const Color(0xFF1E293B),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${date.day}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: isSelected ? Colors.white70 : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildTeacherSummaryCard(DateTime now) {
+    final stats = _computeTeacherStats(now);
     return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: const Color(0xFFFFFDF7),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.5),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.04),
+            color: Colors.black.withOpacity(0.03),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -521,9 +689,9 @@ class _TimetableScreenState extends State<TimetableScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _buildSummaryItem('Today\'s Classes', _totalPeriods.toString(), Colors.black87),
-          _buildSummaryItem('Completed', _completedPeriods.toString(), Colors.green.shade700),
-          _buildSummaryItem('Remaining', _remainingPeriods.toString(), Colors.indigo.shade800),
+          _buildSummaryItem('Today\'s Classes', stats.total.toString(), const Color(0xFF1E293B)),
+          _buildSummaryItem('Completed', stats.completed.toString(), const Color(0xFF16A34A)),
+          _buildSummaryItem('Remaining', stats.remaining.toString(), const Color(0xFFC26600)),
         ],
       ),
     );
@@ -539,7 +707,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
         const SizedBox(height: 4),
         Text(
           label,
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey.shade500),
+          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
         ),
       ],
     );
@@ -549,106 +717,113 @@ class _TimetableScreenState extends State<TimetableScreen> {
     final isSub = p['is_substitute'] == true;
     final tName = p['teacher_name'] ?? 'No Teacher';
 
-    return Card(
+    return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      elevation: 1,
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Row(
-          children: [
-            // Period Number circle
-            Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                color: Colors.indigo.shade50,
-                shape: BoxShape.circle,
-              ),
-              child: Center(
-                child: Text(
-                  'P${p['period_number']}',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.indigo.shade800,
-                  ),
+      padding: const EdgeInsets.all(16.0),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          // Period Number circle
+          Container(
+            width: 44,
+            height: 44,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFEF3C7),
+              shape: BoxShape.circle,
+            ),
+            child: Center(
+              child: Text(
+                'P${p['period_number']}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFFC26600),
                 ),
               ),
             ),
-            const SizedBox(width: 16),
-            // Middle Details
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          p['subject_name'] ?? 'No Subject',
-                          style: const TextStyle(
-                            fontSize: 16,
+          ),
+          const SizedBox(width: 16),
+          // Middle Details
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        (p['subject_name'] ?? 'No Subject').toString().toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                    ),
+                    if (isSub)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          'Substitute',
+                          style: TextStyle(
+                            fontSize: 10,
                             fontWeight: FontWeight.w900,
-                            color: Colors.black87,
+                            color: Color(0xFFD97706),
                           ),
                         ),
                       ),
-                      if (isSub)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.amber.shade100,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            'Substitute',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                              color: Colors.amber.shade900,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Icon(Icons.person_outline, size: 14, color: Colors.grey.shade600),
-                      const SizedBox(width: 4),
-                      Text(
-                        tName,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: isSub ? Colors.amber.shade900 : Colors.grey.shade700,
-                        ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Icon(Icons.person_outline, size: 14, color: Color(0xFF64748B)),
+                    const SizedBox(width: 4),
+                    Text(
+                      tName,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: isSub ? const Color(0xFFD97706) : const Color(0xFF475569),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Icon(Icons.access_time_rounded, size: 14, color: Colors.grey.shade500),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${_formatTime12Hr(p['start_time'])} – ${_formatTime12Hr(p['end_time'])}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.grey.shade500,
-                        ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Icon(Icons.access_time_rounded, size: 14, color: Color(0xFF64748B)),
+                    const SizedBox(width: 4),
+                    Text(
+                      '${_formatTime12Hr(p['start_time'])} – ${_formatTime12Hr(p['end_time'])}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF64748B),
                       ),
-                    ],
-                  ),
-                ],
-              ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-            const SizedBox(width: 12),
-          ],
-        ),
+          ),
+          const SizedBox(width: 12),
+        ],
       ),
     );
   }
@@ -672,21 +847,21 @@ class _TimetableScreenState extends State<TimetableScreen> {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16.0),
       decoration: BoxDecoration(
-        color: isCurrent ? const Color(0xFFEEF2FF) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: isCurrent ? const Color(0xFFFFFDF7) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isCurrent ? Colors.indigo.shade600 : Colors.grey.shade200, 
+          color: isCurrent ? const Color(0xFFC26600) : const Color(0xFFE2E8F0), 
           width: isCurrent ? 2 : 1,
         ),
-        boxShadow: isCurrent 
-            ? [
-                BoxShadow(
-                  color: Colors.indigo.shade800.withOpacity(0.08),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                )
-              ]
-            : null,
+        boxShadow: [
+          BoxShadow(
+            color: isCurrent 
+                ? const Color(0xFFC26600).withOpacity(0.08)
+                : Colors.black.withOpacity(0.02),
+            blurRadius: isCurrent ? 12 : 6,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -694,10 +869,10 @@ class _TimetableScreenState extends State<TimetableScreen> {
           Row(
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 42,
+                height: 42,
                 decoration: BoxDecoration(
-                  color: isCurrent ? Colors.indigo.shade100 : Colors.indigo.shade50,
+                  color: isCurrent ? const Color(0xFFFEF3C7) : const Color(0xFFF1F5F9),
                   shape: BoxShape.circle,
                 ),
                 child: Center(
@@ -706,7 +881,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w900,
-                      color: Colors.indigo.shade800,
+                      color: isCurrent ? const Color(0xFFC26600) : const Color(0xFF1E293B),
                     ),
                   ),
                 ),
@@ -717,20 +892,20 @@ class _TimetableScreenState extends State<TimetableScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      p['subject_name'] ?? 'No Subject',
+                      (p['subject_name'] ?? 'No Subject').toString().toUpperCase(),
                       style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF1E293B),
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       '${_formatTime12Hr(p['start_time'])} – ${_formatTime12Hr(p['end_time'])}',
-                      style: TextStyle(
-                        fontSize: 11.5,
+                      style: const TextStyle(
+                        fontSize: 12,
                         fontWeight: FontWeight.bold,
-                        color: Colors.grey.shade500,
+                        color: Color(0xFF64748B),
                       ),
                     ),
                   ],
@@ -743,10 +918,10 @@ class _TimetableScreenState extends State<TimetableScreen> {
                   if (classDisplay.isNotEmpty)
                     Text(
                       classDisplay,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w900,
-                        color: Colors.indigo.shade800,
+                        color: Color(0xFFC26600),
                       ),
                     ),
                   if (isBackup) ...[
@@ -754,15 +929,15 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
                       decoration: BoxDecoration(
-                        color: Colors.amber.shade100,
+                        color: const Color(0xFFFEF3C7),
                         borderRadius: BorderRadius.circular(6),
                       ),
-                      child: Text(
+                      child: const Text(
                         'Backup',
                         style: TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.w900,
-                          color: Colors.amber.shade900,
+                          color: Color(0xFFD97706),
                         ),
                       ),
                     ),
@@ -808,9 +983,16 @@ class _TimetableScreenState extends State<TimetableScreen> {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16.0),
       decoration: BoxDecoration(
-        color: Colors.grey.shade100,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200, width: 1),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -818,19 +1000,19 @@ class _TimetableScreenState extends State<TimetableScreen> {
           Row(
             children: [
               Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade200,
+                width: 42,
+                height: 42,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF1F5F9),
                   shape: BoxShape.circle,
                 ),
                 child: Center(
                   child: Text(
                     'P${p['period_number']}',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w900,
-                      color: Colors.grey.shade600,
+                      color: Color(0xFF64748B),
                     ),
                   ),
                 ),
@@ -844,23 +1026,23 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
-                      color: Colors.black54,
+                      color: Color(0xFF64748B),
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '${_formatTime12Hr(p['start_time'])} – ${_formatTime12Hr(p['end_time'])}',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.bold,
-                      color: Colors.grey.shade500,
+                      color: Color(0xFF94A3B8),
                     ),
                   ),
                 ],
               ),
             ],
           ),
-          Icon(Icons.coffee_rounded, size: 20, color: Colors.grey.shade400),
+          const Icon(Icons.coffee_rounded, size: 20, color: Color(0xFF94A3B8)),
         ],
       ),
     );
@@ -885,24 +1067,24 @@ class _TimetableScreenState extends State<TimetableScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.beach_access_rounded, size: 64, color: Colors.indigo.shade400),
+              const Icon(Icons.beach_access_rounded, size: 64, color: Color(0xFFC26600)),
               const SizedBox(height: 16),
               Text(
                 hName,
                 style: const TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w900,
-                  color: Colors.black87,
+                  color: Color(0xFF1E293B),
                 ),
               ),
               const SizedBox(height: 8),
-              Text(
+              const Text(
                 'No periods are scheduled today.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
-                  color: Colors.grey.shade500,
+                  color: Color(0xFF64748B),
                 ),
               ),
             ],
@@ -915,15 +1097,15 @@ class _TimetableScreenState extends State<TimetableScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 64, color: Colors.grey.shade400),
+          Icon(icon, size: 64, color: const Color(0xFFCBD5E1)),
           const SizedBox(height: 16),
           Text(
             msg,
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: Colors.grey.shade600,
+              color: Color(0xFF64748B),
             ),
           ),
         ],
@@ -947,7 +1129,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
             ElevatedButton(
               onPressed: _loadSchedule,
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.indigo.shade800,
+                backgroundColor: const Color(0xFF1E293B),
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -956,6 +1138,28 @@ class _TimetableScreenState extends State<TimetableScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class TimetablePermissionsSheet extends StatelessWidget {
+  final TimetableService service;
+
+  const TimetablePermissionsSheet({super.key, required this.service});
+
+  @override
+  Widget build(BuildContext context) {
+    return TeacherAccessSheet(
+      title: 'Teacher Creator Access',
+      subtitle: 'Grant teachers permission to create & update Timetable',
+      heroTagPrefix: 'tt_perm_teacher',
+      baseUrl: service.baseUrl,
+      resolveMediaUrl: service.resolveMediaUrl,
+      loadPermissions: service.getTimetablePermissions,
+      onTogglePermission: (staffId, canManage) => service.setTimetablePermission(
+        staffId: staffId,
+        canManage: canManage,
       ),
     );
   }

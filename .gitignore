@@ -31,6 +31,7 @@ app/ios/.symlinks/
 database/*
 scratch/*
 scratch/add_teachers_for_user.php
+backend/scratch_*.php
 .env
 .qa.env
 
@@ -54,3 +55,6 @@ app-release.apk
 # stays tracked; git cannot descend into a directory that is ignored outright.
 secrets/*
 !secrets/README.md
+
+# Local database backups (StorageService local driver)
+backend/storage/

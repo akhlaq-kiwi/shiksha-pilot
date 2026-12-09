@@ -141,6 +141,7 @@ class NotificationEvent {
   static const homeworkDueReminder = 'HOMEWORK_DUE_REMINDER';
   static const timetableUpdated = 'TIMETABLE_UPDATED';
   static const substituteAssigned = 'SUBSTITUTE_ASSIGNED';
+  static const testSeriesPublished = 'TEST_SERIES_PUBLISHED';
 
   static const examScheduled = 'EXAM_SCHEDULED';
   static const examSchemePublished = 'EXAM_SCHEME_PUBLISHED';
@@ -152,6 +153,7 @@ class NotificationEvent {
 
   static const attendanceMarkedAbsent = 'ATTENDANCE_MARKED_ABSENT';
   static const attendanceNotMarkedReminder = 'ATTENDANCE_NOT_MARKED_REMINDER';
+  static const lateTeachersAlert = 'LATE_TEACHERS_ALERT';
 
   static const feeAdmissionAdded = 'FEE_ADMISSION_ADDED';
   static const feeAnnualAdded = 'FEE_ANNUAL_ADDED';

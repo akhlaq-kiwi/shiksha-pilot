@@ -10,8 +10,8 @@ namespace App\Shared\Storage;
  * We deliberately avoid pulling in aws/aws-sdk-php: `vendor/` is an anonymous
  * Docker volume, so a new Composer dependency would require rebuilding the
  * backend image on every environment. Only the handful of operations this
- * application needs are implemented — PUT, GET, DELETE and HEAD of a single
- * object.
+ * application needs are implemented — PUT (in-memory or streamed from disk),
+ * GET, DELETE and HEAD of a single object.
  */
 class S3Client
 {
@@ -84,6 +84,27 @@ class S3Client
         }
 
         return $this->putObject($key, $body, $contentType);
+    }
+
+    /**
+     * Upload a potentially large local file without loading it into memory.
+     * The body is streamed from disk by cURL and the SigV4 payload hash is
+     * computed with hash_file(), so memory use stays flat whatever the size
+     * (single PUT, so up to S3's 5 GB limit). Unlike putObject(), no public
+     * cache headers are sent: used for private artefacts such as DB backups.
+     *
+     * @throws StorageException
+     */
+    public function putLargeFile(string $key, string $sourcePath, string $contentType = 'application/octet-stream'): void
+    {
+        if (!is_file($sourcePath) || !is_readable($sourcePath)) {
+            throw new StorageException('Unable to read the file to upload: ' . $sourcePath);
+        }
+
+        $this->request('PUT', $key, '', [
+            'content-type' => $contentType,
+            'cache-control' => 'private, no-store',
+        ], $sourcePath);
     }
 
     /** Returns the object body, or null when it does not exist. */
@@ -171,7 +192,13 @@ class S3Client
      * @param array<string,string> $extraHeaders
      * @throws StorageException on any non-2xx response or transport failure.
      */
-    private function request(string $method, string $key, string $body = '', array $extraHeaders = []): string
+    private function request(
+        string $method,
+        string $key,
+        string $body = '',
+        array $extraHeaders = [],
+        ?string $sourcePath = null
+    ): string
     {
         if (!$this->isConfigured()) {
             throw new StorageException('S3 storage is not configured. Check AWS_* environment variables.');
@@ -181,7 +208,9 @@ class S3Client
         $amzDate      = gmdate('Ymd\THis\Z', $now);
         $dateStamp    = gmdate('Ymd', $now);
         $host         = parse_url($this->endpoint, PHP_URL_HOST) ?: '';
-        $payloadHash  = hash('sha256', $body);
+        $payloadHash  = $sourcePath !== null
+            ? (string)hash_file('sha256', $sourcePath)
+            : hash('sha256', $body);
         $canonicalUri = '/' . $this->encodeKey($key);
 
         // Header names must be lower-cased and sorted for the canonical request.
@@ -248,10 +277,24 @@ class S3Client
                 CURLOPT_CUSTOMREQUEST  => $method,
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_HTTPHEADER     => $curlHeaders,
-                CURLOPT_TIMEOUT        => 60,
+                // Streamed file uploads (DB backups) can be large; give them time.
+                CURLOPT_TIMEOUT        => $sourcePath !== null ? 1800 : 60,
                 CURLOPT_CONNECTTIMEOUT => 15,
             ]);
-            if ($method === 'PUT') {
+            $fileHandle = null;
+            if ($method === 'PUT' && $sourcePath !== null) {
+                // Re-opened on every attempt so a retry starts from byte 0.
+                $fileHandle = fopen($sourcePath, 'rb');
+                if ($fileHandle === false) {
+                    curl_close($ch);
+                    throw new StorageException('Unable to open the file to upload: ' . $sourcePath);
+                }
+                curl_setopt_array($ch, [
+                    CURLOPT_UPLOAD     => true,
+                    CURLOPT_INFILE     => $fileHandle,
+                    CURLOPT_INFILESIZE => (int)filesize($sourcePath),
+                ]);
+            } elseif ($method === 'PUT') {
                 curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
             }
             if ($method === 'HEAD') {
@@ -262,6 +305,9 @@ class S3Client
             $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $error  = curl_error($ch);
             curl_close($ch);
+            if (is_resource($fileHandle)) {
+                fclose($fileHandle);
+            }
 
             $retryable = ($result === false || $status >= 500 || $status === 429);
             if (!$retryable || $attempts >= self::MAX_ATTEMPTS) {

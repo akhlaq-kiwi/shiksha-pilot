@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'package:school_hub/services/http_service.dart' as http_svc;
 import 'package:school_hub/services/exam_service.dart';
 import 'package:school_hub/services/notification_helper.dart';
+import 'package:school_hub/services/signature_service.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -11,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:school_hub/screens/due_restriction_screen.dart';
 import 'package:school_hub/utils/class_formatter.dart';
+import 'package:school_hub/screens/marks_spreadsheet_screen.dart';
 
 class ExamDetailScreen extends StatefulWidget {
   final ExamService examService;
@@ -40,12 +43,81 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
   bool _isLoading = true;
   bool _isDownloading = false;
   String? _errorMessage;
+  final Map<String, Future<Uint8List?>> _sigImageFutureCache = {};
+
+  Widget _buildSignatureImageBox(String? rawUrl) {
+    final key = (rawUrl ?? '').trim();
+    if (key.isEmpty) {
+      return const SizedBox(height: 34, width: 120);
+    }
+    final future = _sigImageFutureCache.putIfAbsent(
+      key,
+      () => SignatureService.fetchImageBytes(
+        baseUrl: widget.examService.baseUrl,
+        token: widget.examService.token,
+        rawUrl: key,
+      ),
+    );
+    return SizedBox(
+      height: 34,
+      width: 120,
+      child: FutureBuilder<Uint8List?>(
+        future: future,
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null || bytes.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          return Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
+    _markExamsNotificationsRead();
     _selectedClassId = widget.classId;
     _loadDetails();
+  }
+
+  Future<void> _markExamsNotificationsRead() async {
+    try {
+      final roleUpper = widget.userRole.toUpperCase();
+      final bool isSchoolStaff = (roleUpper == 'TEACHER' ||
+          roleUpper == 'PRINCIPAL' ||
+          roleUpper == 'SCHOOL_ADMIN' ||
+          roleUpper == 'SUPER_ADMIN');
+      final String path = isSchoolStaff
+          ? ((roleUpper == 'SCHOOL_ADMIN' || roleUpper == 'SUPER_ADMIN')
+              ? '/api/school/notifications/0/read'
+              : '/api/teacher/notifications/0/read')
+          : '/api/student/notifications/0/read';
+
+      final uri = Uri.parse('${widget.examService.baseUrl}$path').replace(
+        queryParameters: (!isSchoolStaff && widget.studentId != null)
+            ? {'student_id': widget.studentId.toString()}
+            : null,
+      );
+      final headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${widget.examService.token}',
+        if (!isSchoolStaff && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+      };
+
+      await http_svc.post(
+        uri,
+        headers: headers,
+        body: json.encode({'module': 'exams'}),
+      );
+    } catch (_) {}
   }
 
   Future<void> _loadDetails([int? targetClassId]) async {
@@ -69,7 +141,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
       });
     } catch (err) {
       setState(() {
-        _errorMessage = err.toString().replaceAll('Exception: ', '');
+        _errorMessage = http_svc.formatErrorMessage(err);
         _isLoading = false;
       });
     }
@@ -123,7 +195,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
   void _showSchemeModal() {
     final List<dynamic> scheme = _details['scheme'] ?? [];
     final List<dynamic> publishedClassSchemes = (_details['published_class_schemes'] as List<dynamic>?) ?? [];
-    final bool isTeacher = (widget.userRole == 'TEACHER');
+    final bool isTeacher = (widget.userRole == 'TEACHER' || widget.userRole == 'PRINCIPAL');
 
     showModalBottomSheet(
       context: context,
@@ -137,7 +209,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
             return Container(
               height: MediaQuery.of(context).size.height * 0.8,
               decoration: const BoxDecoration(
-                color: Colors.white,
+                color: Color(0xFFFAF8F5),
                 borderRadius: BorderRadius.only(
                   topLeft: Radius.circular(24),
                   topRight: Radius.circular(24),
@@ -150,25 +222,62 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
+                      color: const Color(0xFFCBD5E1),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Examination Timetable Scheme',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Colors.black87),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.calendar_month_rounded, color: Color(0xFFD97706), size: 20),
+                            ),
+                            const SizedBox(width: 12),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Examination Timetable Scheme',
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  widget.examName,
+                                  style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF1F5F9),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.close, size: 16, color: Color(0xFF64748B)),
+                          ),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    widget.examName,
-                    style: TextStyle(fontSize: 14, color: Colors.grey.shade600, fontWeight: FontWeight.bold),
-                  ),
-                  const Divider(height: 24),
+                  const Divider(height: 16, color: Color(0xFFE2E8F0)),
                   Expanded(
                     child: isTeacher
                         ? (publishedClassSchemes.isEmpty
-                            ? const Center(child: Text('No published examination schemes found.'))
+                            ? const Center(child: Text('No published examination schemes found.', style: TextStyle(color: Color(0xFF64748B))))
                             : ListView.builder(
                                 padding: const EdgeInsets.all(16),
                                 itemCount: publishedClassSchemes.length,
@@ -184,12 +293,12 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                       color: Colors.white,
                                       borderRadius: BorderRadius.circular(16),
                                       border: Border.all(
-                                        color: isExpanded ? Colors.indigo.shade300 : Colors.grey.shade200,
+                                        color: isExpanded ? const Color(0xFFD97706) : const Color(0xFFE2E8F0),
                                         width: isExpanded ? 1.5 : 1,
                                       ),
                                       boxShadow: [
                                         BoxShadow(
-                                          color: Colors.black.withOpacity(0.03),
+                                          color: Colors.black.withOpacity(0.02),
                                           blurRadius: 6,
                                           offset: const Offset(0, 2),
                                         ),
@@ -214,12 +323,12 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                                     Container(
                                                       padding: const EdgeInsets.all(8),
                                                       decoration: BoxDecoration(
-                                                        color: isExpanded ? Colors.indigo.shade50 : Colors.grey.shade100,
+                                                        color: isExpanded ? const Color(0xFFFEF3C7) : const Color(0xFFF1F5F9),
                                                         borderRadius: BorderRadius.circular(10),
                                                       ),
                                                       child: Icon(
                                                         Icons.class_rounded,
-                                                        color: isExpanded ? Colors.indigo.shade800 : Colors.grey.shade600,
+                                                        color: isExpanded ? const Color(0xFFD97706) : const Color(0xFF64748B),
                                                         size: 20,
                                                       ),
                                                     ),
@@ -229,27 +338,27 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                                       style: TextStyle(
                                                         fontSize: 15,
                                                         fontWeight: FontWeight.bold,
-                                                        color: isExpanded ? Colors.indigo.shade900 : Colors.black87,
+                                                        color: isExpanded ? const Color(0xFFD97706) : const Color(0xFF0F172A),
                                                       ),
                                                     ),
                                                   ],
                                                 ),
                                                 Icon(
                                                   isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                                                  color: isExpanded ? Colors.indigo.shade800 : Colors.grey.shade500,
+                                                  color: isExpanded ? const Color(0xFFD97706) : const Color(0xFF94A3B8),
                                                 ),
                                               ],
                                             ),
                                           ),
                                         ),
                                         if (isExpanded) ...[
-                                          const Divider(height: 1),
+                                          const Divider(height: 1, color: Color(0xFFE2E8F0)),
                                           Padding(
                                             padding: const EdgeInsets.all(12),
                                             child: papers.isEmpty
                                                 ? const Padding(
                                                     padding: EdgeInsets.all(16),
-                                                    child: Text('No scheduled papers for this class.', style: TextStyle(fontSize: 13, color: Colors.grey)),
+                                                    child: Text('No scheduled papers for this class.', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
                                                   )
                                                 : Column(
                                                     children: papers.map((paper) => _buildPaperItemCard(paper)).toList(),
@@ -262,7 +371,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                 },
                               ))
                         : (scheme.isEmpty
-                            ? const Center(child: Text('No timetable entries found.'))
+                            ? const Center(child: Text('No timetable entries found.', style: TextStyle(color: Color(0xFF64748B))))
                             : ListView.builder(
                                 padding: const EdgeInsets.all(16),
                                 itemCount: scheme.length,
@@ -281,7 +390,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
   }
 
   Widget _buildPaperItemCard(dynamic paper) {
-    final sub = paper['subject_name'] ?? 'Subject';
+    final sub = (paper['subject_name'] ?? 'Subject').toString().toUpperCase();
     final date = paper['exam_date'] ?? '';
     final start = paper['start_time'] ?? '';
     final end = paper['end_time'] ?? '';
@@ -292,16 +401,23 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             sub,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.black87),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
           ),
           const SizedBox(height: 12),
           Row(
@@ -313,30 +429,30 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                   children: [
                     Row(
                       children: [
-                        Text(
+                        const Text(
                           'Date: ',
-                          style: TextStyle(fontSize: 13, color: Colors.indigo.shade800, fontWeight: FontWeight.bold),
+                          style: TextStyle(fontSize: 12.5, color: Color(0xFFD97706), fontWeight: FontWeight.w700),
                         ),
                         Expanded(
                           child: Text(
                             _formatDate(date),
-                            style: TextStyle(fontSize: 13, color: Colors.grey.shade700, fontWeight: FontWeight.bold),
+                            style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155), fontWeight: FontWeight.w600),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
-                        Text(
+                        const Text(
                           'Max: ',
-                          style: TextStyle(fontSize: 12, color: Colors.indigo.shade800, fontWeight: FontWeight.bold),
+                          style: TextStyle(fontSize: 12.5, color: Color(0xFFD97706), fontWeight: FontWeight.w700),
                         ),
                         Expanded(
                           child: Text(
                             '${_formatMarks(maxM)} Marks',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.bold),
+                            style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155), fontWeight: FontWeight.w600),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -352,30 +468,30 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                   children: [
                     Row(
                       children: [
-                        Text(
+                        const Text(
                           'Time: ',
-                          style: TextStyle(fontSize: 13, color: Colors.indigo.shade800, fontWeight: FontWeight.bold),
+                          style: TextStyle(fontSize: 12.5, color: Color(0xFFD97706), fontWeight: FontWeight.w700),
                         ),
                         Expanded(
                           child: Text(
                             '${_formatTime(start)} - ${_formatTime(end)}',
-                            style: TextStyle(fontSize: 13, color: Colors.grey.shade700, fontWeight: FontWeight.bold),
+                            style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155), fontWeight: FontWeight.w600),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     Row(
                       children: [
-                        Text(
+                        const Text(
                           'Pass: ',
-                          style: TextStyle(fontSize: 12, color: Colors.indigo.shade800, fontWeight: FontWeight.bold),
+                          style: TextStyle(fontSize: 12.5, color: Color(0xFFD97706), fontWeight: FontWeight.w700),
                         ),
                         Expanded(
                           child: Text(
                             '${_formatMarks(passM)} Marks',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.bold),
+                            style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155), fontWeight: FontWeight.w600),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -492,6 +608,61 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
     });
   }
 
+  void _openMarksSpreadsheet() async {
+    List<dynamic> scheme = (_details['scheme'] as List<dynamic>?) ?? [];
+    if (scheme.isEmpty) {
+      try {
+        final freshData = await widget.examService.getExamDetails(
+          widget.examId,
+          widget.userRole,
+          widget.studentId,
+        );
+        if (mounted) {
+          setState(() {
+            _details = freshData;
+          });
+        }
+        scheme = (freshData['scheme'] as List<dynamic>?) ?? [];
+      } catch (_) {}
+    }
+
+    if (scheme.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No scheduled subjects found for this exam timetable.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    final rawClassName = (_details['class_name'] ?? _details['full_class_name'] ?? '').toString();
+    final className = rawClassName.isNotEmpty ? rawClassName : 'Class';
+    final cid = _selectedClassId ?? (scheme.isNotEmpty ? int.tryParse(scheme.first['class_id']?.toString() ?? '0') : null) ?? 0;
+    final assigned = (_details['assigned_classes'] as List<dynamic>?) ?? [];
+
+    if (!mounted) return;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MarksSpreadsheetScreen(
+          examId: widget.examId,
+          examName: widget.examName,
+          classId: cid,
+          className: className,
+          assignedClasses: assigned,
+          initialSubjects: scheme,
+          baseUrl: widget.examService.baseUrl,
+          token: widget.examService.token,
+          userRole: widget.userRole,
+        ),
+      ),
+    );
+  }
+
   void _showEnterMarksModal() async {
     List<dynamic> scheme = (_details['scheme'] as List<dynamic>?) ?? [];
     if (scheme.isEmpty) {
@@ -587,7 +758,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                 });
               } catch (e) {
                 setModalState(() {
-                  sheetError = e.toString().replaceAll('Exception: ', '');
+                  sheetError = http_svc.formatErrorMessage(e);
                   isLoadingSheet = false;
                 });
               }
@@ -687,7 +858,11 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                 });
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('Failed to save marks: ${e.toString().replaceAll('Exception: ', '')}'),
+                    content: Text(
+                      http_svc.isNetworkError(e)
+                          ? http_svc.kNetworkErrorMessage
+                          : 'Failed to save marks: ${http_svc.formatErrorMessage(e)}',
+                    ),
                     backgroundColor: Colors.red,
                     behavior: SnackBarBehavior.floating,
                   ),
@@ -817,7 +992,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                           final subId = (item['subject_id'] is int)
                               ? item['subject_id'] as int
                               : int.tryParse(item['subject_id'].toString()) ?? 0;
-                          final subName = item['subject_name'] ?? 'Subject';
+                          final subName = (item['subject_name'] ?? 'Subject').toString().toUpperCase();
                           final isSelected = subId == selectedSubjectId;
 
                           return GestureDetector(
@@ -1468,7 +1643,11 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
         _showErrorToast('Failed to download Admit Card.');
       }
     } catch (e) {
-      _showErrorToast('Failed to download Admit Card: ${e.toString()}');
+      _showErrorToast(
+        http_svc.isNetworkError(e)
+            ? http_svc.kNetworkErrorMessage
+            : 'Failed to download Admit Card: ${http_svc.formatErrorMessage(e)}',
+      );
     } finally {
       setModalState(() {
         _isDownloading = false;
@@ -1838,7 +2017,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
   }
 
   void _showResultModal() {
-    if (widget.userRole == 'TEACHER') {
+    if (widget.userRole == 'TEACHER' || widget.userRole == 'PRINCIPAL') {
       _showTeacherResultsModal();
     } else {
       _showStudentResultsModal();
@@ -2107,7 +2286,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                                    ),
                                                  ),
                                                  // Table Rows
-                                                 ...((rcData['subjects'] as List? ?? []).map((sub) {
+                                                 ..._sortSubjectsWithGradeAtBottom(rcData['subjects'] as List? ?? []).map((sub) {
                                                    final String sName = (sub['subject_name'] ?? '').toString();
                                                    final String rawObt = (sub['marks_obtained'] ?? '').toString().toUpperCase().trim();
                                                    final String rawMax = (sub['max_marks'] ?? '').toString().toUpperCase().trim();
@@ -2126,7 +2305,10 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                                    final String maxM = isGradeOnly ? 'GRADE' : (sub['max_marks'] ?? '—').toString();
                                                    final String passM = isGradeOnly ? 'C' : (sub['passing_marks'] ?? '—').toString();
                                                    final String grade = isGradeOnly ? assignedGrade : (sub['grade'] ?? '—').toString();
-                                                   final String res = (sub['result'] ?? 'PASS').toString().toUpperCase();
+                                                   final String normGrade = grade.trim().toUpperCase();
+                                                   final String res = isGradeOnly && normGrade.isNotEmpty && normGrade != '-' && normGrade != '—'
+                                                       ? (const ['A+', 'A', 'B+', 'B', 'C+', 'C'].contains(normGrade) ? 'PASS' : 'FAIL')
+                                                       : (sub['result'] ?? 'PASS').toString().toUpperCase();
                                                    final bool isFail = res == 'FAIL';
 
                                                    return Container(
@@ -2160,7 +2342,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                                        ],
                                                      ),
                                                    );
-                                                 })).toList(),
+                                                 }).toList(),
                                                ],
                                              ),
                                            ),
@@ -2202,9 +2384,13 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                          // Footer Signatures Box
                                          Row(
                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                           crossAxisAlignment: CrossAxisAlignment.end,
                                            children: [
                                              Column(
                                                children: [
+                                                 _buildSignatureImageBox(
+                                                   (rcData['class_teacher_signature'] ?? rcData['class_teacher_signature_path'])?.toString(),
+                                                 ),
                                                  Container(width: 120, height: 1, color: Colors.grey.shade500),
                                                  const SizedBox(height: 4),
                                                  const Text('CLASS TEACHER SIGNATURE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.black87)),
@@ -2212,6 +2398,9 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                              ),
                                              Column(
                                                children: [
+                                                 _buildSignatureImageBox(
+                                                   (rcData['principal_signature'] ?? rcData['principal_signature_path'])?.toString(),
+                                                 ),
                                                  Container(width: 120, height: 1, color: Colors.grey.shade500),
                                                  const SizedBox(height: 4),
                                                  const Text('PRINCIPAL SIGNATURE & STAMP', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.black87)),
@@ -2234,6 +2423,35 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
         },
       ),
     );
+  }
+
+  bool _isGradeSubject(Map<String, dynamic> sub) {
+    if (sub['is_grade_only'] == true || sub['is_grade_based'] == true) return true;
+    if (sub['evaluation_type'] == 'grade') return true;
+    final maxM = sub['max_marks']?.toString().toUpperCase().trim() ?? '';
+    if (maxM == 'GRADE' || maxM == '-' || maxM == '—' || maxM == '0' || maxM == '0.0') return true;
+    final grandMax = sub['grand_total_max']?.toString().toUpperCase().trim() ?? '';
+    if (grandMax == 'GRADE' || grandMax == '-' || grandMax == '—' || grandMax == '0' || grandMax == '0.0') return true;
+    final parsedMax = double.tryParse(maxM);
+    if (parsedMax != null && parsedMax == 0.0) return true;
+    final obt = sub['marks_obtained']?.toString().toUpperCase().trim() ?? '';
+    if (['A+', 'A', 'B', 'C', 'D', 'E', 'F'].contains(obt) && obt != 'ABSENT') return true;
+    return false;
+  }
+
+  List<Map<String, dynamic>> _sortSubjectsWithGradeAtBottom(List<dynamic> subjects) {
+    final list = List<Map<String, dynamic>>.from(
+      subjects.map((e) => Map<String, dynamic>.from(e as Map))
+    );
+    list.sort((a, b) {
+      final aGrade = _isGradeSubject(a);
+      final bGrade = _isGradeSubject(b);
+      if (aGrade != bGrade) return aGrade ? 1 : -1;
+      final idA = int.tryParse(a['subject_id']?.toString() ?? '') ?? 0;
+      final idB = int.tryParse(b['subject_id']?.toString() ?? '') ?? 0;
+      return idA.compareTo(idB);
+    });
+    return list;
   }
 
   Map<String, dynamic> _buildFallbackReportCardData(Map<String, dynamic> result) {
@@ -2271,7 +2489,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
   }
 
   Widget _buildFinalReportCardTable(Map<String, dynamic> rcData) {
-    final List<dynamic> subjects = (rcData['subjects'] as List?) ?? [];
+    final List<dynamic> subjects = _sortSubjectsWithGradeAtBottom(rcData['subjects'] as List? ?? []);
     final String templateCode = (rcData['template_code'] ?? 'traditional').toString().toLowerCase();
     final List<dynamic> defaultExams = (templateCode == 'cbse_classic')
         ? ['Unit Test 1', 'Half Yearly Exam', 'Unit Test 2', 'Unit Test 3', 'Annual Exam', 'Final Assessment']
@@ -2628,7 +2846,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
       final String fatherName = (reportCard['father_name'] ?? '-').toString();
       final String motherName = (reportCard['mother_name'] ?? '-').toString();
       final String admissionNo = (reportCard['admission_no'] ?? '-').toString();
-      final List<dynamic> subjects = reportCard['subjects'] as List? ?? [];
+      final List<dynamic> subjects = _sortSubjectsWithGradeAtBottom(reportCard['subjects'] as List? ?? []);
       final bool isPdfFinalReport = false;
 
       final double totalMax = double.tryParse((reportCard['total_max'] ?? reportCard['total_max_marks'] ?? 0.0).toString()) ?? 0.0;
@@ -2654,11 +2872,37 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
       pw.MemoryImage? logoImage;
       if (schoolLogo.isNotEmpty) {
         try {
-          final response = await http.get(Uri.parse(schoolLogo));
+          final response = await http_svc.getRaw(Uri.parse(schoolLogo));
           if (response.statusCode == 200) {
             logoImage = pw.MemoryImage(response.bodyBytes);
           }
         } catch (_) {}
+      }
+
+      pw.MemoryImage? teacherSignatureImage;
+      final String? rawTeacherSig = (reportCard['class_teacher_signature'] ?? reportCard['class_teacher_signature_path'])?.toString();
+      if (rawTeacherSig != null && rawTeacherSig.trim().isNotEmpty) {
+        final tBytes = await SignatureService.fetchImageBytes(
+          baseUrl: widget.examService.baseUrl,
+          token: widget.examService.token,
+          rawUrl: rawTeacherSig,
+        );
+        if (tBytes != null && tBytes.isNotEmpty) {
+          teacherSignatureImage = pw.MemoryImage(tBytes);
+        }
+      }
+
+      pw.MemoryImage? principalSignatureImage;
+      final String? rawPrincipalSig = (reportCard['principal_signature'] ?? reportCard['principal_signature_path'])?.toString();
+      if (rawPrincipalSig != null && rawPrincipalSig.trim().isNotEmpty) {
+        final pBytes = await SignatureService.fetchImageBytes(
+          baseUrl: widget.examService.baseUrl,
+          token: widget.examService.token,
+          rawUrl: rawPrincipalSig,
+        );
+        if (pBytes != null && pBytes.isNotEmpty) {
+          principalSignatureImage = pw.MemoryImage(pBytes);
+        }
       }
 
       final int subCount = subjects.length;
@@ -2981,7 +3225,11 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                           final String passM = (sub['passing_marks'] ?? '-').toString();
                           final String obt = (sub['marks_obtained'] ?? '-').toString();
                           final String sGrade = (sub['grade'] ?? '-').toString();
-                          final String sRes = (sub['result'] ?? (sub['is_absent'] == 1 ? 'FAIL' : 'PASS')).toString().toUpperCase();
+                          final bool isGradeSub = _isGradeSubject(sub);
+                          final String normPdfGrade = sGrade.trim().toUpperCase();
+                          final String sRes = isGradeSub && normPdfGrade.isNotEmpty && normPdfGrade != '-' && normPdfGrade != '—'
+                              ? (const ['A+', 'A', 'B+', 'B', 'C+', 'C'].contains(normPdfGrade) ? 'PASS' : 'FAIL')
+                              : (sub['result'] ?? (sub['is_absent'] == 1 ? 'FAIL' : 'PASS')).toString().toUpperCase();
                           final bool isFail = sRes == 'FAIL';
 
                           return pw.TableRow(
@@ -3031,10 +3279,18 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                   // Signatures Footer
                   pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
                     children: [
                       pw.Column(
                         children: [
-                          pw.SizedBox(height: 38), // Increased blank space by 35% for physical stamp & signature
+                          pw.Container(
+                            width: 140,
+                            height: 36,
+                            alignment: pw.Alignment.bottomCenter,
+                            child: teacherSignatureImage != null
+                                ? pw.Image(teacherSignatureImage, height: 34, width: 130, fit: pw.BoxFit.contain)
+                                : pw.SizedBox(),
+                          ),
                           pw.Container(width: 140, height: 1, color: PdfColors.black),
                           pw.SizedBox(height: 4),
                           pw.Text('CLASS TEACHER SIGNATURE', style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700)),
@@ -3042,7 +3298,14 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                       ),
                       pw.Column(
                         children: [
-                          pw.SizedBox(height: 38), // Increased blank space by 35% for physical stamp & signature
+                          pw.Container(
+                            width: 140,
+                            height: 36,
+                            alignment: pw.Alignment.bottomCenter,
+                            child: principalSignatureImage != null
+                                ? pw.Image(principalSignatureImage, height: 34, width: 130, fit: pw.BoxFit.contain)
+                                : pw.SizedBox(),
+                          ),
                           pw.Container(width: 140, height: 1, color: PdfColors.black),
                           pw.SizedBox(height: 4),
                           pw.Text('PRINCIPAL SIGNATURE & STAMP', style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700)),
@@ -3103,7 +3366,11 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
         _showErrorToast('Failed to download Report Card.');
       }
     } catch (e) {
-      _showErrorToast('Failed to download Report Card: ${e.toString()}');
+      _showErrorToast(
+        http_svc.isNetworkError(e)
+            ? http_svc.kNetworkErrorMessage
+            : 'Failed to download Report Card: ${http_svc.formatErrorMessage(e)}',
+      );
     } finally {
       setModalState(() {
         _isDownloading = false;
@@ -3327,8 +3594,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
   Widget build(BuildContext context) {
     final bool schemePub = _details['scheme_published'] == 1;
     final bool admitPub = _details['admit_card_published'] == 1;
-    final bool resultPub = (_details['result_published'] == 1 || _details['result_published'] == true) &&
-        (_details['result'] != null || _details['report_card'] != null);
+    final bool resultPub = (_details['result_published'] == 1 || _details['result_published'] == true);
     final bool hasPapers = (_details['has_papers'] == 1) || (_details['scheme'] is List && (_details['scheme'] as List).isNotEmpty);
     
     final bool admitCardRestricted = _details['admit_card_restricted'] == true;
@@ -3336,20 +3602,29 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
     final double outstandingDue = double.tryParse(_details['outstanding_due']?.toString() ?? '0') ?? 0.0;
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: const Color(0xFFFBF8F2),
       appBar: AppBar(
-        title: Text(
-          widget.examName,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 20,
-            color: Colors.white,
+        backgroundColor: Colors.white,
+        elevation: 0,
+        centerTitle: false,
+        titleSpacing: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF1E293B), size: 18),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Padding(
+          padding: const EdgeInsets.only(top: 4.0),
+          child: Text(
+            widget.examName.toUpperCase(),
+            style: const TextStyle(
+              color: Color(0xFF0F172A),
+              fontWeight: FontWeight.w900,
+              fontSize: 16,
+              letterSpacing: 0.6,
+            ),
           ),
         ),
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: Colors.indigo.shade800,
-        iconTheme: const IconThemeData(color: Colors.white),
+        iconTheme: const IconThemeData(color: Color(0xFF1E293B)),
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -3393,8 +3668,11 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                             ElevatedButton(
                               onPressed: _loadDetails,
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.indigo.shade700,
+                                backgroundColor: const Color(0xFF0F766E),
                                 foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                               ),
                               child: const Text('Try Again'),
                             ),
@@ -3407,12 +3685,12 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
               : ListView(
                   padding: const EdgeInsets.all(20),
                   children: [
-                    Text(
+                    const Text(
                       'Examination Components',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w900,
-                        color: Colors.indigo.shade900,
+                        color: Color(0xFF0F172A),
                         letterSpacing: 0.5,
                       ),
                     ),
@@ -3420,7 +3698,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
 
                     // 1. Exam Scheme Card (Always accessible)
                     _buildFeatureCard(
-                      title: 'Exam Scheme',
+                      title: 'EXAM SCHEME',
                       subtitle: schemePub ? 'View examination timetable scheme' : 'Not Published Yet',
                       icon: Icons.calendar_month_rounded,
                       isPublished: schemePub,
@@ -3429,20 +3707,20 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                     ),
 
                     // 1b. Enter Marks Card (TEACHER only - Requires papers added)
-                    if (widget.userRole == 'TEACHER')
+                    if (widget.userRole == 'TEACHER' || widget.userRole == 'PRINCIPAL')
                       _buildFeatureCard(
-                        title: 'Enter Marks',
+                        title: 'ENTER MARKS',
                         subtitle: hasPapers ? 'Input student marks for assigned class' : 'No Papers Added Yet',
                         icon: Icons.edit_note_rounded,
                         isPublished: hasPapers,
                         disabledMessage: 'No papers have been added for this examination yet.',
-                        onTap: _showEnterMarksModal,
+                        onTap: _openMarksSpreadsheet,
                       ),
 
                     // 2. Admit Card Card (STUDENT/PARENT only)
-                    if (widget.userRole != 'TEACHER')
+                    if (widget.userRole != 'TEACHER' && widget.userRole != 'PRINCIPAL')
                       _buildFeatureCard(
-                        title: 'Admit Card',
+                        title: 'ADMIT CARD',
                         subtitle: admitPub ? 'View room & seat allocations' : 'Not Published Yet',
                         icon: Icons.badge_rounded,
                         isPublished: admitPub,
@@ -3467,9 +3745,9 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                       ),
 
                     // 3. Result Card (STUDENT/PARENT only - Hidden for Teachers to protect fee dues compliance)
-                    if (widget.userRole != 'TEACHER')
+                    if (widget.userRole != 'TEACHER' && widget.userRole != 'PRINCIPAL')
                       _buildFeatureCard(
-                        title: 'Exam Result',
+                        title: 'EXAM RESULT',
                         subtitle: resultPub ? 'View your report card' : 'Not Published Yet',
                         icon: Icons.workspace_premium_rounded,
                         isPublished: resultPub,
@@ -3481,7 +3759,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                                   MaterialPageRoute(
                                     builder: (context) => DueRestrictionScreen(
                                       title: 'Exam Result Temporarily Unavailable',
-                                      message: 'Your exam result is temporarily unavailable because your outstanding fee amount is higher than the limit set by the school. Please clear the pending dues or contact the school office for assistance.',
+                                      message: 'Your exam result is temporarily unavailable because your outstanding fee amount is higher than the limit set by the school. Please clear the pending dues or contact the school office to access your exam result.',
                                       outstandingDue: outstandingDue,
                                       baseUrl: widget.examService.baseUrl,
                                       token: widget.examService.token,
@@ -3511,7 +3789,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
         color: isPublished ? Colors.white : Colors.grey.shade100,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isPublished ? Colors.indigo.shade50 : Colors.grey.shade200,
+          color: isPublished ? const Color(0xFFE2E8F0) : Colors.grey.shade200,
           width: 1.5,
         ),
         boxShadow: isPublished
@@ -3549,12 +3827,12 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                   width: 50,
                   height: 50,
                   decoration: BoxDecoration(
-                    color: isPublished ? Colors.indigo.shade50 : Colors.grey.shade200,
+                    color: isPublished ? const Color(0xFFF0FDFA) : Colors.grey.shade200,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Icon(
                     icon,
-                    color: isPublished ? Colors.indigo.shade800 : Colors.grey.shade400,
+                    color: isPublished ? const Color(0xFF0F766E) : Colors.grey.shade400,
                     size: 26,
                   ),
                 ),
@@ -3564,7 +3842,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        title,
+                        title.toUpperCase(),
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w900,
@@ -3577,7 +3855,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
-                          color: isPublished ? Colors.indigo.shade600 : Colors.grey.shade400,
+                          color: isPublished ? const Color(0xFF0F766E) : Colors.grey.shade400,
                         ),
                       ),
                     ],
@@ -3585,7 +3863,7 @@ class _ExamDetailScreenState extends State<ExamDetailScreen> {
                 ),
                 Icon(
                   isPublished ? Icons.arrow_forward_ios_rounded : Icons.lock_outline_rounded,
-                  color: isPublished ? Colors.indigo.shade800 : Colors.grey.shade400,
+                  color: isPublished ? const Color(0xFF0F766E) : Colors.grey.shade400,
                   size: 16,
                 ),
               ],

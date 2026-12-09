@@ -145,7 +145,6 @@ try {
                 $stmt->execute();
                 $stmt->closeCursor();
             } catch (PDOException $e) {
-            } catch (PDOException $e) {
                 // $e->getCode() is the SQLSTATE string; MySQL-specific error number is in errorInfo[1]
                 // Ignorable: 1050 table exists, 1060 duplicate column, 1061 duplicate key name, 1062 duplicate entry
                 $mysqlCode = (int) ($e->errorInfo[1] ?? 0);
@@ -167,13 +166,13 @@ try {
 
     echo "\nAll migrations completed successfully.\n";
 
-    // Ensure built-in report card templates exist in report_card_templates
+    // Ensure built-in Classic CBSE Style report card template exists in report_card_templates
     try {
-        $stmtTplCount = $pdo->query("SELECT COUNT(*) FROM report_card_templates WHERE is_system_default = 1");
+        $stmtTplCount = $pdo->query("SELECT COUNT(*) FROM report_card_templates WHERE code = 'cbse_classic'");
         $count = $stmtTplCount ? (int)$stmtTplCount->fetchColumn() : 0;
         if ($stmtTplCount) $stmtTplCount->closeCursor();
         
-        if ($count < 4) {
+        if ($count < 1) {
             $file025 = __DIR__ . '/Migrations/025_ensure_builtin_report_card_templates.sql';
             if (file_exists($file025)) {
                 $sql025 = file_get_contents($file025);
@@ -181,7 +180,7 @@ try {
                 foreach ($statements025 as $st) {
                     $pdo->exec($st);
                 }
-                echo "Auto-healed and restored built-in report card templates.\n";
+                echo "Auto-healed and restored built-in report card template.\n";
             }
         }
     } catch (\Throwable $tplEx) {

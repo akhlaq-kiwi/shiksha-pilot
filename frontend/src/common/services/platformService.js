@@ -105,6 +105,47 @@ export const platformService = {
     return apiClient.post(`/api/platform/schools/${id}/upgrade`, { plan_id: planId });
   },
 
+  // Mobile app version control (Super Admin)
+  async getAppVersion(platform = 'android') {
+    return apiClient.get(`/api/platform/app-version?platform=${encodeURIComponent(platform)}`);
+  },
+
+  async publishAppVersion(payload) {
+    return apiClient.post('/api/platform/app-version', payload);
+  },
+
+  // Database backups (Super Admin)
+  async getBackups() {
+    return apiClient.get('/api/platform/backups');
+  },
+
+  async createBackup() {
+    return apiClient.post('/api/platform/backups', {});
+  },
+
+  /** part: 'database' | 'code' */
+  async getBackupDownload(id, part = 'database') {
+    return apiClient.get(`/api/platform/backups/${id}/download?part=${encodeURIComponent(part)}`);
+  },
+
+  async deleteBackup(id) {
+    return apiClient.delete(`/api/platform/backups/${id}`);
+  },
+
+  /** Local-storage backups (dev): stream the file with the auth header and return a Blob. */
+  async fetchBackupFile(id, part = 'database') {
+    const token = localStorage.getItem('shiksha_pilot_token') || '';
+    const res = await fetch(`/api/platform/backups/${id}/file?part=${encodeURIComponent(part)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      let msg = 'Failed to download backup.';
+      try { msg = (await res.json())?.message || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    return res.blob();
+  },
+
   async getWebsiteLeads() {
     return apiClient.get('/api/platform/website-leads');
   },

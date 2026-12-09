@@ -400,7 +400,7 @@ class PlatformService extends BaseService
         // Create initial School Administrator user account
         $adminPhone = !empty($data['admin_phone']) ? trim((string)$data['admin_phone']) : trim((string)($data['contact_phone'] ?? ''));
         $rawPassword = !empty($data['admin_password']) ? (string)$data['admin_password'] : 'changeme123';
-        $adminName = trim((string)($data['name'] ?? 'School')) . ' Admin';
+        $adminName = 'Admin';
         $adminEmail = !empty($data['contact_email']) ? trim((string)$data['contact_email']) : null;
 
         if (!empty($adminPhone)) {
@@ -1368,7 +1368,16 @@ class PlatformService extends BaseService
         }
 
         if (empty($password) || strlen($password) < 6) {
-            throw new \App\Shared\Exceptions\ValidationException(['password' => 'Password must be at least 6 characters.']);
+            throw new \App\Shared\Exceptions\ValidationException(
+                ['password' => 'Password must be at least 6 characters.'],
+                'Password must be at least 6 characters.'
+            );
+        }
+        if (!preg_match('/[a-zA-Z]/', $password) || !preg_match('/[0-9]/', $password)) {
+            throw new \App\Shared\Exceptions\ValidationException(
+                ['password' => 'Password must contain both letters and numbers.'],
+                'Password must contain both letters and numbers.'
+            );
         }
 
         // Uniqueness validation on email

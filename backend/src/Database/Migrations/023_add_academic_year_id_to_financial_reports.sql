@@ -9,6 +9,8 @@ JOIN `academic_years` ay ON fr.school_id = ay.school_id
 SET fr.academic_year_id = ay.id
 WHERE fr.academic_year_id IS NULL;
 
+ALTER TABLE `additional_fee_payment_history` ADD COLUMN `academic_year_id` INT(11) NULL DEFAULT NULL AFTER `student_id`;
+
 UPDATE `additional_fee_payment_history` afph
 JOIN `additional_fee_payments` afp ON afph.payment_id = afp.id
 JOIN `students` s ON afp.student_id = s.id

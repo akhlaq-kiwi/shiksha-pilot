@@ -50,7 +50,7 @@ final class NotificationCatalog
         'LEAVE_REQUEST_SUBMITTED' => [
             'category' => self::CAT_LEAVE,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['PRINCIPAL'],
             'priority' => 'high',
             'link'     => '/school-admin/leave-requests',
             'label'    => 'A teacher or student submitted a leave request',
@@ -74,7 +74,7 @@ final class NotificationCatalog
         'LEAVE_CANCELLED_BY_APPLICANT' => [
             'category' => self::CAT_LEAVE,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['PRINCIPAL'],
             'priority' => 'normal',
             'link'     => '/school-admin/leave-requests',
             'label'    => 'An applicant cancelled their own leave request',
@@ -128,6 +128,14 @@ final class NotificationCatalog
             'priority' => 'high',
             'link'     => '/timetable',
             'label'    => 'You were assigned as a substitute teacher',
+        ],
+        'TEST_SERIES_PUBLISHED' => [
+            'category' => self::CAT_ACADEMIC,
+            'delivery' => self::DELIVERY_PUSH,
+            'audience' => ['STUDENT', 'PARENT'],
+            'priority' => 'high',
+            'link'     => '/test-series',
+            'label'    => 'A new class Test Series was published',
         ],
 
         // ---------------- EXAM ----------------
@@ -205,6 +213,14 @@ final class NotificationCatalog
             'link'     => '/attendance',
             'label'    => "Reminder to mark today's attendance (scheduled on device)",
         ],
+        'LATE_TEACHERS_ALERT' => [
+            'category' => self::CAT_ATTENDANCE,
+            'delivery' => self::DELIVERY_PUSH,
+            'audience' => ['TEACHER'],
+            'priority' => 'high',
+            'link'     => '/school-admin/teacher-attendance',
+            'label'    => 'Late teachers entry alert for principal',
+        ],
 
         // ---------------- FEES ----------------
         'FEE_ADMISSION_ADDED' => [
@@ -266,17 +282,17 @@ final class NotificationCatalog
         'FEE_FOLLOWUP_DUE_TODAY' => [
             'category' => self::CAT_FEES,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['TEACHER'],
             'priority' => 'high',
-            'link'     => '/school-admin/fee-follow-ups',
+            'link'     => '/school-admin/fee-follow-ups?status=due_today',
             'label'    => 'A fee follow-up promise date is today',
         ],
         'FEE_FOLLOWUP_OVERDUE' => [
             'category' => self::CAT_FEES,
             'delivery' => self::DELIVERY_PUSH,
-            'audience' => ['SCHOOL_ADMIN'],
+            'audience' => ['TEACHER'],
             'priority' => 'high',
-            'link'     => '/school-admin/fee-follow-ups',
+            'link'     => '/school-admin/fee-follow-ups?status=overdue',
             'label'    => 'A fee follow-up is overdue',
         ],
         'SALARY_DISBURSED' => [
@@ -286,6 +302,22 @@ final class NotificationCatalog
             'priority' => 'high',
             'link'     => '/teacher/salary',
             'label'    => 'Salary has been disbursed',
+        ],
+        'EXPENSE_APPROVAL_REQUEST' => [
+            'category' => self::CAT_FEES,
+            'delivery' => self::DELIVERY_PUSH,
+            'audience' => ['SCHOOL_ADMIN'],
+            'priority' => 'high',
+            'link'     => '/expenses',
+            'label'    => 'An expense was submitted for School Admin approval',
+        ],
+        'FINANCIAL_REPORT_APPROVAL_REQUEST' => [
+            'category' => self::CAT_FEES,
+            'delivery' => self::DELIVERY_PUSH,
+            'audience' => ['SCHOOL_ADMIN'],
+            'priority' => 'high',
+            'link'     => '/financial-reports',
+            'label'    => 'A financial report was submitted for School Admin approval',
         ],
 
         // ---------------- ANNOUNCEMENT ----------------

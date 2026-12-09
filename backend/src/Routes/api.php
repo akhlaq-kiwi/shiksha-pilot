@@ -13,8 +13,11 @@ use App\Domain\Student\Controllers\StudentController;
 use App\Domain\SchoolAdmin\Controllers\LeaveRequestController;
 use App\Domain\Student\Controllers\VocabularyController;
 use App\Domain\Teacher\Controllers\HomeworkController;
+use App\Domain\TestSeries\Controllers\TestSeriesController;
 
 use App\Domain\Platform\Controllers\ReportCardTemplateController;
+use App\Domain\Platform\Controllers\DatabaseBackupController;
+use App\Domain\Platform\Controllers\AppVersionController;
 use App\Shared\Notifications\DeviceTokenController;
 
 return function (App $app) {
@@ -22,7 +25,17 @@ return function (App $app) {
     $app->post('/api/auth/identify', [AuthController::class, 'identify']);
     $app->post('/api/auth/login', [AuthController::class, 'login']);
     $app->post('/api/auth/change-password', [AuthController::class, 'changePassword']);
+    $app->post('/api/auth/verify-password', [AuthController::class, 'verifyPassword']);
+    $app->post('/api/auth/app-lock', [AuthController::class, 'enableAppLock']);
+    $app->post('/api/auth/app-lock/verify', [AuthController::class, 'verifyAppLock']);
+    $app->post('/api/auth/app-lock/disable', [AuthController::class, 'disableAppLock']);
+    $app->post('/api/auth/app-lock/forgot-pin/request-otp', [AuthController::class, 'requestAppLockForgotPinOtp']);
+    $app->post('/api/auth/app-lock/forgot-pin/verify-otp', [AuthController::class, 'verifyAppLockForgotPinOtp']);
     $app->get('/api/auth/profile', [AuthController::class, 'getProfile']);
+    $app->get('/api/auth/signature', [AuthController::class, 'getSignature']);
+    $app->post('/api/auth/signature/extract', [AuthController::class, 'extractSignature']);
+    $app->post('/api/auth/signature', [AuthController::class, 'saveSignature']);
+    $app->delete('/api/auth/signature', [AuthController::class, 'removeSignature']);
     
     // Platform / Super Admin Domain
     $app->get('/api/platform/schools', [PlatformController::class, 'getSchools']);
@@ -59,6 +72,18 @@ return function (App $app) {
     $app->post('/api/platform/admins', [PlatformController::class, 'createAdmin']);
 
     // Super Admin Report Card Templates
+    // Database backups (Super Admin)
+    $app->get('/api/platform/backups', [DatabaseBackupController::class, 'listBackups']);
+    $app->post('/api/platform/backups', [DatabaseBackupController::class, 'createBackup']);
+    $app->get('/api/platform/backups/{id}/download', [DatabaseBackupController::class, 'getDownloadUrl']);
+    $app->get('/api/platform/backups/{id}/file', [DatabaseBackupController::class, 'downloadFile']);
+    $app->delete('/api/platform/backups/{id}', [DatabaseBackupController::class, 'deleteBackup']);
+
+    // Mobile app version control: Super Admin sets it, the app checks it (public).
+    $app->get('/api/platform/app-version', [AppVersionController::class, 'getSettings']);
+    $app->post('/api/platform/app-version', [AppVersionController::class, 'publish']);
+    $app->get('/api/app/version', [AppVersionController::class, 'check']);
+
     $app->get('/api/platform/report-card-templates', [ReportCardTemplateController::class, 'listTemplates']);
     $app->get('/api/platform/report-card-templates/{id}/schools', [ReportCardTemplateController::class, 'getAssignedSchools']);
     $app->post('/api/platform/report-card-templates', [ReportCardTemplateController::class, 'createTemplate']);
@@ -84,6 +109,8 @@ return function (App $app) {
     $app->get('/api/school/staff/{id}', [SchoolAdminController::class, 'getStaffDetails']);
     $app->post('/api/school/staff/{id}/request-principal-otp', [SchoolAdminController::class, 'requestPrincipalOtp']);
     $app->post('/api/school/staff/{id}/assign-principal', [SchoolAdminController::class, 'assignPrincipalRole']);
+    $app->post('/api/school/staff/{id}/request-fee-collector-otp', [SchoolAdminController::class, 'requestFeeCollectorOtp']);
+    $app->post('/api/school/staff/{id}/assign-fee-collector', [SchoolAdminController::class, 'assignFeeCollectorRole']);
     $app->get('/api/school/staff-payments', [SchoolAdminController::class, 'getStaffPayments']);
     $app->post('/api/school/staff-payments', [SchoolAdminController::class, 'payStaffSalary']);
     $app->post('/api/school/staff-payments/disburse-previous-year', [SchoolAdminController::class, 'disbursePreviousYearStaffSalary']);
@@ -98,12 +125,28 @@ return function (App $app) {
     $app->get('/api/school/financial-reports/{id}/export', [SchoolAdminController::class, 'exportFinancialReport']);
     $app->get('/api/public/financial-reports/{id}/settlement/approve', [SchoolAdminController::class, 'ownerApproveSettlement']);
     $app->get('/api/public/financial-reports/{id}/settlement/reject', [SchoolAdminController::class, 'ownerRejectSettlement']);
+    $app->get('/api/school/financial-reports/pending-count', [SchoolAdminController::class, 'getPendingFinancialReportCount']);
+    $app->get('/api/school/expenses/pending-count', [SchoolAdminController::class, 'getPendingExpenseCount']);
+    $app->get('/api/school/expenses/settings', [SchoolAdminController::class, 'getExpenseSettings']);
+    $app->post('/api/school/expenses/settings', [SchoolAdminController::class, 'updateExpenseSettings']);
+    $app->post('/api/school/expenses/{id}/approve', [SchoolAdminController::class, 'approveSchoolExpense']);
+    $app->post('/api/school/expenses/{id}/reject', [SchoolAdminController::class, 'rejectSchoolExpense']);
+    // Manage Discount / Discount Approval
+    $app->get('/api/school/discount/settings', [SchoolAdminController::class, 'getDiscountSettings']);
+    $app->post('/api/school/discount/settings', [SchoolAdminController::class, 'updateDiscountSettings']);
+    $app->get('/api/school/discount-requests', [SchoolAdminController::class, 'getDiscountRequests']);
+    $app->post('/api/school/discount-requests', [SchoolAdminController::class, 'createDiscountRequest']);
+    $app->post('/api/school/discount-requests/{id}/approve', [SchoolAdminController::class, 'approveDiscountRequest']);
+    $app->post('/api/school/discount-requests/{id}/reject', [SchoolAdminController::class, 'rejectDiscountRequest']);
+    $app->post('/api/school/discount-requests/{id}/cancel', [SchoolAdminController::class, 'cancelDiscountRequest']);
     $app->get('/api/school/expenses', [SchoolAdminController::class, 'getSchoolExpenses']);
     $app->post('/api/school/expenses', [SchoolAdminController::class, 'createSchoolExpense']);
     $app->put('/api/school/expenses/{id}', [SchoolAdminController::class, 'updateSchoolExpense']);
     $app->delete('/api/school/expenses/{id}', [SchoolAdminController::class, 'deleteSchoolExpense']);
     $app->get('/api/school/additional-fees/types', [SchoolAdminController::class, 'getAdditionalFeeTypes']);
     $app->post('/api/school/additional-fees/types', [SchoolAdminController::class, 'createAdditionalFeeType']);
+    $app->get('/api/school/admission-fees', [SchoolAdminController::class, 'getAdmissionFee']);
+    $app->post('/api/school/admission-fees', [SchoolAdminController::class, 'createAdmissionFee']);
     $app->post('/api/school/annual-fees', [SchoolAdminController::class, 'createAnnualFee']);
     $app->put('/api/school/additional-fees/types/{id}', [SchoolAdminController::class, 'updateAdditionalFeeType']);
     $app->delete('/api/school/additional-fees/types/{id}', [SchoolAdminController::class, 'deleteAdditionalFeeType']);
@@ -133,6 +176,9 @@ return function (App $app) {
 
 
     $app->get('/api/school/master-catalog', [SchoolAdminController::class, 'getMasterCatalog']);
+    $app->get('/api/school/classes/access', [SchoolAdminController::class, 'getClassesAccess']);
+    $app->get('/api/school/classes/permissions', [SchoolAdminController::class, 'getClassesPermissions']);
+    $app->post('/api/school/classes/permissions', [SchoolAdminController::class, 'setClassesPermission']);
     $app->get('/api/school/classes', [SchoolAdminController::class, 'getClasses']);
     $app->post('/api/school/classes', [SchoolAdminController::class, 'createClass']);
     $app->put('/api/school/classes', [SchoolAdminController::class, 'updateClass']);
@@ -156,6 +202,7 @@ return function (App $app) {
     $app->post('/api/school/teacher-attendance/settings', [SchoolAdminController::class, 'saveTeacherAttendanceSettings']);
     $app->get('/api/school/teacher-attendance/qr-token', [SchoolAdminController::class, 'getTeacherAttendanceQrToken']);
     $app->post('/api/school/teacher-attendance/qr-token/refresh', [SchoolAdminController::class, 'refreshTeacherAttendanceQrToken']);
+    $app->post('/api/school/teacher-attendance/check-late-alerts', [SchoolAdminController::class, 'checkLateTeacherAlerts']);
     $app->get('/api/school/holidays', [SchoolAdminController::class, 'getHolidays']);
     $app->post('/api/school/holidays', [SchoolAdminController::class, 'createHoliday']);
     $app->put('/api/school/holidays/{id}', [SchoolAdminController::class, 'updateHoliday']);
@@ -183,6 +230,7 @@ return function (App $app) {
     $app->post('/api/school/exams-new/{id}/publish-admit-card', [SchoolAdminController::class, 'publishExamAdmitCards']);
     $app->post('/api/school/exams-new/{id}/unpublish-admit-card', [SchoolAdminController::class, 'unpublishExamAdmitCards']);
     $app->get('/api/school/exams-new/{id}/report-cards', [SchoolAdminController::class, 'getReportCards']);
+    $app->get('/api/school/exams-new/{id}/report-cards-print', [SchoolAdminController::class, 'getExamReportCardsPrintHtml']);
     $app->get('/api/school/exams-new/{id}/class-status', [SchoolAdminController::class, 'getExamClassStatuses']);
     $app->get('/api/school/exams-new/{id}/instructions', [SchoolAdminController::class, 'getExamInstructions']);
     $app->post('/api/school/exams-new/{id}/instructions', [SchoolAdminController::class, 'saveExamInstructions']);
@@ -194,6 +242,11 @@ return function (App $app) {
     // Grade configurations
     $app->get('/api/school/grade-configurations', [SchoolAdminController::class, 'getGradeConfigurations']);
     $app->post('/api/school/grade-configurations', [SchoolAdminController::class, 'saveGradeConfigurations']);
+
+    // Report Card Templates
+    $app->get('/api/school/report-card-templates', [SchoolAdminController::class, 'getReportCardTemplates']);
+    $app->get('/api/school/report-card-templates/{theme}/preview-html', [SchoolAdminController::class, 'getReportCardTemplatePreviewHtml']);
+    $app->post('/api/school/report-card-templates/select', [SchoolAdminController::class, 'selectReportCardTemplate']);
     $app->get('/api/school/fee-structures', [SchoolAdminController::class, 'getFeeStructures']);
     $app->post('/api/school/fee-structures', [SchoolAdminController::class, 'createFeeStructure']);
     $app->get('/api/school/fee-payments', [SchoolAdminController::class, 'getFeePayments']);
@@ -220,20 +273,24 @@ return function (App $app) {
     $app->post('/api/school/fee-follow-ups/{id}/contacted', [SchoolAdminController::class, 'markFollowUpContacted']);
     $app->get('/api/school/students/{id}/outstanding-fee', [SchoolAdminController::class, 'getStudentOutstandingFee']);
     $app->get('/api/school/students/{id}/follow-ups', [SchoolAdminController::class, 'getStudentFollowUps']);
+    $app->get('/api/school/students/{id}/active-follow-up', [SchoolAdminController::class, 'getStudentActiveFollowUp']);
     
     // Persisted Dashboard Notifications
     $app->get('/api/school/notifications', [SchoolAdminController::class, 'getNotifications']);
     $app->post('/api/school/notifications/{id}/read', [SchoolAdminController::class, 'markNotificationRead']);
     $app->delete('/api/school/notifications/{id}', [SchoolAdminController::class, 'deleteNotification']);
+    $app->post('/api/school/badges/seen', [SchoolAdminController::class, 'markFeatureBadgeSeen']);
 
     // Announcements Domain
     $app->get('/api/school/announcements', [SchoolAdminController::class, 'getAnnouncements']);
     $app->post('/api/school/announcements', [SchoolAdminController::class, 'createAnnouncement']);
+    $app->post('/api/school/announcements/upload-audio', [SchoolAdminController::class, 'uploadAnnouncementAudio']);
     $app->put('/api/school/announcements/{id}', [SchoolAdminController::class, 'updateAnnouncement']);
     $app->delete('/api/school/announcements/{id}', [SchoolAdminController::class, 'deleteAnnouncement']);
 
     // Leave Requests System
     $app->get('/api/school/leave-requests', [LeaveRequestController::class, 'getLeaveRequests']);
+    $app->get('/api/school/leave-requests/disabled-dates', [LeaveRequestController::class, 'getDisabledDates']);
     $app->post('/api/school/leave-requests', [LeaveRequestController::class, 'applyLeaveRequest']);
     $app->put('/api/school/leave-requests/{id}/status', [LeaveRequestController::class, 'updateLeaveStatus']);
     $app->put('/api/school/leave-requests/{id}/cancel', [LeaveRequestController::class, 'cancelLeaveRequest']);
@@ -244,6 +301,9 @@ return function (App $app) {
     $app->get('/api/school/credentials/{role}/{id}', [SchoolAdminController::class, 'getCredentials']);
     $app->post('/api/school/credentials/generate', [SchoolAdminController::class, 'generateCredentials']);
 
+    $app->get('/api/school/timetable/access', [SchoolAdminController::class, 'getTimetableAccess']);
+    $app->get('/api/school/timetable/permissions', [SchoolAdminController::class, 'getTimetablePermissions']);
+    $app->post('/api/school/timetable/permissions', [SchoolAdminController::class, 'setTimetablePermission']);
     $app->get('/api/school/timetable', [SchoolAdminController::class, 'getTimetable']);
     $app->post('/api/school/timetable', [SchoolAdminController::class, 'addTimetablePeriod']);
     $app->delete('/api/school/timetable/{id}', [SchoolAdminController::class, 'deleteTimetablePeriod']);
@@ -352,6 +412,27 @@ return function (App $app) {
     $app->get('/api/student/homework', [HomeworkController::class, 'getStudentHomework']);
     $app->get('/uploads/{filename:.+}', [HomeworkController::class, 'serveUpload']);
 
+    // Test Series Module
+    $app->get('/api/teacher/test-series/access', [TestSeriesController::class, 'getAccess']);
+    $app->get('/api/teacher/test-series/permissions', [TestSeriesController::class, 'getPermissions']);
+    $app->post('/api/teacher/test-series/permissions', [TestSeriesController::class, 'setPermission']);
+    $app->post('/api/teacher/test-series/upload-image', [TestSeriesController::class, 'uploadImage']);
+    $app->get('/api/teacher/test-series', [TestSeriesController::class, 'listForTeacher']);
+    $app->post('/api/teacher/test-series', [TestSeriesController::class, 'create']);
+    $app->get('/api/teacher/test-series/drafts', [TestSeriesController::class, 'listDrafts']);
+    $app->post('/api/teacher/test-series/drafts', [TestSeriesController::class, 'saveDraft']);
+    $app->delete('/api/teacher/test-series/drafts/{id}', [TestSeriesController::class, 'deleteDraft']);
+    $app->get('/api/teacher/test-series/{id}', [TestSeriesController::class, 'getTeacherDetail']);
+    $app->put('/api/teacher/test-series/{id}', [TestSeriesController::class, 'update']);
+    $app->delete('/api/teacher/test-series/{id}', [TestSeriesController::class, 'delete']);
+    $app->get('/api/teacher/test-series/{id}/leaderboard', [TestSeriesController::class, 'getTeacherLeaderboard']);
+
+    $app->get('/api/student/test-series', [TestSeriesController::class, 'listForStudent']);
+    $app->get('/api/student/test-series/{id}/attempt', [TestSeriesController::class, 'startAttempt']);
+    $app->post('/api/student/test-series/{id}/pause', [TestSeriesController::class, 'pauseAttempt']);
+    $app->post('/api/student/test-series/{id}/submit', [TestSeriesController::class, 'submitAttempt']);
+    $app->get('/api/student/test-series/{id}/leaderboard', [TestSeriesController::class, 'getStudentLeaderboard']);
+
     // Word Builder Game endpoints
     $app->get('/api/student/game/word-builder/progress', [VocabularyController::class, 'getGameProgress']);
     $app->post('/api/student/game/word-builder/progress', [VocabularyController::class, 'syncGameProgress']);
@@ -372,6 +453,8 @@ return function (App $app) {
 
     // Mobile Notices Domain
     $app->get('/api/student/announcements', [StudentController::class, 'getActiveNotices']);
+    $app->get('/api/student/announcements/unread-count', [StudentController::class, 'getUnreadNoticesCount']);
+    $app->post('/api/student/announcements/read-all', [StudentController::class, 'markAllNoticesRead']);
     $app->post('/api/student/announcements/{id}/read', [StudentController::class, 'markNoticeRead']);
 
     // Push Notifications — device registration is role-agnostic, so these are

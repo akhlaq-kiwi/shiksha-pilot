@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'package:school_hub/services/http_service.dart' as http;
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config.dart';
@@ -42,15 +42,101 @@ class _AttachmentGalleryScreenState extends State<AttachmentGalleryScreen> {
     super.dispose();
   }
 
+  Future<List<Uri>> _buildCandidateUris(String rawPath, String cleanBaseUrl) async {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return [];
+
+    final List<Uri> candidates = [];
+    void addCandidate(String urlStr) {
+      final parsed = Uri.tryParse(urlStr);
+      if (parsed != null && !candidates.any((u) => u.toString() == parsed.toString())) {
+        candidates.add(parsed);
+      }
+    }
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      addCandidate(trimmed);
+    } else {
+      final cleanRawPath = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+      if (cleanBaseUrl.isNotEmpty) {
+        addCandidate('$cleanBaseUrl$cleanRawPath');
+        if (cleanRawPath.contains('/uploads/homework/')) {
+          addCandidate('$cleanBaseUrl${cleanRawPath.replaceFirst('/uploads/homework/', '/uploads/')}');
+        } else if (cleanRawPath.contains('/uploads/')) {
+          addCandidate('$cleanBaseUrl${cleanRawPath.replaceFirst('/uploads/', '/uploads/homework/')}');
+        }
+      }
+    }
+
+    if (cleanBaseUrl.isNotEmpty) {
+      final proxyUri = Uri.parse('$cleanBaseUrl/api/common/media').replace(
+        queryParameters: {'url': trimmed},
+      );
+      addCandidate(proxyUri.toString());
+    }
+
+    if (!trimmed.startsWith('http') && cleanBaseUrl.startsWith('https://')) {
+      final cleanRawPath = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+      final httpBaseUrl = cleanBaseUrl.replaceFirst('https://', 'http://');
+      addCandidate('$httpBaseUrl$cleanRawPath');
+    }
+
+    return candidates;
+  }
+
+  Future<Uint8List> _fetchAttachmentBytes(String rawPath, String acceptHeader, {String failureLabel = 'Failed to load file'}) async {
+    final prefs = await SharedPreferences.getInstance();
+    String activeBaseUrl = widget.baseUrl.trim();
+    if (activeBaseUrl.isEmpty || !activeBaseUrl.startsWith('http')) {
+      activeBaseUrl = resolveBaseUrlFrom(prefs);
+    }
+    final cleanBaseUrl = activeBaseUrl.replaceAll(RegExp(r'/$'), '');
+    final backendUri = Uri.tryParse(cleanBaseUrl);
+    final candidateUris = await _buildCandidateUris(rawPath, cleanBaseUrl);
+
+    if (candidateUris.isEmpty) {
+      throw Exception('$failureLabel (empty URL)');
+    }
+
+    final token = prefs.getString('token') ?? prefs.getString('auth_token') ?? '';
+    Object? lastError;
+
+    for (final uri in candidateUris) {
+      final isBackendHost = backendUri != null && uri.host.isNotEmpty && uri.host == backendUri.host;
+      final headers = <String, String>{
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 10; Mobile)',
+        'Accept': acceptHeader,
+        // Never send app Bearer token to external hosts like S3; S3 rejects non-AWS Authorization headers with HTTP 403.
+        if (token.isNotEmpty && isBackendHost) 'Authorization': 'Bearer $token',
+      };
+
+      try {
+        final response = await http.getRaw(uri, headers: headers);
+        final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty && !contentType.startsWith('text/html')) {
+          return response.bodyBytes;
+        }
+        lastError = Exception('$failureLabel (HTTP ${response.statusCode})');
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (lastError is Exception) {
+      throw lastError;
+    }
+    throw Exception(failureLabel);
+  }
+
   Future<void> _loadImageForIndex(int index) async {
     if (index < 0 || index >= widget.attachments.length) return;
     if (_loadedImageBytes.containsKey(index) || _loadingStates[index] == true) return;
 
     final att = Map<String, dynamic>.from(widget.attachments[index]);
-    final rawPath = att['file_path'] ?? '';
-    final name = att['file_name'] ?? 'File';
-    final type = att['file_type'] ?? '';
-    final isPdf = type == 'pdf' || name.toLowerCase().endsWith('.pdf');
+    final rawPath = (att['file_path'] ?? att['path'] ?? '').toString();
+    final name = (att['file_name'] ?? att['category'] ?? 'File').toString();
+    final type = (att['file_type'] ?? '').toString();
+    final isPdf = type == 'pdf' || name.toLowerCase().endsWith('.pdf') || rawPath.toLowerCase().endsWith('.pdf');
     if (isPdf) return;
 
     setState(() {
@@ -58,64 +144,32 @@ class _AttachmentGalleryScreenState extends State<AttachmentGalleryScreen> {
       _errorStates[index] = null;
     });
 
-    final prefs = await SharedPreferences.getInstance();
-    String activeBaseUrl = widget.baseUrl.trim();
-    if (activeBaseUrl.isEmpty || !activeBaseUrl.startsWith('http')) {
-      activeBaseUrl = resolveBaseUrlFrom(prefs);
-    }
-    final cleanBaseUrl = activeBaseUrl.replaceAll(RegExp(r'/$'), '');
-
-    final List<String> candidateUrls = [];
-    if (rawPath.startsWith('http')) {
-      candidateUrls.add(rawPath);
-    } else {
-      final cleanRawPath = rawPath.startsWith('/') ? rawPath : '/$rawPath';
-      candidateUrls.add('$cleanBaseUrl$cleanRawPath');
-      if (cleanRawPath.contains('/uploads/homework/')) {
-        candidateUrls.add('$cleanBaseUrl${cleanRawPath.replaceFirst('/uploads/homework/', '/uploads/')}');
-      } else if (cleanRawPath.contains('/uploads/')) {
-        candidateUrls.add('$cleanBaseUrl${cleanRawPath.replaceFirst('/uploads/', '/uploads/homework/')}');
+    try {
+      final bytes = await _fetchAttachmentBytes(
+        rawPath,
+        'image/*,*/*',
+        failureLabel: 'Unable to load image',
+      );
+      if (mounted) {
+        setState(() {
+          _loadedImageBytes[index] = bytes;
+          _loadingStates[index] = false;
+        });
       }
-      if (cleanBaseUrl.startsWith('https://')) {
-        final httpBaseUrl = cleanBaseUrl.replaceFirst('https://', 'http://');
-        candidateUrls.add('$httpBaseUrl$cleanRawPath');
+    } catch (e) {
+      final errMsg = http.isNetworkError(e)
+          ? http.kNetworkErrorMessage
+          : http.formatErrorMessage(e, fallback: 'Unable to load image');
+      if (mounted) {
+        setState(() {
+          _loadingStates[index] = false;
+          _errorStates[index] = errMsg;
+        });
       }
-    }
-
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Linux; Android 10; Mobile)',
-      'Accept': 'image/*,*/*',
-    };
-
-    String lastErr = 'Failed to load image';
-    for (final url in candidateUrls) {
-      try {
-        final response = await http.get(Uri.parse(url), headers: headers);
-        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-          if (mounted) {
-            setState(() {
-              _loadedImageBytes[index] = response.bodyBytes;
-              _loadingStates[index] = false;
-            });
-          }
-          return;
-        } else {
-          lastErr = 'HTTP ${response.statusCode} on $url';
-        }
-      } catch (e) {
-        lastErr = '$e on $url';
-      }
-    }
-
-    if (mounted) {
-      setState(() {
-        _loadingStates[index] = false;
-        _errorStates[index] = lastErr;
-      });
     }
   }
 
-  Future<void> _openPdf(String fullUrl, String filename) async {
+  Future<void> _openPdf(String rawPath, String filename) async {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Opening PDF...'),
@@ -125,63 +179,31 @@ class _AttachmentGalleryScreenState extends State<AttachmentGalleryScreen> {
     );
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      String activeBaseUrl = widget.baseUrl.trim();
-      if (activeBaseUrl.isEmpty || !activeBaseUrl.startsWith('http')) {
-        activeBaseUrl = resolveBaseUrlFrom(prefs);
-      }
-      final cleanBaseUrl = activeBaseUrl.replaceAll(RegExp(r'/$'), '');
-
-      final List<String> candidateUrls = [];
-      if (fullUrl.startsWith('http')) {
-        candidateUrls.add(fullUrl);
-      } else {
-        final cleanRawPath = fullUrl.startsWith('/') ? fullUrl : '/$fullUrl';
-        candidateUrls.add('$cleanBaseUrl$cleanRawPath');
-        if (cleanRawPath.contains('/uploads/homework/')) {
-          candidateUrls.add('$cleanBaseUrl${cleanRawPath.replaceFirst('/uploads/homework/', '/uploads/')}');
-        } else if (cleanRawPath.contains('/uploads/')) {
-          candidateUrls.add('$cleanBaseUrl${cleanRawPath.replaceFirst('/uploads/', '/uploads/homework/')}');
-        }
-      }
-
-      const headers = {
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 10; Mobile)',
-        'Accept': 'application/pdf,*/*',
-      };
-
-      http.Response? response;
-      for (final url in candidateUrls) {
-        try {
-          final res = await http.get(Uri.parse(url), headers: headers);
-          if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
-            response = res;
-            break;
-          }
-        } catch (_) {}
-      }
-
-      if (response != null && response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-        final pdfData = response.bodyBytes;
-        if (mounted) {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => PdfViewerScreen(
-                pdfBytes: pdfData,
-                title: filename,
-              ),
+      final pdfData = await _fetchAttachmentBytes(
+        rawPath,
+        'application/pdf,*/*',
+        failureLabel: 'Failed to load PDF document from server',
+      );
+      if (mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => PdfViewerScreen(
+              pdfBytes: pdfData,
+              title: filename,
             ),
-          );
-        }
-      } else {
-        throw Exception('Failed to load PDF document from server');
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Unable to open PDF: $e'),
+            content: Text(
+              http.isNetworkError(e)
+                  ? http.kNetworkErrorMessage
+                  : 'Unable to open PDF: ${http.formatErrorMessage(e)}',
+            ),
             behavior: SnackBarBehavior.floating,
             backgroundColor: Colors.red.shade700,
           ),
@@ -203,7 +225,11 @@ class _AttachmentGalleryScreenState extends State<AttachmentGalleryScreen> {
     }
 
     final currentAtt = Map<String, dynamic>.from(widget.attachments[_currentIndex]);
-    final String currentName = currentAtt['file_name'] ?? 'Attachment';
+    final currentCat = currentAtt['category']?.toString();
+    final currentNameRaw = (currentAtt['file_name'] ?? currentCat ?? 'Attachment').toString();
+    final String currentName = (currentCat != null && currentCat.isNotEmpty && !currentNameRaw.toLowerCase().contains(currentCat.toLowerCase()))
+        ? '$currentCat - $currentNameRaw'
+        : currentNameRaw;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -239,14 +265,14 @@ class _AttachmentGalleryScreenState extends State<AttachmentGalleryScreen> {
         },
         itemBuilder: (context, index) {
           final att = Map<String, dynamic>.from(widget.attachments[index]);
-          final rawPath = att['file_path'] ?? '';
-          final name = att['file_name'] ?? 'File';
-          final type = att['file_type'] ?? '';
+          final rawPath = (att['file_path'] ?? att['path'] ?? '').toString();
+          final name = (att['file_name'] ?? att['category'] ?? 'File').toString();
+          final type = (att['file_type'] ?? '').toString();
 
           final cleanBaseUrl = widget.baseUrl.replaceAll(RegExp(r'/$'), '');
           final cleanRawPath = rawPath.startsWith('/') ? rawPath : '/$rawPath';
           final fullUrl = rawPath.startsWith('http') ? rawPath : '$cleanBaseUrl$cleanRawPath';
-          final isPdf = type == 'pdf' || name.toLowerCase().endsWith('.pdf');
+          final isPdf = type == 'pdf' || name.toLowerCase().endsWith('.pdf') || rawPath.toLowerCase().endsWith('.pdf');
 
           if (isPdf) {
             return Center(
@@ -264,7 +290,7 @@ class _AttachmentGalleryScreenState extends State<AttachmentGalleryScreen> {
                     ),
                     const SizedBox(height: 24),
                     ElevatedButton.icon(
-                      onPressed: () => _openPdf(fullUrl, name),
+                      onPressed: () => _openPdf(rawPath, name),
                       icon: const Icon(Icons.file_open_rounded),
                       label: const Text('Open PDF Document'),
                       style: ElevatedButton.styleFrom(

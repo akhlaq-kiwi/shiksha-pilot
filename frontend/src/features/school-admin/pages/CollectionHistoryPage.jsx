@@ -58,7 +58,7 @@ function CustomSelect({ options, value, onChange, placeholder = "Select...", dis
                     onChange(opt.value);
                     setIsOpen(false);
                   }}
-                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap outline-none focus:outline-none select-none transition-colors hover:bg-primary/10 ${isSelected ? 'bg-primary/10 text-primary font-bold' : 'text-text-primary'}`}
+                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap outline-none focus:outline-none select-none transition-colors cursor-pointer hover:bg-[#FAF6EC] dark:hover:bg-zinc-900/50 ${isSelected ? 'text-primary font-bold' : 'text-text-primary'}`}
                 >
                   {opt.label}
                 </button>
@@ -419,7 +419,7 @@ export default function CollectionHistoryPage() {
                         key={rowKey}
                         onClick={() => {
                           if (t.student_id) {
-                            navigate(`/school-admin/classes?studentId=${t.student_id}`, {
+                            navigate(`/school-admin/finance?studentId=${t.student_id}`, {
                               state: { from: location.pathname + location.search }
                             });
                           }
@@ -482,7 +482,7 @@ export default function CollectionHistoryPage() {
                     key={cardKey} 
                     onClick={() => {
                       if (t.student_id) {
-                        navigate(`/school-admin/classes?studentId=${t.student_id}`, {
+                        navigate(`/school-admin/finance?studentId=${t.student_id}`, {
                           state: { from: location.pathname + location.search }
                         });
                       }

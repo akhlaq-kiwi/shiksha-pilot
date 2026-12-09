@@ -9,6 +9,8 @@ import { useAcademicYear } from '../../../common/contexts/AcademicYearContext';
 import { schoolService } from '../../../common/services/schoolService';
 import { useToast } from '../../../common/components/Toast';
 import { apiClient } from '../../../common/services/apiClient';
+import { resolveFileUrl } from '../../../common/utils/fileUrl';
+import { inlineContainerImages } from '../../../common/utils/inlineImages';
 import html2pdf from 'html2pdf.js';
 
 export default function AttendanceLeaderboardPage() {
@@ -116,20 +118,29 @@ export default function AttendanceLeaderboardPage() {
     return name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
   };
 
-  const handleDownloadPDF = () => {
+  const handleDownloadPDF = async () => {
     if (!printAreaRef.current) return;
     toast.success('Generating certificate PDF for download...', 'Exporting');
 
-    const opt = {
-      margin: 10,
-      filename: `Attendance_Leaderboard_${currentYear?.name || 'Session'}_${selectedClassId === 'ALL' ? 'Overall' : 'Class'}.pdf`,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true, letterRendering: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
-      pagebreak: { mode: 'avoid-all' }
-    };
+    let restoreImages = null;
+    try {
+      restoreImages = await inlineContainerImages(printAreaRef.current);
+      const opt = {
+        margin: 10,
+        filename: `Attendance_Leaderboard_${currentYear?.name || 'Session'}_${selectedClassId === 'ALL' ? 'Overall' : 'Class'}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, letterRendering: true },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+        pagebreak: { mode: 'avoid-all' }
+      };
 
-    html2pdf().from(printAreaRef.current).set(opt).save();
+      await html2pdf().from(printAreaRef.current).set(opt).save();
+    } catch (err) {
+      console.error('Failed to generate attendance leaderboard PDF:', err);
+      toast.error('Failed to generate certificate PDF.', 'Export Failed');
+    } finally {
+      if (restoreImages) restoreImages();
+    }
   };
 
   const handlePrint = () => {
@@ -561,9 +572,9 @@ export default function AttendanceLeaderboardPage() {
                       <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#b45309' }}>Rank #{winner.rank}</div>
                       
                       <div className="avatar-print">
-                        {winner.student_photo ? (
+                        {winner.student_photo && resolveFileUrl(winner.student_photo) ? (
                           <img 
-                            src={winner.student_photo} 
+                            src={resolveFileUrl(winner.student_photo)} 
                             alt={winner.student_name}
                             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                           />

@@ -13,6 +13,7 @@ import { schoolAdminService } from '../../../common/services/schoolAdminService'
 import { SearchableSelect, INDIAN_STATES_AND_CITIES } from '../../../common/ui/SearchableSelect';
 import html2pdf from 'html2pdf.js';
 import { useAcademicYear } from '../../../common/contexts/AcademicYearContext';
+import { useAuth } from '../../../common/hooks/useAuth';
 import { DropdownMenu, DropdownItem } from '../../../common/ui/DropdownMenu';
 import CredentialsDialog from '../../../common/components/CredentialsDialog';
 import { resolveFileUrl } from '../../../common/utils/fileUrl';
@@ -123,8 +124,8 @@ const CustomSelect = ({
                     onChange(String(opt.value));
                     setIsOpen(false);
                   }}
-                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors hover:bg-primary/10 ${
-                    isSelected ? 'bg-primary/10 text-primary font-bold' : 'text-text-primary'
+                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors cursor-pointer hover:bg-[#FAF6EC] dark:hover:bg-zinc-900/50 ${
+                    isSelected ? 'text-primary font-bold' : 'text-text-primary'
                   }`}
                 >
                   {opt.label}
@@ -315,6 +316,22 @@ const getVisibleMonths = (joiningDateStr, workingYearStartStr) => {
 };
 
 export default function StaffPage() {
+  const { user: authUser, role: authRole } = useAuth();
+  const isSchoolAdmin = (authRole?.toString().toUpperCase() === 'SCHOOL_ADMIN' || authUser?.role?.toString().toUpperCase() === 'SCHOOL_ADMIN');
+  const currentUserIsPrincipal = !isSchoolAdmin && (
+    authRole?.toString().toUpperCase() === 'PRINCIPAL' ||
+    authUser?.role?.toString().toUpperCase() === 'PRINCIPAL' ||
+    authUser?.is_principal === 1 ||
+    authUser?.is_principal === true ||
+    authUser?.is_principal === '1'
+  );
+  const currentUserIsFeeCollector = !isSchoolAdmin && (
+    authRole?.toString().toUpperCase() === 'FEE_COLLECTOR' ||
+    authUser?.role?.toString().toUpperCase() === 'FEE_COLLECTOR' ||
+    authUser?.is_fee_collector === 1 ||
+    authUser?.is_fee_collector === true ||
+    authUser?.is_fee_collector === '1'
+  );
   const { currentYear, isReadOnly, isDraft } = useAcademicYear();
   const [searchParams] = useSearchParams();
   const [view, setView] = useState('list'); // 'list', 'details', 'identity-cards'
@@ -385,50 +402,22 @@ export default function StaffPage() {
   const [isPrincipalModalOpen, setIsPrincipalModalOpen] = useState(false);
   const [principalTeacherTarget, setPrincipalTeacherTarget] = useState(null);
   const [principalAction, setPrincipalAction] = useState('assign'); // 'assign' | 'unassign'
-  const [principalStep, setPrincipalStep] = useState('confirm'); // 'confirm' | 'otp'
-  const [principalOtpCode, setPrincipalOtpCode] = useState('');
-  const [principalMaskedEmail, setPrincipalMaskedEmail] = useState('');
   const [principalLoading, setPrincipalLoading] = useState(false);
   const [principalError, setPrincipalError] = useState('');
 
   const openPrincipalModal = (teacher, action = 'assign') => {
     setPrincipalTeacherTarget(teacher);
     setPrincipalAction(action);
-    setPrincipalStep('confirm');
-    setPrincipalOtpCode('');
-    setPrincipalMaskedEmail('');
     setPrincipalError('');
     setIsPrincipalModalOpen(true);
   };
 
-  const handleSendPrincipalOtp = async () => {
+  const handleConfirmPrincipalRole = async () => {
     if (!principalTeacherTarget) return;
-    setPrincipalStep('otp');
     setPrincipalLoading(true);
     setPrincipalError('');
     try {
-      const res = await schoolService.requestPrincipalOtp(principalTeacherTarget.id, principalAction);
-      if (res?.email_masked) {
-        setPrincipalMaskedEmail(res.email_masked);
-      }
-    } catch (err) {
-      console.error(err);
-      setPrincipalError(err.message || 'Failed to send OTP to registered email address.');
-    } finally {
-      setPrincipalLoading(false);
-    }
-  };
-
-  const handleVerifyAndAssignPrincipal = async () => {
-    if (!principalTeacherTarget) return;
-    if (!principalOtpCode || principalOtpCode.trim().length === 0) {
-      setPrincipalError('Please enter the verification OTP code.');
-      return;
-    }
-    setPrincipalLoading(true);
-    setPrincipalError('');
-    try {
-      await schoolService.assignPrincipalRole(principalTeacherTarget.id, principalOtpCode.trim(), principalAction);
+      await schoolService.assignPrincipalRole(principalTeacherTarget.id, null, principalAction);
       setIsPrincipalModalOpen(false);
       setSuccess(principalAction === 'unassign'
         ? `Principal role unassigned successfully from ${principalTeacherTarget.name}.`
@@ -436,9 +425,42 @@ export default function StaffPage() {
       loadStaff();
     } catch (err) {
       console.error(err);
-      setPrincipalError(err.message || (principalAction === 'unassign' ? 'Failed to verify OTP or unassign Principal role.' : 'Failed to verify OTP or assign Principal role.'));
+      setPrincipalError(err.message || (principalAction === 'unassign' ? 'Failed to unassign Principal role.' : 'Failed to assign Principal role.'));
     } finally {
       setPrincipalLoading(false);
+    }
+  };
+
+  // Fee Collector Role Modal State
+  const [isFeeCollectorModalOpen, setIsFeeCollectorModalOpen] = useState(false);
+  const [feeCollectorTeacherTarget, setFeeCollectorTeacherTarget] = useState(null);
+  const [feeCollectorAction, setFeeCollectorAction] = useState('assign'); // 'assign' | 'unassign'
+  const [feeCollectorLoading, setFeeCollectorLoading] = useState(false);
+  const [feeCollectorError, setFeeCollectorError] = useState('');
+
+  const openFeeCollectorModal = (teacher, action = 'assign') => {
+    setFeeCollectorTeacherTarget(teacher);
+    setFeeCollectorAction(action);
+    setFeeCollectorError('');
+    setIsFeeCollectorModalOpen(true);
+  };
+
+  const handleConfirmFeeCollectorRole = async () => {
+    if (!feeCollectorTeacherTarget) return;
+    setFeeCollectorLoading(true);
+    setFeeCollectorError('');
+    try {
+      await schoolService.assignFeeCollectorRole(feeCollectorTeacherTarget.id, null, feeCollectorAction);
+      setIsFeeCollectorModalOpen(false);
+      setSuccess(feeCollectorAction === 'unassign'
+        ? `Fee Collector role unassigned successfully from ${feeCollectorTeacherTarget.name}.`
+        : `Fee Collector role assigned successfully to ${feeCollectorTeacherTarget.name}.`);
+      loadStaff();
+    } catch (err) {
+      console.error(err);
+      setFeeCollectorError(err.message || (feeCollectorAction === 'unassign' ? 'Failed to unassign Fee Collector role.' : 'Failed to assign Fee Collector role.'));
+    } finally {
+      setFeeCollectorLoading(false);
     }
   };
 
@@ -818,9 +840,22 @@ export default function StaffPage() {
       }
     }
 
-    // Subject Validation (department field)
+    // Subject Validation (department field - maximum 2 words)
     if (!newStaff.department || newStaff.department.trim() === '') {
       errors.department = "Subject is required.";
+    } else {
+      const words = newStaff.department.trim().split(/\s+/).filter(Boolean);
+      if (words.length > 2) {
+        errors.department = "Subject cannot exceed 2 words.";
+      }
+    }
+
+    // Email Validation (Optional)
+    if (newStaff.email && newStaff.email.trim() !== '') {
+      const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+      if (!emailRegex.test(newStaff.email.trim())) {
+        errors.email = "Please enter a valid email address.";
+      }
     }
 
     setFormErrors(errors);
@@ -894,6 +929,10 @@ export default function StaffPage() {
 
       if (!fieldErrors.phone && err.message && (err.message.includes('contact number') || err.message.includes('phone') || err.message.includes('registered') || err.message.includes('exists') || err.message.includes('other school') || err.message.includes('inactive') || err.message.includes('Inactive'))) {
         fieldErrors.phone = err.message;
+      }
+
+      if (!fieldErrors.email && err.message && (err.message.toLowerCase().includes('email'))) {
+        fieldErrors.email = err.message;
       }
 
       setFormErrors(fieldErrors);
@@ -980,7 +1019,8 @@ export default function StaffPage() {
     try {
       await schoolService.disbursePreviousYearStaffSalary({
         staff_id: teacherDetails.id,
-        months: prevYearDisburseMonths
+        months: prevYearDisburseMonths,
+        academic_year_id: teacherDetails?.previous_year_pending?.academic_year_id
       });
       setIsPrevYearDisburseOpen(false);
       await loadTeacherDetails(teacherDetails.id);
@@ -1413,14 +1453,14 @@ export default function StaffPage() {
                         isProrated = payment.is_prorated || parseFloat(payment.amount_paid) < parseFloat(t.salary || 0.0) || !!payment.proration_details;
                       } else {
                         const isJoiningMonth = t.joining_month_proration && t.joining_month_proration.month === month;
-                        if (isJoiningMonth) {
-                          salaryAmount = t.joining_month_proration.payable_salary;
-                          isProrated = true;
-                        } else if (t.monthly_salaries && t.monthly_salaries[month] !== undefined) {
+                        if (t.monthly_salaries && t.monthly_salaries[month] !== undefined) {
                           salaryAmount = t.monthly_salaries[month];
-                          if (salaryAmount < (t.salary || 0.0)) {
+                          if (parseFloat(salaryAmount) < parseFloat(t.salary || 0.0) || isJoiningMonth) {
                             isProrated = true;
                           }
+                        } else if (isJoiningMonth) {
+                          salaryAmount = t.joining_month_proration.payable_salary;
+                          isProrated = true;
                         }
                       }
 
@@ -1511,7 +1551,7 @@ export default function StaffPage() {
                       );
                     })}
                   </div>
-                 {t.previous_year_pending && (
+                 {t.previous_year_pending && Array.isArray(t.previous_year_pending.pending_months) && t.previous_year_pending.pending_months.length > 0 && (
                   <Card className="bg-surface border border-border rounded-2xl shadow-xs overflow-hidden mt-4 animate-in fade-in duration-200">
                     <div className="py-4 px-6 border-b border-border bg-zinc-50/50 dark:bg-zinc-900/50 flex flex-row items-center justify-between">
                       <div className="flex items-center gap-2">
@@ -1553,12 +1593,15 @@ export default function StaffPage() {
                         const isJoiningMonth = t.previous_year_pending?.joining_month_proration && t.previous_year_pending.joining_month_proration.month === month;
                         let salaryAmount = t.previous_year_pending.salary || 0.0;
                         let isProrated = false;
-                        if (isPaid && payment) {
+                        if (isPaid && t.previous_year_pending?.paid_amounts?.[month] !== undefined) {
+                          salaryAmount = t.previous_year_pending.paid_amounts[month];
+                          isProrated = parseFloat(salaryAmount) < parseFloat(t.previous_year_pending.salary || 0.0);
+                        } else if (isPaid && payment && !String(payment.payment_month || '').includes(',') && !/[–-]/.test(String(payment.payment_month || '').replace('Previous Year - ', ''))) {
                           salaryAmount = payment.amount_paid;
                           isProrated = payment.is_prorated || parseFloat(payment.amount_paid) < parseFloat(t.previous_year_pending.salary || 0.0) || !!payment.proration_details;
                         } else if (t.previous_year_pending?.monthly_salaries && t.previous_year_pending.monthly_salaries[month] !== undefined) {
                           salaryAmount = t.previous_year_pending.monthly_salaries[month];
-                          if (salaryAmount < (t.previous_year_pending.salary || 0.0)) {
+                          if (parseFloat(salaryAmount) < parseFloat(t.previous_year_pending.salary || 0.0) || isJoiningMonth) {
                             isProrated = true;
                           }
                         } else if (isJoiningMonth) {
@@ -1776,48 +1819,87 @@ export default function StaffPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {sortedStaff.map(t => {
                 const isPrincipal = (t.role && String(t.role).toUpperCase() === 'PRINCIPAL') || t.is_principal === 1 || t.is_principal === true;
+                const isFeeCollector = t.is_fee_collector === 1 || t.is_fee_collector === true;
+                const canViewCredentials = isSchoolAdmin || !(
+                  (currentUserIsPrincipal && isFeeCollector) ||
+                  (currentUserIsFeeCollector && isPrincipal)
+                );
                 return (
                   <div 
                     key={t.id}
                     onClick={() => { setSelectedTeacherId(t.id); setView('details'); }}
                     className="group relative flex flex-col items-center justify-between p-6 bg-surface border border-border rounded-2xl hover:border-primary/50 hover:shadow-md cursor-pointer transition-all duration-200 text-center select-none min-h-[220px]"
                   >
-                    {/* Top Left Principal Badge */}
-                    {isPrincipal && (
-                      <div 
-                        className="absolute top-3 left-3 z-10 w-7 h-7 rounded-full bg-amber-500 text-white font-bold text-xs flex items-center justify-center shadow-xs border border-white/20"
-                        title="Principal"
-                      >
-                        P
-                      </div>
-                    )}
+                    {/* Top Left Badges */}
+                    <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
+                      {isPrincipal && (
+                        <div 
+                          className="w-7 h-7 rounded-full bg-amber-500 text-white font-bold text-xs flex items-center justify-center shadow-xs border border-white/20"
+                          title="Principal"
+                        >
+                          P
+                        </div>
+                      )}
+                      {isFeeCollector && (
+                        <div 
+                          className="w-7 h-7 rounded-full bg-emerald-600 text-white font-bold text-[10px] flex items-center justify-center shadow-xs border border-white/20"
+                          title="Fee Collector"
+                        >
+                          FC
+                        </div>
+                      )}
+                    </div>
 
-                    {!isReadOnly && (
-                      <div className="absolute top-3 right-3 z-10" onClick={(e) => e.stopPropagation()}>
-                        <DropdownMenu>
-                          <DropdownItem onClick={() => { setSelectedTeacherId(t.id); setView('details'); }}>
-                            View Details
+                    <div className="absolute top-3 right-3 z-10" onClick={(e) => e.stopPropagation()}>
+                      <DropdownMenu
+                        trigger={
+                          <button
+                            type="button"
+                            className="flex items-center justify-center rounded-lg p-1.5 text-text-muted hover:text-text-primary hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                            title="Actions"
+                          >
+                            <MoreVertical className="h-4.5 w-4.5" />
+                          </button>
+                        }
+                      >
+                        <DropdownItem onClick={() => { setSelectedTeacherId(t.id); setView('details'); }}>
+                          View Details
+                        </DropdownItem>
+                        {!isReadOnly && (
+                          <DropdownItem onClick={() => handleEditClick(t)}>
+                            Edit Profile
                           </DropdownItem>
-                          <DropdownItem onClick={() => {
-                            setSelectedTeacherForIdCard(t.id);
-                            setView('identity-cards');
-                          }}>
-                            Identity Card
-                          </DropdownItem>
+                        )}
+                        <DropdownItem onClick={() => {
+                          setSelectedTeacherForIdCard(t.id);
+                          setView('identity-cards');
+                        }}>
+                          Identity Card
+                        </DropdownItem>
+                        {isSchoolAdmin && !isReadOnly && (
                           <DropdownItem onClick={() => {
                             openPrincipalModal(t, isPrincipal ? 'unassign' : 'assign');
                           }}>
                             {isPrincipal ? 'Unassign Principal' : 'Principal'}
                           </DropdownItem>
+                        )}
+                        {isSchoolAdmin && !isReadOnly && (
+                          <DropdownItem onClick={() => {
+                            openFeeCollectorModal(t, isFeeCollector ? 'unassign' : 'assign');
+                          }}>
+                            {isFeeCollector ? 'Unassign Fee Collector' : 'Fee Collector'}
+                          </DropdownItem>
+                        )}
+                        {canViewCredentials && (
                           <DropdownItem onClick={() => {
                             setCredentialsTarget(t);
                             setIsCredentialsOpen(true);
                           }}>
                             Credentials
                           </DropdownItem>
-                        </DropdownMenu>
-                      </div>
-                    )}
+                        )}
+                      </DropdownMenu>
+                    </div>
 
                     <div className="flex flex-col items-center w-full">
                       {/* Photo / Avatar */}
@@ -1927,8 +2009,8 @@ export default function StaffPage() {
           <div className="space-y-4 border-b border-border pb-4">
             <h3 className="text-sm font-bold text-text-primary tracking-tight font-display">Basic Details</h3>
             
-            {/* Row 1: Full Name, Father Name, Mother Name, Contact Number */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            {/* Row 1: Full Name, Father Name, Mother Name */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <label htmlFor="name" className="text-xs font-bold text-text-secondary uppercase">Full Name <span className="text-red-500">*</span></label>
                 <Input id="name" name="name" value={newStaff.name} onChange={handleTextChange} placeholder="e.g. Ms. Anita Sharma" className="rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border" required />
@@ -1946,16 +2028,54 @@ export default function StaffPage() {
                 <Input id="mother_name" name="mother_name" value={newStaff.mother_name} onChange={handleTextChange} placeholder="e.g. Shabana Begum" className="rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border" required />
                 {formErrors.mother_name && <p className="text-[11px] text-red-500 font-semibold">{formErrors.mother_name}</p>}
               </div>
+            </div>
 
+            {/* Row 2: Contact Number, Email Address, Subject */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <label htmlFor="phone" className="text-xs font-bold text-text-secondary uppercase">Contact Number <span className="text-red-500">*</span></label>
                 <Input id="phone" name="phone" value={newStaff.phone} onChange={handleTextChange} placeholder="10-digit mobile number" className={`rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border ${formErrors.phone ? 'border-red-500' : ''}`} required />
                 {formErrors.phone && <p className="text-[11px] text-red-500 font-semibold">{formErrors.phone}</p>}
               </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="email" className="text-xs font-bold text-text-secondary uppercase">Email Address (Optional)</label>
+                <Input 
+                  id="email" 
+                  name="email" 
+                  type="email" 
+                  value={newStaff.email || ''} 
+                  onChange={handleTextChange} 
+                  placeholder="e.g. anita@school.com" 
+                  className={`rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border ${formErrors.email ? 'border-red-500' : ''}`} 
+                />
+                {formErrors.email && <p className="text-[11px] text-red-500 font-semibold">{formErrors.email}</p>}
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="subject" className="text-xs font-bold text-text-secondary uppercase font-display">Subject <span className="text-red-500">*</span></label>
+                <Input id="subject" 
+                  placeholder="Enter Primary Subject"
+                  value={newStaff.department || ''} 
+                  onChange={e => {
+                    const val = e.target.value;
+                    setNewStaff(p => ({ ...p, department: val }));
+                    if (formErrors.department) {
+                      const words = val.trim().split(/\s+/).filter(Boolean);
+                      if (words.length <= 2 && val.trim().length > 0) {
+                        setFormErrors(prev => ({ ...prev, department: '' }));
+                      }
+                    }
+                  }}
+                  className={`rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border ${formErrors.department ? 'border-red-500' : ''}`}
+                  required 
+                />
+                {formErrors.department && <p className="text-[11px] text-red-500 font-semibold">{formErrors.department}</p>}
+              </div>
             </div>
 
-            {/* Row 2: Joining Date, Exit Date, Salary, Subject */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            {/* Row 3: Joining Date, Exit Date, Salary */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <label htmlFor="joining_date" className="text-xs font-bold text-text-secondary uppercase">Joining Date <span className="text-red-500">*</span></label>
                 <Input id="joining_date" 
@@ -2004,22 +2124,6 @@ export default function StaffPage() {
                   required 
                 />
                 {formErrors.salary && <p className="text-[11px] text-red-500 font-semibold">{formErrors.salary}</p>}
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="subject" className="text-xs font-bold text-text-secondary uppercase font-display">Subject <span className="text-red-500">*</span></label>
-                <Input id="subject" 
-                  placeholder="e.g. English"
-                  value={newStaff.department || ''} 
-                  onChange={e => {
-                    const val = e.target.value;
-                    setNewStaff(p => ({ ...p, department: val }));
-                    if (formErrors.department) setFormErrors(prev => ({ ...prev, department: '' }));
-                  }}
-                  className={`rounded-full outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-border focus-visible:border-border ${formErrors.department ? 'border-red-500' : ''}`}
-                  required 
-                />
-                {formErrors.department && <p className="text-[11px] text-red-500 font-semibold">{formErrors.department}</p>}
               </div>
             </div>
           </div>
@@ -2429,7 +2533,7 @@ export default function StaffPage() {
           footer={
             <div className="flex gap-3 justify-end w-full no-print-section">
               <Button variant="secondary" onClick={() => setIsSalarySlipOpen(false)}>Close</Button>
-              <Button onClick={handleDownloadSalarySlip} className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs">
+              <Button onClick={handleDownloadSalarySlip} className="bg-primary hover:bg-primary/95 text-white font-bold flex items-center gap-1.5 shadow-2xs">
                 <Download className="h-4 w-4" /> Download PDF
               </Button>
               <Button onClick={handlePrintSalarySlip} className="bg-primary hover:bg-primary/95 text-white font-bold flex items-center gap-1.5 shadow-2xs">
@@ -2491,6 +2595,100 @@ export default function StaffPage() {
                   </div>
                 </div>
 
+                {/* Attendance Summary & Absent Dates (Transparency) */}
+                {selectedSlipPayment.attendance_breakdown && (
+                  <div className="bg-zinc-50 border border-zinc-200 p-4 rounded-lg text-xs space-y-2.5">
+                    <div className="flex items-center justify-between border-b border-zinc-200 pb-2">
+                      <span className="font-bold text-zinc-900 uppercase tracking-wider text-[11px]">
+                        Attendance Summary ({selectedSlipPayment.payment_month})
+                      </span>
+                      <span className={`px-2.5 py-0.5 rounded text-[10px] font-bold border ${
+                        selectedSlipPayment.attendance_breakdown.absent_count > 0 
+                          ? 'bg-zinc-100 text-zinc-800 border-zinc-200' 
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      }`}>
+                        {selectedSlipPayment.attendance_breakdown.absent_count > 0 
+                          ? `${selectedSlipPayment.attendance_breakdown.absent_count} Unpaid / Absent Days` 
+                          : 'Full Attendance'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-zinc-700">
+                      <div>
+                        <span className="text-zinc-500 block text-[10px]">Total Days:</span>
+                        <span className="font-bold text-zinc-900">{selectedSlipPayment.attendance_breakdown.total_days} Days</span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block text-[10px]">Present Days:</span>
+                        <span className="font-bold text-zinc-900">{selectedSlipPayment.attendance_breakdown.present_count} Days</span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block text-[10px]">Sundays & Holidays:</span>
+                        <span className="font-bold text-zinc-900">{selectedSlipPayment.attendance_breakdown.sunday_count + selectedSlipPayment.attendance_breakdown.holiday_count} Days</span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block text-[10px]">Total Paid Days:</span>
+                        <span className="font-bold text-emerald-700">{selectedSlipPayment.attendance_breakdown.paid_days} Days</span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block text-[10px]">Paid Leaves (Allowed):</span>
+                        <span className="font-bold text-zinc-900">{selectedSlipPayment.attendance_breakdown.paid_leave_count || 0} Day(s)</span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block text-[10px]">Unpaid Leaves (Excess):</span>
+                        <span className="font-bold text-zinc-900">{selectedSlipPayment.attendance_breakdown.unpaid_leave_count || 0} Day(s)</span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 block text-[10px]">Absent Days:</span>
+                        <span className="font-bold text-zinc-900">
+                          {selectedSlipPayment.attendance_breakdown.pure_absent_count ?? selectedSlipPayment.attendance_breakdown.absent_count} Days
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Date details callout box (Page neutral theme) */}
+                    {(selectedSlipPayment.attendance_breakdown.absent_count > 0 || selectedSlipPayment.attendance_breakdown.paid_leave_count > 0) && (
+                      <div className="bg-white border border-zinc-200 rounded-lg p-3 text-zinc-800 mt-2 space-y-2">
+                        {/* Pure Absent Dates */}
+                        {(selectedSlipPayment.attendance_breakdown.pure_absent_count > 0 || (selectedSlipPayment.attendance_breakdown.absent_count > 0 && !selectedSlipPayment.attendance_breakdown.unpaid_leave_count)) && (
+                          <div>
+                            <span className="font-semibold block text-[11px] text-zinc-900">
+                              Absent Dates ({selectedSlipPayment.attendance_breakdown.pure_absent_count ?? selectedSlipPayment.attendance_breakdown.absent_count} Days):
+                            </span>
+                            <p className="mt-0.5 text-xs font-mono font-medium text-zinc-700 leading-relaxed">
+                              {selectedSlipPayment.attendance_breakdown.pure_absent_dates_display || selectedSlipPayment.attendance_breakdown.absent_dates_display}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Unpaid / Excess Leave Dates */}
+                        {selectedSlipPayment.attendance_breakdown.unpaid_leave_count > 0 && (
+                          <div>
+                            <span className="font-semibold block text-[11px] text-zinc-900">
+                              Unpaid / Excess Leave Dates ({selectedSlipPayment.attendance_breakdown.unpaid_leave_count} Days - Exceeding Allowed Quota):
+                            </span>
+                            <p className="mt-0.5 text-xs font-mono font-medium text-zinc-700 leading-relaxed">
+                              {selectedSlipPayment.attendance_breakdown.unpaid_leave_dates_display}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Paid Leave Dates (Allowed Quota - 100% Paid) */}
+                        {selectedSlipPayment.attendance_breakdown.paid_leave_count > 0 && (
+                          <div className="bg-zinc-50 border border-zinc-200/80 rounded p-2">
+                            <span className="font-semibold block text-[11px] text-zinc-900">
+                              Paid Leave Dates ({selectedSlipPayment.attendance_breakdown.paid_leave_count} Day - Within School Allowed Quota):
+                            </span>
+                            <p className="mt-0.5 text-xs font-mono font-medium text-emerald-800 leading-relaxed">
+                              {selectedSlipPayment.attendance_breakdown.paid_leave_dates_display} (100% Paid • Added to Total Paid Days)
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Salary calculation / summary */}
                 <div className="border border-zinc-200 rounded-lg overflow-hidden">
                   <table className="w-full text-xs text-left border-collapse">
@@ -2501,23 +2699,24 @@ export default function StaffPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {selectedSlipPayment.proration_details ? (
+                      {selectedSlipPayment.attendance_breakdown && selectedSlipPayment.attendance_breakdown.absent_count > 0 ? (
                         <>
                           <tr className="border-b border-zinc-100 text-zinc-800 font-medium">
-                            <td className="p-3">Monthly Salary</td>
-                            <td className="p-3 text-right font-semibold">₹{parseFloat(selectedSlipPayment.proration_details.monthly_salary).toLocaleString('en-IN')}</td>
+                            <td className="p-3">Basic Monthly Salary (Full Month)</td>
+                            <td className="p-3 text-right font-semibold">₹{parseFloat(selectedSlipPayment.attendance_breakdown.base_salary || teacherDetails?.salary || 0).toLocaleString('en-IN')}</td>
                           </tr>
-                          <tr className="border-b border-zinc-100 text-zinc-800 font-medium">
-                            <td className="p-3">Joining Date</td>
-                            <td className="p-3 text-right font-semibold">{formatDate(selectedSlipPayment.proration_details.joining_date)}</td>
-                          </tr>
-                          <tr className="border-b border-zinc-100 text-zinc-800 font-medium">
-                            <td className="p-3">Prorated Days</td>
-                            <td className="p-3 text-right font-semibold">{selectedSlipPayment.proration_details.prorated_days} / {selectedSlipPayment.proration_details.total_days}</td>
-                          </tr>
-                          <tr className="border-b border-zinc-100 text-zinc-800 font-medium bg-amber-50/50">
-                            <td className="p-3 font-bold text-amber-800">Prorated Salary (Payable Amount)</td>
-                            <td className="p-3 text-right font-bold text-amber-800">₹{parseFloat(selectedSlipPayment.amount_paid).toLocaleString('en-IN')}</td>
+                          <tr className="border-b border-zinc-100 text-zinc-800 font-medium bg-zinc-50/50">
+                            <td className="p-3 text-zinc-800 font-medium">
+                              {selectedSlipPayment.attendance_breakdown.unpaid_leave_count > 0 && selectedSlipPayment.attendance_breakdown.pure_absent_count > 0
+                                ? `Attendance & Unpaid Leave Deduction (${selectedSlipPayment.attendance_breakdown.pure_absent_count} Absent + ${selectedSlipPayment.attendance_breakdown.unpaid_leave_count} Unpaid Leave = ${selectedSlipPayment.attendance_breakdown.absent_count} Days)`
+                                : selectedSlipPayment.attendance_breakdown.unpaid_leave_count > 0
+                                ? `Unpaid Leave Deduction (${selectedSlipPayment.attendance_breakdown.unpaid_leave_count} Excess Leave Day(s))`
+                                : `Attendance Deduction (${selectedSlipPayment.attendance_breakdown.absent_count} Absent Days)`
+                              }
+                            </td>
+                            <td className="p-3 text-right font-bold text-zinc-900">
+                              - ₹{parseFloat(Math.max(0, (selectedSlipPayment.attendance_breakdown.base_salary || teacherDetails?.salary || 0) - selectedSlipPayment.amount_paid)).toLocaleString('en-IN')}
+                            </td>
                           </tr>
                         </>
                       ) : (
@@ -2756,7 +2955,7 @@ export default function StaffPage() {
         </div>
       </Dialog>
 
-      {/* PRINCIPAL ROLE ASSIGNMENT / UNASSIGNMENT MODAL */}
+      {/* PRINCIPAL ROLE ASSIGNMENT / UNASSIGNMENT CONFIRMATION MODAL */}
       <Dialog isOpen={isPrincipalModalOpen} onClose={() => !principalLoading && setIsPrincipalModalOpen(false)} hideHeader={true} maxWidth="max-w-md">
         <div className="space-y-4">
           <div className="flex items-center space-x-3 text-amber-600 dark:text-amber-400">
@@ -2765,11 +2964,9 @@ export default function StaffPage() {
             </div>
             <div>
               <h3 className="text-lg font-bold text-text-primary leading-tight">
-                {principalStep === 'confirm' 
-                  ? (principalAction === 'unassign' ? 'Unassign Principal Role' : 'Assign Principal Role') 
-                  : 'Verify Email OTP'}
+                {principalAction === 'unassign' ? 'Unassign Principal Role' : 'Assign Principal Role'}
               </h3>
-              <p className="text-xs text-text-muted">Security Verification</p>
+              <p className="text-xs text-text-muted">Role Assignment</p>
             </div>
           </div>
 
@@ -2780,85 +2977,97 @@ export default function StaffPage() {
             </div>
           )}
 
-          {principalStep === 'confirm' ? (
-            <div className="space-y-4">
-              <p className="text-sm text-text-secondary leading-relaxed">
-                {principalAction === 'unassign' ? (
-                  <>Are you sure you want to unassign the Principal role from <strong className="text-text-primary font-semibold">{principalTeacherTarget?.name}</strong>? To complete this action, email verification is required.</>
+          <div className="space-y-4">
+            <p className="text-sm text-text-secondary leading-relaxed">
+              {principalAction === 'unassign' ? (
+                <>Are you sure you want to unassign the Principal role from <strong className="text-text-primary font-semibold">{principalTeacherTarget?.name}</strong>?</>
+              ) : (
+                <>Are you sure you want to assign the Principal role to <strong className="text-text-primary font-semibold">{principalTeacherTarget?.name}</strong>?</>
+              )}
+            </p>
+
+            <div className="flex items-center justify-end space-x-3 pt-2">
+              <Button 
+                variant="outline" 
+                onClick={() => setIsPrincipalModalOpen(false)}
+                disabled={principalLoading}
+              >
+                Cancel
+              </Button>
+              <Button 
+                onClick={handleConfirmPrincipalRole} 
+                disabled={principalLoading}
+                className="bg-amber-600 hover:bg-amber-700 text-white font-medium"
+              >
+                {principalLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                    Please wait...
+                  </>
                 ) : (
-                  <>Are you sure you want to assign the Principal role to <strong className="text-text-primary font-semibold">{principalTeacherTarget?.name}</strong>? To complete this action, email verification is required.</>
+                  principalAction === 'unassign' ? 'Unassign' : 'Assign'
                 )}
-              </p>
-              
-              <div className="flex items-center justify-end space-x-3 pt-2">
-                <Button 
-                  variant="outline" 
-                  onClick={() => setIsPrincipalModalOpen(false)}
-                  disabled={principalLoading}
-                >
-                  Cancel
-                </Button>
-                <Button 
-                  onClick={handleSendPrincipalOtp} 
-                  disabled={principalLoading}
-                  className="bg-amber-600 hover:bg-amber-700 text-white"
-                >
-                  {principalLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                  Send OTP
-                </Button>
-              </div>
+              </Button>
             </div>
-          ) : (
-            <div className="space-y-4">
-              <p className="text-xs text-text-secondary">
-                An OTP has been sent to your registered email address {principalMaskedEmail ? <strong className="text-text-primary">{principalMaskedEmail}</strong> : ''}. Please enter the 4-digit OTP below to verify.
-              </p>
+          </div>
+        </div>
+      </Dialog>
 
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-text-muted uppercase tracking-wider">
-                  Verification OTP Code
-                </label>
-                <Input 
-                  type="text"
-                  maxLength={6}
-                  placeholder="Enter OTP"
-                  value={principalOtpCode}
-                  onChange={(e) => setPrincipalOtpCode(e.target.value)}
-                  className="text-center text-lg tracking-widest font-mono font-bold"
-                  autoFocus
-                />
-              </div>
+      {/* FEE COLLECTOR ROLE ASSIGNMENT / UNASSIGNMENT CONFIRMATION MODAL */}
+      <Dialog isOpen={isFeeCollectorModalOpen} onClose={() => !feeCollectorLoading && setIsFeeCollectorModalOpen(false)} hideHeader={true} maxWidth="max-w-md">
+        <div className="space-y-4">
+          <div className="flex items-center space-x-3 text-emerald-600 dark:text-emerald-400">
+            <div className="w-10 h-10 rounded-full bg-emerald-500/10 flex items-center justify-center font-bold text-sm">
+              FC
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-text-primary leading-tight">
+                {feeCollectorAction === 'unassign' ? 'Unassign Fee Collector Role' : 'Assign Fee Collector Role'}
+              </h3>
+              <p className="text-xs text-text-muted">Role Assignment</p>
+            </div>
+          </div>
 
-              <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={handleSendPrincipalOtp}
-                  disabled={principalLoading}
-                  className="text-xs text-primary hover:underline font-medium disabled:opacity-50"
-                >
-                  Resend OTP
-                </button>
-                
-                <div className="flex items-center space-x-2">
-                  <Button 
-                    variant="outline" 
-                    onClick={() => setIsPrincipalModalOpen(false)}
-                    disabled={principalLoading}
-                  >
-                    Cancel
-                  </Button>
-                  <Button 
-                    onClick={handleVerifyAndAssignPrincipal} 
-                    disabled={principalLoading || !principalOtpCode.trim()}
-                    className="bg-amber-600 hover:bg-amber-700 text-white"
-                  >
-                    {principalLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                    {principalAction === 'unassign' ? 'Verify & Unassign' : 'Verify & Assign'}
-                  </Button>
-                </div>
-              </div>
+          {feeCollectorError && (
+            <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs rounded-xl flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>{feeCollectorError}</span>
             </div>
           )}
+
+          <div className="space-y-4">
+            <p className="text-sm text-text-secondary leading-relaxed">
+              {feeCollectorAction === 'unassign' ? (
+                <>Are you sure you want to unassign the Fee Collector role from <strong className="text-text-primary font-semibold">{feeCollectorTeacherTarget?.name}</strong>?</>
+              ) : (
+                <>Are you sure you want to assign the Fee Collector role to <strong className="text-text-primary font-semibold">{feeCollectorTeacherTarget?.name}</strong>?</>
+              )}
+            </p>
+
+            <div className="flex items-center justify-end space-x-3 pt-2">
+              <Button 
+                variant="outline" 
+                onClick={() => setIsFeeCollectorModalOpen(false)}
+                disabled={feeCollectorLoading}
+              >
+                Cancel
+              </Button>
+              <Button 
+                onClick={handleConfirmFeeCollectorRole} 
+                disabled={feeCollectorLoading}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
+              >
+                {feeCollectorLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                    Please wait...
+                  </>
+                ) : (
+                  feeCollectorAction === 'unassign' ? 'Unassign' : 'Assign'
+                )}
+              </Button>
+            </div>
+          </div>
         </div>
       </Dialog>
 

@@ -42,11 +42,10 @@ class LeaveRequestService extends BaseService
             $filters['academic_year_id'] = $workingYear ? (int)$workingYear['id'] : 0;
         }
 
-        $role = $user['role'] ?? '';
+        $role = strtoupper((string)($user['role'] ?? ''));
+        $isPrincipal = $role === 'PRINCIPAL' || $this->schoolAdminService->isPrincipal($user);
 
-        if ($role === 'SUPER_ADMIN') {
-            return $this->repo->findWithDetails($schoolId, $filters);
-        } elseif ($role === 'SCHOOL_ADMIN') {
+        if ($role === 'SUPER_ADMIN' || $role === 'SCHOOL_ADMIN' || $isPrincipal) {
             return $this->repo->findWithDetails($schoolId, $filters);
         } elseif ($role === 'TEACHER') {
             $teacher = $this->resolveTeacher($user);
@@ -182,6 +181,36 @@ class LeaveRequestService extends BaseService
             throw new ForbiddenException('Only teachers, students, or parents can apply for leave.');
         }
 
+        // Validate that no date in from_date to to_date is a Sunday, Holiday, or Present
+        $fromDt = new \DateTime($data['from_date']);
+        $toDt = (new \DateTime($data['to_date']))->modify('+1 day');
+        $checkPeriod = new \DatePeriod($fromDt, new \DateInterval('P1D'), $toDt);
+
+        $disabledData = $this->getDisabledDates($user, ['student_id' => $studentId]);
+        $holidaysSet = array_flip($disabledData['holiday_dates']);
+        $presentsSet = array_flip($disabledData['present_dates']);
+        $holidayNamesMap = $disabledData['holiday_names'] ?? [];
+        $existingLeavesSet = array_flip($disabledData['existing_leave_dates'] ?? []);
+
+        foreach ($checkPeriod as $dt) {
+            $dStr = $dt->format('Y-m-d');
+            $dayOfWeek = (int)$dt->format('N');
+
+            if ($dayOfWeek === 7) {
+                throw new ValidationException(['from_date' => "Leave cannot be applied on Sunday ($dStr)."]);
+            }
+            if (isset($holidaysSet[$dStr])) {
+                $hName = $holidayNamesMap[$dStr] ?? 'Official Holiday';
+                throw new ValidationException(['from_date' => "Leave cannot be applied on official school holiday ($dStr - $hName)."]);
+            }
+            if (isset($presentsSet[$dStr])) {
+                throw new ValidationException(['from_date' => "Leave cannot be applied on $dStr because attendance is already marked as Present."]);
+            }
+            if (isset($existingLeavesSet[$dStr])) {
+                throw new ValidationException(['from_date' => "A leave request is already submitted or approved for $dStr."]);
+            }
+        }
+
         // 5. Create leave request record
         $id = $this->repo->create([
             'school_id' => $schoolId,
@@ -198,17 +227,14 @@ class LeaveRequestService extends BaseService
             'created_by' => (int)$user['id']
         ]);
 
-        // 6. Notify School Admins
+        // 6. Notify ONLY Principals (no web or mobile notification for School Admin)
         $applicantName = $role === 'TEACHER' ? $teacher['name'] : ($this->getStudentName($pdo, $studentId) ?? 'Student');
-        $this->createNotification(
-            $pdo,
-            $schoolId,
-            'SCHOOL_ADMIN',
-            'New Leave Request',
-            "Leave request submitted by $applicantName ($applicantRole)",
-            '/school-admin/leave-requests',
-            'LEAVE_REQUEST_SUBMITTED'
-        );
+        $notifTitle = 'New Leave Request';
+        $notifMsg = "Leave request submitted by $applicantName ($applicantRole)";
+        $notifLink = '/school-admin/leave-requests';
+        $eventKey = 'LEAVE_REQUEST_SUBMITTED';
+
+        $this->notifyPrincipals($pdo, $schoolId, $notifTitle, $notifMsg, $notifLink, $eventKey);
 
         $this->log('Leave request applied', ['id' => $id, 'role' => $applicantRole, 'school_id' => $schoolId]);
 
@@ -323,6 +349,10 @@ class LeaveRequestService extends BaseService
                 $eventKey = 'LEAVE_REJECTED';
             }
 
+            $targetStudentId = (($leave['applicant_role'] ?? '') === 'STUDENT' && !empty($leave['student_id']))
+                ? (int)$leave['student_id']
+                : null;
+
             $recipients = $this->resolveRecipientsForLeaveRequest($pdo, $leave);
             if (!empty($recipients)) {
                 $dispatcher = new PushDispatcher($pdo, new \App\Shared\Notifications\FcmClient($pdo));
@@ -333,12 +363,12 @@ class LeaveRequestService extends BaseService
                         ? '/teacher/leaves' 
                         : (($recRole === 'STUDENT') ? '/student/leaves' : '/parent/leaves');
 
-                    $dispatcher->toUser($schoolId, $recUserId, $recRole, $eventKey, $title, $message, $link);
+                    $dispatcher->toUser($schoolId, $recUserId, $recRole, $eventKey, $title, $message, $link, $targetStudentId);
                 }
             } else {
                 $applicantUserRole = $leave['applicant_role'] === 'TEACHER' ? 'TEACHER' : 'PARENT';
                 $link = $leave['applicant_role'] === 'TEACHER' ? '/teacher/leaves' : '/parent/leaves';
-                $this->createNotification($pdo, $schoolId, $applicantUserRole, $title, $message, $link, $eventKey);
+                $this->createNotification($pdo, $schoolId, $applicantUserRole, $title, $message, $link, $eventKey, $targetStudentId);
             }
 
             $this->commit($pdo);
@@ -387,19 +417,21 @@ class LeaveRequestService extends BaseService
                 'updated_at' => date('Y-m-d H:i:s')
             ]);
 
-            // If creator cancelled, notify admin. If admin cancelled, notify creator.
+            // If creator cancelled, notify ONLY Principals. If admin cancelled, notify creator.
             if ($isCreator) {
-                $this->createNotification(
+                $this->notifyPrincipals(
                     $pdo,
                     $schoolId,
-                    'SCHOOL_ADMIN',
                     'Leave Request Cancelled',
-                    "A leave request was cancelled by the applicant.",
+                    'A leave request was cancelled by the applicant.',
                     '/school-admin/leave-requests',
                     'LEAVE_CANCELLED_BY_APPLICANT'
                 );
             } else {
                 $applicantUserRole = $leave['applicant_role'] === 'TEACHER' ? 'TEACHER' : 'PARENT';
+                $targetStudentId = (($leave['applicant_role'] ?? '') === 'STUDENT' && !empty($leave['student_id']))
+                    ? (int)$leave['student_id']
+                    : null;
                 $this->createNotification(
                     $pdo,
                     $schoolId,
@@ -407,7 +439,8 @@ class LeaveRequestService extends BaseService
                     "Leave Request Cancelled by Admin",
                     "Your leave request has been cancelled by an administrator.",
                     $leave['applicant_role'] === 'TEACHER' ? '/teacher/leaves' : '/parent/leaves',
-                    'LEAVE_CANCELLED_BY_ADMIN'
+                    'LEAVE_CANCELLED_BY_ADMIN',
+                    $targetStudentId
                 );
             }
 
@@ -428,28 +461,51 @@ class LeaveRequestService extends BaseService
     {
         $schoolId = (int)($user['school_id'] ?? 0);
         $pdo = $this->repo->getPdo();
+        $userId = (int)($user['id'] ?? 0);
+        $phone = trim((string)($user['phone'] ?? ''));
+        $email = trim((string)($user['email'] ?? ''));
 
-        // 1. Direct ID match check
-        $stmt = $pdo->prepare("SELECT * FROM staff WHERE id = :id AND school_id = :sid LIMIT 1");
-        $stmt->execute([':id' => $user['id'], ':sid' => $schoolId]);
-        $staff = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($staff) {
-            return $staff;
+        if ($userId > 0 && ($phone === '' || $email === '')) {
+            $stmtU = $pdo->prepare("SELECT phone, email FROM users WHERE id = :id LIMIT 1");
+            $stmtU->execute([':id' => $userId]);
+            $uRow = $stmtU->fetch(PDO::FETCH_ASSOC);
+            if ($uRow) {
+                if ($phone === '') $phone = trim((string)($uRow['phone'] ?? ''));
+                if ($email === '') $email = trim((string)($uRow['email'] ?? ''));
+            }
         }
 
-        // 2. Email or Phone match
-        if (!empty($user['phone'])) {
-            $stmt = $pdo->prepare("SELECT * FROM staff WHERE phone = :phone AND school_id = :sid LIMIT 1");
-            $stmt->execute([':phone' => $user['phone'], ':sid' => $schoolId]);
+        // 1. Direct ID match check
+        if ($userId > 0) {
+            $stmt = $pdo->prepare("SELECT * FROM staff WHERE id = :id AND school_id = :sid LIMIT 1");
+            $stmt->execute([':id' => $userId, ':sid' => $schoolId]);
             $staff = $stmt->fetch(PDO::FETCH_ASSOC);
             if ($staff) {
                 return $staff;
             }
         }
 
-        if (!empty($user['email'])) {
-            $stmt = $pdo->prepare("SELECT * FROM staff WHERE email = :email AND school_id = :sid LIMIT 1");
-            $stmt->execute([':email' => $user['email'], ':sid' => $schoolId]);
+        // 2. Email or Phone match (including clean phone / last 10 digits)
+        $cleanPhone = preg_replace('/\D/', '', $phone);
+        $last10 = strlen($cleanPhone) >= 10 ? substr($cleanPhone, -10) : $cleanPhone;
+
+        if ($last10 !== '') {
+            $stmt = $pdo->prepare("
+                SELECT * FROM staff 
+                WHERE school_id = :sid 
+                  AND (phone = :phone OR RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) = :last10)
+                ORDER BY id DESC LIMIT 1
+            ");
+            $stmt->execute([':sid' => $schoolId, ':phone' => $phone, ':last10' => $last10]);
+            $staff = $stmt->fetch(PDO::FETCH_ASSOC);
+            if ($staff) {
+                return $staff;
+            }
+        }
+
+        if ($email !== '') {
+            $stmt = $pdo->prepare("SELECT * FROM staff WHERE school_id = :sid AND LOWER(email) = LOWER(:email) ORDER BY id DESC LIMIT 1");
+            $stmt->execute([':sid' => $schoolId, ':email' => $email]);
             $staff = $stmt->fetch(PDO::FETCH_ASSOC);
             if ($staff) {
                 return $staff;
@@ -458,12 +514,12 @@ class LeaveRequestService extends BaseService
 
         // Return a virtual staff record fallback if no staff table row exists yet
         return [
-            'id'        => (int)$user['id'],
+            'id'        => $userId,
             'school_id' => $schoolId,
             'name'      => $user['name'] ?? 'Teacher User',
-            'phone'     => $user['phone'] ?? '',
-            'email'     => $user['email'] ?? '',
-            'role'      => 'Teacher'
+            'phone'     => $phone,
+            'email'     => $email,
+            'role'      => 'Teacher',
         ];
     }
 
@@ -484,28 +540,34 @@ class LeaveRequestService extends BaseService
             }
         }
 
-        if (empty($phone) || strlen($phone) < 10) {
+        $digits = preg_replace('/[^0-9]/', '', $phone);
+        $phone10 = strlen($digits) >= 10 ? substr($digits, -10) : '';
+
+        if (empty($phone) || (strlen($phone) < 10 && $phone10 === '')) {
             if (!empty($email)) {
                 $stmt = $pdo->prepare("
                     SELECT s.*, 
                            c.name AS class_name, 
                            c.section AS section_name,
                            ay.name AS academic_year_name,
-                           ay.is_current AS is_current_academic_year
+                           ay.status AS academic_year_status,
+                           (CASE WHEN UPPER(COALESCE(ay.status, '')) = 'ACTIVE' OR ay.is_current = 1 OR s.academic_year_id IS NULL THEN 1 ELSE 0 END) AS is_current_academic_year
                     FROM students s
                     LEFT JOIN classes c ON s.class_id = c.id
                     LEFT JOIN academic_years ay ON s.academic_year_id = ay.id
                     WHERE s.school_id = :sid
                       AND (s.status IS NULL OR UPPER(s.status) = 'ACTIVE')
                       AND s.exit_date IS NULL
-                      AND LOWER(s.email) = LOWER(:email)
-                    ORDER BY (CASE WHEN ay.status = 'ACTIVE' THEN 2 WHEN ay.is_current = 1 THEN 1 ELSE 0 END) DESC, s.id DESC
+                      AND (LOWER(COALESCE(s.email, '')) = LOWER(:email1) OR LOWER(COALESCE(s.student_email, '')) = LOWER(:email2))
+                    ORDER BY (CASE WHEN UPPER(COALESCE(ay.status, '')) = 'ACTIVE' THEN 2 WHEN ay.is_current = 1 THEN 1 ELSE 0 END) DESC, s.id DESC
                 ");
-                $stmt->execute([':sid' => $schoolId, ':email' => $email]);
+                $stmt->execute([':sid' => $schoolId, ':email1' => $email, ':email2' => $email]);
                 $raw = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
                 $filtered = [];
                 $seen = [];
                 foreach ($raw as $st) {
+                    $st['id'] = (int)$st['id'];
+                    $st['is_current_academic_year'] = (int)($st['is_current_academic_year'] ?? 0);
                     $identity = !empty($st['admission_no']) ? 'ADM_' . $st['admission_no'] : 'NAME_' . mb_strtolower(trim($st['name'] ?? ''));
                     if (!isset($seen[$identity])) {
                         $seen[$identity] = true;
@@ -517,40 +579,62 @@ class LeaveRequestService extends BaseService
             return [];
         }
 
+        $phoneSql = "
+            (s.parent_phone = :p1 AND s.parent_phone IS NOT NULL AND s.parent_phone != '') OR
+            (s.father_phone = :p2 AND s.father_phone IS NOT NULL AND s.father_phone != '') OR
+            (s.mother_phone = :p3 AND s.mother_phone IS NOT NULL AND s.mother_phone != '') OR
+            (s.guardian_phone = :p4 AND s.guardian_phone IS NOT NULL AND s.guardian_phone != '') OR
+            (s.student_mobile = :p5 AND s.student_mobile IS NOT NULL AND s.student_mobile != '')
+        ";
+        $params = [
+            ':sid' => $schoolId,
+            ':p1'  => $phone,
+            ':p2'  => $phone,
+            ':p3'  => $phone,
+            ':p4'  => $phone,
+            ':p5'  => $phone,
+        ];
+        if (strlen($phone10) === 10) {
+            $phoneSql .= "
+                OR (s.parent_phone IS NOT NULL AND s.parent_phone != '' AND RIGHT(TRIM(s.parent_phone), 10) = :q1)
+                OR (s.father_phone IS NOT NULL AND s.father_phone != '' AND RIGHT(TRIM(s.father_phone), 10) = :q2)
+                OR (s.mother_phone IS NOT NULL AND s.mother_phone != '' AND RIGHT(TRIM(s.mother_phone), 10) = :q3)
+                OR (s.guardian_phone IS NOT NULL AND s.guardian_phone != '' AND RIGHT(TRIM(s.guardian_phone), 10) = :q4)
+                OR (s.student_mobile IS NOT NULL AND s.student_mobile != '' AND RIGHT(TRIM(s.student_mobile), 10) = :q5)
+            ";
+            $params[':q1'] = $phone10;
+            $params[':q2'] = $phone10;
+            $params[':q3'] = $phone10;
+            $params[':q4'] = $phone10;
+            $params[':q5'] = $phone10;
+        }
+
         $stmt = $pdo->prepare("
             SELECT s.*, 
                    c.name AS class_name, 
                    c.section AS section_name,
                    ay.name AS academic_year_name,
-                   ay.is_current AS is_current_academic_year
+                   ay.status AS academic_year_status,
+                   (CASE WHEN UPPER(COALESCE(ay.status, '')) = 'ACTIVE' OR ay.is_current = 1 OR s.academic_year_id IS NULL THEN 1 ELSE 0 END) AS is_current_academic_year
             FROM students s
             LEFT JOIN classes c ON s.class_id = c.id
             LEFT JOIN academic_years ay ON s.academic_year_id = ay.id
             WHERE s.school_id = :sid
               AND (s.status IS NULL OR UPPER(s.status) = 'ACTIVE')
               AND s.exit_date IS NULL
-              AND (
-                (s.parent_phone = :p1 AND s.parent_phone IS NOT NULL AND s.parent_phone != '') OR
-                (s.father_phone = :p2 AND s.father_phone IS NOT NULL AND s.father_phone != '') OR
-                (s.guardian_phone = :p3 AND s.guardian_phone IS NOT NULL AND s.guardian_phone != '') OR
-                (s.student_mobile = :p4 AND s.student_mobile IS NOT NULL AND s.student_mobile != '')
-              )
-            ORDER BY (CASE WHEN ay.status = 'ACTIVE' THEN 2 WHEN ay.is_current = 1 THEN 1 ELSE 0 END) DESC, s.id DESC
+              AND ($phoneSql)
+            ORDER BY (CASE WHEN UPPER(COALESCE(ay.status, '')) = 'ACTIVE' THEN 2 WHEN ay.is_current = 1 THEN 1 ELSE 0 END) DESC, s.id DESC
         ");
 
-        $stmt->execute([
-            ':sid' => $schoolId,
-            ':p1'  => $phone,
-            ':p2'  => $phone,
-            ':p3'  => $phone,
-            ':p4'  => $phone
-        ]);
+        $stmt->execute($params);
 
         $rawStudents = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
         $filtered = [];
         $seenIdentityMap = [];
         foreach ($rawStudents as $st) {
+            $st['id'] = (int)$st['id'];
+            $st['is_current_academic_year'] = (int)($st['is_current_academic_year'] ?? 0);
             $identity = !empty($st['admission_no']) ? 'ADM_' . $st['admission_no'] : 'NAME_' . mb_strtolower(trim($st['name'] ?? ''));
             if (!isset($seenIdentityMap[$identity])) {
                 $seenIdentityMap[$identity] = true;
@@ -611,25 +695,51 @@ class LeaveRequestService extends BaseService
     {
         $recipients = [];
         $addedUserIds = [];
+        $addedPhones = [];
+
+        $normalizePhone = static function (?string $raw): string {
+            $digits = preg_replace('/[^0-9]/', '', (string)$raw);
+            return strlen($digits) >= 10 ? substr($digits, -10) : $digits;
+        };
+
+        $addRecipient = static function (array $row) use (&$recipients, &$addedUserIds, &$addedPhones, $normalizePhone): void {
+            $uid = (int)($row['id'] ?? 0);
+            if ($uid <= 0 || isset($addedUserIds[$uid])) {
+                return;
+            }
+            $normPhone = $normalizePhone($row['phone'] ?? '');
+            if ($normPhone !== '' && isset($addedPhones[$normPhone])) {
+                return;
+            }
+            $addedUserIds[$uid] = true;
+            if ($normPhone !== '') {
+                $addedPhones[$normPhone] = true;
+            }
+            $recipients[] = [
+                'user_id' => $uid,
+                'role' => strtoupper((string)($row['role'] ?? '')),
+            ];
+        };
 
         $schoolId = (int)($leave['school_id'] ?? 0);
         $createdBy = (int)($leave['created_by'] ?? 0);
 
-        // 1. Creator user
+        // 1. Primary recipient: the exact user account that submitted the leave request
         if ($createdBy > 0) {
-            $stmt = $pdo->prepare("SELECT id, role FROM users WHERE id = :id AND school_id = :sid LIMIT 1");
+            $stmt = $pdo->prepare("
+                SELECT id, role, phone FROM users
+                WHERE id = :id AND school_id = :sid AND (status IS NULL OR UPPER(status) = 'ACTIVE')
+                LIMIT 1
+            ");
             $stmt->execute([':id' => $createdBy, ':sid' => $schoolId]);
             $creator = $stmt->fetch(PDO::FETCH_ASSOC);
             if ($creator) {
-                $recipients[] = [
-                    'user_id' => (int)$creator['id'],
-                    'role' => $creator['role']
-                ];
-                $addedUserIds[(int)$creator['id']] = true;
+                $addRecipient($creator);
+                return $recipients;
             }
         }
 
-        // 2. If TEACHER leave request, also match staff details to user
+        // 2. Fallback for TEACHER leave request if creator account is unavailable
         if (($leave['applicant_role'] ?? '') === 'TEACHER' && !empty($leave['teacher_id'])) {
             $stmtStaff = $pdo->prepare("SELECT phone, email FROM staff WHERE id = :id LIMIT 1");
             $stmtStaff->execute([':id' => (int)$leave['teacher_id']]);
@@ -648,29 +758,22 @@ class LeaveRequestService extends BaseService
                         $conds[] = "email = :email";
                         $params[':email'] = $email;
                     }
-                    $sql = "SELECT id, role FROM users WHERE school_id = :sid AND UPPER(role) = 'TEACHER' AND (" . implode(' OR ', $conds) . ")";
+                    $sql = "SELECT id, role, phone FROM users WHERE school_id = :sid AND (status IS NULL OR UPPER(status) = 'ACTIVE') AND UPPER(role) = 'TEACHER' AND (" . implode(' OR ', $conds) . ") LIMIT 1";
                     $stmtUser = $pdo->prepare($sql);
                     $stmtUser->execute($params);
-                    $teachers = $stmtUser->fetchAll(PDO::FETCH_ASSOC);
-                    foreach ($teachers as $t) {
-                        $tId = (int)$t['id'];
-                        if (!isset($addedUserIds[$tId])) {
-                            $recipients[] = [
-                                'user_id' => $tId,
-                                'role' => $t['role']
-                            ];
-                            $addedUserIds[$tId] = true;
-                        }
+                    $teacher = $stmtUser->fetch(PDO::FETCH_ASSOC);
+                    if ($teacher) {
+                        $addRecipient($teacher);
                     }
                 }
             }
         }
 
-        // 3. If STUDENT leave request, resolve specific student & parent user accounts ONLY
+        // 3. Fallback for STUDENT leave request if creator account is unavailable
         if (($leave['applicant_role'] ?? '') === 'STUDENT' && !empty($leave['student_id'])) {
             $studentId = (int)$leave['student_id'];
             $stmtSt = $pdo->prepare("
-                SELECT id, student_mobile, parent_phone, father_phone, guardian_phone, email, student_email 
+                SELECT id, student_mobile, parent_phone, father_phone, mother_phone, guardian_phone, email, student_email 
                 FROM students 
                 WHERE id = :id LIMIT 1
             ");
@@ -680,6 +783,7 @@ class LeaveRequestService extends BaseService
                 $parentPhones = array_values(array_filter(array_map('trim', [
                     $st['parent_phone'] ?? '',
                     $st['father_phone'] ?? '',
+                    $st['mother_phone'] ?? '',
                     $st['guardian_phone'] ?? ''
                 ])));
                 $studentPhones = array_values(array_filter(array_map('trim', [
@@ -690,7 +794,7 @@ class LeaveRequestService extends BaseService
                     $st['email'] ?? ''
                 ])));
 
-                // A. Match PARENT user accounts
+                // A. Match PARENT user account first
                 if (!empty($parentPhones) || !empty($studentEmails)) {
                     $pConds = [];
                     $pParams = [':sid' => $schoolId];
@@ -714,24 +818,17 @@ class LeaveRequestService extends BaseService
                         $pConds[] = "(" . implode(' OR ', $ePlaceholders) . ")";
                     }
 
-                    $sqlParent = "SELECT id, role FROM users WHERE school_id = :sid AND UPPER(role) = 'PARENT' AND (" . implode(' OR ', $pConds) . ")";
+                    $sqlParent = "SELECT id, role, phone FROM users WHERE school_id = :sid AND (status IS NULL OR UPPER(status) = 'ACTIVE') AND UPPER(role) = 'PARENT' AND (" . implode(' OR ', $pConds) . ") ORDER BY id ASC LIMIT 1";
                     $stmtP = $pdo->prepare($sqlParent);
                     $stmtP->execute($pParams);
-                    $parents = $stmtP->fetchAll(PDO::FETCH_ASSOC);
-                    foreach ($parents as $p) {
-                        $pId = (int)$p['id'];
-                        if (!isset($addedUserIds[$pId])) {
-                            $recipients[] = [
-                                'user_id' => $pId,
-                                'role' => $p['role']
-                            ];
-                            $addedUserIds[$pId] = true;
-                        }
+                    $parent = $stmtP->fetch(PDO::FETCH_ASSOC);
+                    if ($parent) {
+                        $addRecipient($parent);
                     }
                 }
 
-                // B. Match STUDENT user account ONLY if student_mobile or student_email matches specifically for THIS student
-                if (!empty($studentPhones) || !empty($studentEmails)) {
+                // B. Match STUDENT user account only if no parent recipient was resolved
+                if (empty($recipients) && (!empty($studentPhones) || !empty($studentEmails))) {
                     $sConds = [];
                     $sParams = [':sid' => $schoolId];
 
@@ -754,19 +851,12 @@ class LeaveRequestService extends BaseService
                         $sConds[] = "(" . implode(' OR ', $sePlaceholders) . ")";
                     }
 
-                    $sqlStudent = "SELECT id, role FROM users WHERE school_id = :sid AND UPPER(role) = 'STUDENT' AND (" . implode(' OR ', $sConds) . ")";
+                    $sqlStudent = "SELECT id, role, phone FROM users WHERE school_id = :sid AND (status IS NULL OR UPPER(status) = 'ACTIVE') AND UPPER(role) = 'STUDENT' AND (" . implode(' OR ', $sConds) . ") ORDER BY id ASC LIMIT 1";
                     $stmtS = $pdo->prepare($sqlStudent);
                     $stmtS->execute($sParams);
-                    $students = $stmtS->fetchAll(PDO::FETCH_ASSOC);
-                    foreach ($students as $s) {
-                        $sId = (int)$s['id'];
-                        if (!isset($addedUserIds[$sId])) {
-                            $recipients[] = [
-                                'user_id' => $sId,
-                                'role' => $s['role']
-                            ];
-                            $addedUserIds[$sId] = true;
-                        }
+                    $student = $stmtS->fetch(PDO::FETCH_ASSOC);
+                    if ($student) {
+                        $addRecipient($student);
                     }
                 }
             }
@@ -775,15 +865,82 @@ class LeaveRequestService extends BaseService
         return $recipients;
     }
 
-    private function createNotification(PDO $pdo, int $schoolId, string $role, string $title, string $message, ?string $link = null, ?string $eventKey = null): void
+    private function notifyPrincipals(PDO $pdo, int $schoolId, string $title, string $message, string $link, string $eventKey): void
+    {
+        try {
+            $stmtPrincipals = $pdo->prepare("
+                SELECT DISTINCT u.id, u.role
+                FROM users u
+                LEFT JOIN staff st ON (
+                    u.school_id = st.school_id
+                    AND (
+                        (u.phone IS NOT NULL AND u.phone != '' AND u.phone = st.phone)
+                        OR (
+                            u.phone IS NOT NULL AND st.phone IS NOT NULL
+                            AND LENGTH(REGEXP_REPLACE(u.phone, '[^0-9]', '')) >= 10
+                            AND RIGHT(REGEXP_REPLACE(u.phone, '[^0-9]', ''), 10) = RIGHT(REGEXP_REPLACE(st.phone, '[^0-9]', ''), 10)
+                        )
+                    )
+                )
+                WHERE u.school_id = :sid
+                  AND (u.status IS NULL OR UPPER(u.status) = 'ACTIVE')
+                  AND UPPER(COALESCE(u.role, '')) != 'SCHOOL_ADMIN'
+                  AND (
+                      UPPER(COALESCE(u.role, '')) = 'PRINCIPAL'
+                      OR (
+                          (st.status IS NULL OR UPPER(st.status) = 'ACTIVE')
+                          AND (
+                              UPPER(COALESCE(st.role, '')) = 'PRINCIPAL'
+                              OR COALESCE(st.is_principal, 0) = 1
+                          )
+                      )
+                  )
+            ");
+            $stmtPrincipals->execute([':sid' => $schoolId]);
+            $principals = $stmtPrincipals->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $notifiedUserIds = [];
+            $category = NotificationCatalog::categoryFor($eventKey);
+            foreach ($principals as $pr) {
+                $pUid = (int)$pr['id'];
+                if ($pUid <= 0 || isset($notifiedUserIds[$pUid])) {
+                    continue;
+                }
+                $notifiedUserIds[$pUid] = true;
+                $pRole = strtoupper($pr['role'] ?? 'TEACHER');
+
+                $stmtNotif = $pdo->prepare("
+                    INSERT INTO dashboard_notifications (school_id, user_role, user_id, title, message, link, category, event_key, is_read)
+                    VALUES (:school_id, :user_role, :user_id, :title, :message, :link, :category, :event_key, 0)
+                ");
+                $stmtNotif->execute([
+                    ':school_id' => $schoolId,
+                    ':user_role' => $pRole,
+                    ':user_id' => $pUid,
+                    ':title' => $title,
+                    ':message' => $message,
+                    ':link' => $link,
+                    ':category' => $category,
+                    ':event_key' => $eventKey,
+                ]);
+
+                PushDispatcher::pushOnly($pdo, $schoolId, $pRole, $pUid, $eventKey, $title, $message, $link);
+            }
+        } catch (\Throwable $e) {
+            error_log('[leave] Failed to notify principals: ' . $e->getMessage());
+        }
+    }
+
+    private function createNotification(PDO $pdo, int $schoolId, string $role, string $title, string $message, ?string $link = null, ?string $eventKey = null, ?int $studentId = null): void
     {
         $stmt = $pdo->prepare("
-            INSERT INTO dashboard_notifications (school_id, user_role, title, message, link, category, event_key, is_read)
-            VALUES (:school_id, :user_role, :title, :message, :link, :category, :event_key, 0)
+            INSERT INTO dashboard_notifications (school_id, user_role, student_id, title, message, link, category, event_key, is_read)
+            VALUES (:school_id, :user_role, :student_id, :title, :message, :link, :category, :event_key, 0)
         ");
         $stmt->execute([
             ':school_id' => $schoolId,
             ':user_role' => $role,
+            ':student_id' => $studentId,
             ':title' => $title,
             ':message' => $message,
             ':link' => $link,
@@ -791,8 +948,150 @@ class LeaveRequestService extends BaseService
             ':event_key' => $eventKey,
         ]);
 
-        if ($eventKey !== null) {
+        if ($eventKey !== null && $role !== 'SCHOOL_ADMIN') {
             PushDispatcher::pushOnly($pdo, $schoolId, $role, null, $eventKey, $title, $message, $link);
         }
+    }
+
+    public function getDisabledDates(array $user, array $params = []): array
+    {
+        $schoolId = (int)($user['school_id'] ?? 0);
+        $pdo = $this->repo->getPdo();
+        $role = strtoupper($user['role'] ?? '');
+
+        // 1. Fetch official holidays
+        $stmtHol = $pdo->prepare("SELECT date, name FROM holidays WHERE school_id = :sid");
+        $stmtHol->execute([':sid' => $schoolId]);
+        $holidays = $stmtHol->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $holidayDates = [];
+        $holidayNames = [];
+        foreach ($holidays as $h) {
+            $d = $h['date'] ?? null;
+            $name = $h['name'] ?? 'Official Holiday';
+            if (!empty($d)) {
+                $holidayDates[] = $d;
+                $holidayNames[$d] = $name;
+            }
+        }
+        $holidayDates = array_values(array_unique($holidayDates));
+
+        // 2. Fetch Present dates and existing leave dates
+        $presentDates = [];
+        $existingLeaveDates = [];
+
+        if ($role === 'TEACHER') {
+            $teacher = $this->resolveTeacher($user);
+            $staffId = (int)($teacher['id'] ?? 0);
+            $uid = (int)($user['id'] ?? 0);
+
+            // Collect all possible identifier IDs for this teacher
+            $staffIds = array_filter([$staffId, $uid]);
+            $phone = trim((string)($user['phone'] ?? $teacher['phone'] ?? ''));
+            $cleanPhone = preg_replace('/\D/', '', $phone);
+            $last10 = strlen($cleanPhone) >= 10 ? substr($cleanPhone, -10) : $cleanPhone;
+            if ($last10 !== '') {
+                $stmtMore = $pdo->prepare("
+                    SELECT id FROM staff 
+                    WHERE school_id = :sid 
+                      AND (phone = :rawPhone OR RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) = :last10)
+                ");
+                $stmtMore->execute([':sid' => $schoolId, ':rawPhone' => $phone, ':last10' => $last10]);
+                $more = $stmtMore->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                foreach ($more as $mid) {
+                    $staffIds[] = (int)$mid;
+                }
+            }
+            $staffIds = array_values(array_unique(array_filter($staffIds)));
+            $inStaff = !empty($staffIds) ? implode(',', $staffIds) : '0';
+
+            // Present dates in teacher_attendance
+            $stmtPres = $pdo->prepare("
+                SELECT DISTINCT date FROM teacher_attendance 
+                WHERE school_id = :sid 
+                  AND (staff_id IN ({$inStaff}) OR (user_id IS NOT NULL AND user_id IN ({$inStaff})))
+                  AND UPPER(status) = 'PRESENT'
+            ");
+            $stmtPres->execute([':sid' => $schoolId]);
+            $presentDates = $stmtPres->fetchAll(PDO::FETCH_COLUMN) ?: [];
+
+            // Existing pending/approved leave requests
+            $stmtLeaves = $pdo->prepare("
+                SELECT `from_date`, `to_date` FROM `leave_requests` 
+                WHERE school_id = :sid 
+                  AND (teacher_id IN ({$inStaff}) OR created_by IN ({$inStaff})) 
+                  AND status IN ('PENDING', 'APPROVED')
+            ");
+            $stmtLeaves->execute([':sid' => $schoolId]);
+            $leaves = $stmtLeaves->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            foreach ($leaves as $lv) {
+                $s = $lv['from_date'];
+                $e = $lv['to_date'];
+                if ($s && $e) {
+                    try {
+                        $startDt = new \DateTime($s);
+                        $endDt = (new \DateTime($e))->modify('+1 day');
+                        foreach (new \DatePeriod($startDt, new \DateInterval('P1D'), $endDt) as $dt) {
+                            $existingLeaveDates[] = $dt->format('Y-m-d');
+                        }
+                    } catch (\Exception $ex) {
+                        $existingLeaveDates[] = $s;
+                    }
+                }
+            }
+        } elseif ($role === 'PARENT' || $role === 'STUDENT') {
+            $students = $this->resolveStudentsForUser($user);
+            $studentId = null;
+            if (!empty($params['student_id'])) {
+                $studentId = (int)$params['student_id'];
+            } elseif (!empty($students)) {
+                $studentId = (int)$students[0]['id'];
+            }
+
+            if ($studentId > 0) {
+                // Present dates in student attendance
+                $stmtPres = $pdo->prepare("
+                    SELECT DISTINCT date FROM attendance 
+                    WHERE school_id = :sid AND student_id = :st_id AND UPPER(status) = 'PRESENT'
+                ");
+                $stmtPres->execute([':sid' => $schoolId, ':st_id' => $studentId]);
+                $presentDates = $stmtPres->fetchAll(PDO::FETCH_COLUMN) ?: [];
+
+                // Existing pending/approved leave requests
+                $stmtLeaves = $pdo->prepare("
+                    SELECT `from_date`, `to_date` FROM `leave_requests` 
+                    WHERE school_id = :sid AND student_id = :st_id AND status IN ('PENDING', 'APPROVED')
+                ");
+                $stmtLeaves->execute([':sid' => $schoolId, ':st_id' => $studentId]);
+                $leaves = $stmtLeaves->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                foreach ($leaves as $lv) {
+                    $s = $lv['from_date'];
+                    $e = $lv['to_date'];
+                    if ($s && $e) {
+                        try {
+                            $startDt = new \DateTime($s);
+                            $endDt = (new \DateTime($e))->modify('+1 day');
+                            foreach (new \DatePeriod($startDt, new \DateInterval('P1D'), $endDt) as $dt) {
+                                $existingLeaveDates[] = $dt->format('Y-m-d');
+                            }
+                        } catch (\Exception $ex) {
+                            $existingLeaveDates[] = $s;
+                        }
+                    }
+                }
+            }
+        }
+
+        $presentDates = array_values(array_unique($presentDates));
+        $existingLeaveDates = array_values(array_unique($existingLeaveDates));
+        $disabledDates = array_values(array_unique(array_merge($presentDates, $holidayDates, $existingLeaveDates)));
+
+        return [
+            'present_dates' => $presentDates,
+            'holiday_dates' => $holidayDates,
+            'holiday_names' => $holidayNames,
+            'existing_leave_dates' => $existingLeaveDates,
+            'disabled_dates' => $disabledDates,
+        ];
     }
 }

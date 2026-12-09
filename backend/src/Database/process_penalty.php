@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 require __DIR__ . '/../../vendor/autoload.php';
 
+// CLI scripts don't go through App::create(), so match the app's timezone here;
+// otherwise date() uses the server default (often UTC) and day/time checks drift.
+date_default_timezone_set('Asia/Kolkata');
+
 // 1. Load .env file from api root (two levels up from this file)
 $envFile = __DIR__ . '/../../.env';
 if (file_exists($envFile)) {
@@ -221,12 +225,13 @@ foreach ($queue as $row) {
                     
                     if ($studentUserId !== false) {
                         $stmtNotif = $pdo->prepare("
-                            INSERT INTO dashboard_notifications (school_id, user_role, user_id, title, message, is_read)
-                            VALUES (:sid, 'STUDENT', :uid, 'Late Payment Penalty Added', :msg, 0)
+                            INSERT INTO dashboard_notifications (school_id, user_role, user_id, student_id, title, message, link, category, event_key, is_read)
+                            VALUES (:sid, 'STUDENT', :uid, :stid, 'Late Payment Penalty Added', :msg, '/student/fees', 'FEES', 'FEE_PENALTY_APPLIED', 0)
                         ");
                         $stmtNotif->execute([
                             ':sid' => $schoolId,
                             ':uid' => (int)$studentUserId,
+                            ':stid' => $studentId,
                             ':msg' => "A Late Payment Penalty of ₹" . number_format($penalty, 2) . " has been added to your account because outstanding fees were pending after Academic Year Migration."
                         ]);
                     }
@@ -242,12 +247,13 @@ foreach ($queue as $row) {
                     
                     if ($parentUserId !== false) {
                         $stmtNotif = $pdo->prepare("
-                            INSERT INTO dashboard_notifications (school_id, user_role, user_id, title, message, is_read)
-                            VALUES (:sid, 'PARENT', :uid, 'Late Payment Penalty Added', :msg, 0)
+                            INSERT INTO dashboard_notifications (school_id, user_role, user_id, student_id, title, message, link, category, event_key, is_read)
+                            VALUES (:sid, 'PARENT', :uid, :stid, 'Late Payment Penalty Added', :msg, '/student/fees', 'FEES', 'FEE_PENALTY_APPLIED', 0)
                         ");
                         $stmtNotif->execute([
                             ':sid' => $schoolId,
                             ':uid' => (int)$parentUserId,
+                            ':stid' => $studentId,
                             ':msg' => "A Late Payment Penalty of ₹" . number_format($penalty, 2) . " has been added to your account because outstanding fees were pending after Academic Year Migration."
                         ]);
                     }

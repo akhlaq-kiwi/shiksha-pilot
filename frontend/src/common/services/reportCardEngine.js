@@ -95,7 +95,10 @@ export function compileReportCardData(card = {}, schoolProfile = {}, currentYear
     phone: schoolProfile?.phone || card.school?.phone || '',
     email: schoolProfile?.email || card.school?.email || '',
     website: schoolProfile?.website || card.school?.website || '',
-    principal_signature_path: schoolProfile?.principal_signature_path || card.school?.principal_signature_path || null
+    principal_signature_path: 'principal_signature' in card
+      ? (card.principal_signature || null)
+      : (card.principal_signature_path || schoolProfile?.principal_signature_path || card.school?.principal_signature_path || null),
+    class_teacher_signature: card.class_teacher_signature || card.class_teacher_signature_path || null
   };
 
   const academic_year = {
@@ -225,6 +228,10 @@ export function compileReportCardData(card = {}, schoolProfile = {}, currentYear
     class_rank: card.class_rank || '1st',
     section_rank: card.section_rank || '1st',
     teacher_remark: teacherRemark,
+    class_teacher_signature: card.class_teacher_signature || card.class_teacher_signature_path || null,
+    principal_signature: 'principal_signature' in card
+      ? (card.principal_signature || null)
+      : (card.principal_signature_path || school.principal_signature_path || null),
     is_final_session_report: false
   };
 }
@@ -263,7 +270,10 @@ export function compileFinalSessionReportCardData(examCards = [], weightagePolic
     phone: schoolProfile?.phone || schoolProfile?.contact_no || '',
     email: schoolProfile?.email || '',
     website: schoolProfile?.website || '',
-    principal_signature_path: schoolProfile?.principal_signature_path || null
+    principal_signature_path: 'principal_signature' in baseCard
+      ? (baseCard.principal_signature || null)
+      : (baseCard.principal_signature_path || schoolProfile?.principal_signature_path || null),
+    class_teacher_signature: baseCard.class_teacher_signature || baseCard.class_teacher_signature_path || null
   };
 
   const academic_year = {
@@ -409,6 +419,8 @@ export function compileFinalSessionReportCardData(examCards = [], weightagePolic
     student,
     school,
     academic_year,
+    class_teacher_signature: baseCard.class_teacher_signature || baseCard.class_teacher_signature_path || null,
+    principal_signature: school.principal_signature_path || null,
     exam: {
       name: 'FINAL ACADEMIC REPORT CARD',
       type: 'Annual Session Summary',

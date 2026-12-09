@@ -98,6 +98,135 @@ class AuthController extends BaseController
     }
 
     /**
+     * POST /api/auth/verify-password
+     *
+     * Body: { "password": "..." }
+     * Requires a valid auth token.
+     */
+    public function verifyPassword(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $body = RequestParser::body($request);
+        RequestParser::required($body, ['password']);
+
+        $isValid = $this->authService->verifyPassword((int) $claims['id'], (string) $body['password']);
+        if (!$isValid) {
+            throw new \App\Shared\Exceptions\ValidationException(['password' => 'Current password is incorrect.'], 'Current password is incorrect.');
+        }
+
+        return $this->success($response, ['verified' => true], 'Password verified successfully.');
+    }
+
+    /**
+     * POST /api/auth/app-lock
+     *
+     * Body: { "pin": "1234", "password": "..." }
+     * Requires a valid auth token.
+     */
+    public function enableAppLock(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $body = RequestParser::body($request);
+        RequestParser::required($body, ['pin', 'password']);
+
+        $result = $this->authService->enableAppLock(
+            (int) $claims['id'],
+            (string) $body['pin'],
+            (string) $body['password']
+        );
+
+        return $this->success($response, $result, 'App Lock enabled successfully.');
+    }
+
+    /**
+     * POST /api/auth/app-lock/verify
+     *
+     * Body: { "pin": "1234" }
+     * Requires a valid auth token.
+     */
+    public function verifyAppLock(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $body = RequestParser::body($request);
+        RequestParser::required($body, ['pin']);
+
+        $isValid = $this->authService->verifyAppLockPin((int) $claims['id'], (string) $body['pin']);
+        if (!$isValid) {
+            throw new \App\Shared\Exceptions\ValidationException(
+                ['pin' => 'Incorrect PIN. Please try again.'],
+                'Incorrect PIN. Please try again.'
+            );
+        }
+
+        return $this->success($response, ['verified' => true], 'PIN verified successfully.');
+    }
+
+    /**
+     * POST /api/auth/app-lock/disable
+     *
+     * Body: { "password": "..." }
+     * Requires a valid auth token.
+     */
+    public function disableAppLock(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $body = RequestParser::body($request);
+        RequestParser::required($body, ['password']);
+
+        $result = $this->authService->disableAppLock(
+            (int) $claims['id'],
+            (string) $body['password']
+        );
+
+        return $this->success($response, $result, 'App Lock disabled successfully.');
+    }
+
+    /**
+     * POST /api/auth/app-lock/forgot-pin/request-otp
+     *
+     * Sends a 4-digit OTP to user's registered email.
+     * Requires a valid auth token.
+     */
+    public function requestAppLockForgotPinOtp(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $result = $this->authService->requestAppLockForgotPinOtp((int) $claims['id']);
+
+        if (isset($result['code']) && $result['code'] === 'NO_EMAIL_REGISTERED') {
+            $body = [
+                'status'  => 'error',
+                'code'    => 'NO_EMAIL_REGISTERED',
+                'message' => $result['message'],
+                'data'    => null,
+            ];
+            return \App\Shared\Http\ResponseFormatter::write($response, $body, 400);
+        }
+
+        return $this->success($response, $result, $result['message'] ?? 'OTP sent successfully.');
+    }
+
+    /**
+     * POST /api/auth/app-lock/forgot-pin/verify-otp
+     *
+     * Body: { "otp": "1234", "new_pin": "5678" }
+     * Requires a valid auth token.
+     */
+    public function verifyAppLockForgotPinOtp(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $body = RequestParser::body($request);
+        RequestParser::required($body, ['otp', 'new_pin']);
+
+        $result = $this->authService->resetAppLockPinWithOtp(
+            (int) $claims['id'],
+            (string) $body['otp'],
+            (string) $body['new_pin']
+        );
+
+        return $this->success($response, $result, 'App Lock PIN reset successfully.');
+    }
+
+    /**
      * GET /api/auth/profile
      *
      * Requires a valid auth token.
@@ -154,5 +283,104 @@ class AuthController extends BaseController
         }
 
         return $this->success($response, null, 'Deletion request withdrawn.');
+    }
+
+    // ---------------------------------------------------------------------
+    // Handwritten signature management (Settings -> Upload Signature)
+    // ---------------------------------------------------------------------
+
+    private function resolveRequestedAcademicYearId(Request $request, array $body = []): ?int
+    {
+        $raw = $request->getHeaderLine('X-Academic-Year-Id');
+        if ($raw === '' || !is_numeric($raw)) {
+            $q = $request->getQueryParams()['academic_year_id'] ?? $body['academic_year_id'] ?? null;
+            if ($q !== null && is_numeric($q)) {
+                $raw = (string)$q;
+            }
+        }
+        return ($raw !== '' && is_numeric($raw) && (int)$raw > 0) ? (int)$raw : null;
+    }
+
+    public function getSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $ayId = $this->resolveRequestedAcademicYearId($request);
+        $data = $this->authService->getSignature((int)$claims['id'], $ayId);
+        return $this->success($response, $data, 'Signature fetched successfully.');
+    }
+
+    public function extractSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $uploadedFiles = $request->getUploadedFiles();
+        if (empty($uploadedFiles)) {
+            return $this->error($response, 'Please select a signature image to extract.', 400);
+        }
+
+        $fileKey = isset($uploadedFiles['signature']) ? 'signature' : array_key_first($uploadedFiles);
+        $uploadedFile = $uploadedFiles[$fileKey];
+
+        if ($uploadedFile->getError() !== UPLOAD_ERR_OK) {
+            return $this->error($response, 'Failed to read uploaded image file.', 400);
+        }
+
+        if ($uploadedFile->getSize() > 10 * 1024 * 1024) {
+            return $this->error($response, 'Signature image must be smaller than 10MB.', 400);
+        }
+
+        $filename = (string)$uploadedFile->getClientFilename();
+        $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        if ($ext !== '' && !in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true)) {
+            return $this->error($response, 'Only PNG, JPG, JPEG, and WEBP signature photos are accepted.', 400);
+        }
+
+        $stream = $uploadedFile->getStream();
+        $stream->rewind();
+        $bytes = (string)$stream->getContents();
+
+        $ayId = $this->resolveRequestedAcademicYearId($request);
+        $result = $this->authService->extractSignaturePreview((int)$claims['id'], $bytes, $ayId);
+        return $this->success($response, $result, 'Signature extracted cleanly. Please review before saving.');
+    }
+
+    public function saveSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $uploadedFiles = $request->getUploadedFiles();
+
+        if (!empty($uploadedFiles)) {
+            $fileKey = isset($uploadedFiles['signature']) ? 'signature' : array_key_first($uploadedFiles);
+            $uploadedFile = $uploadedFiles[$fileKey];
+            if ($uploadedFile->getError() !== UPLOAD_ERR_OK) {
+                return $this->error($response, 'Failed to read uploaded image file.', 400);
+            }
+            if ($uploadedFile->getSize() > 10 * 1024 * 1024) {
+                return $this->error($response, 'Signature image must be smaller than 10MB.', 400);
+            }
+            $stream = $uploadedFile->getStream();
+            $stream->rewind();
+            $bytes = (string)$stream->getContents();
+            $ayId = $this->resolveRequestedAcademicYearId($request);
+            $data = $this->authService->saveSignature((int)$claims['id'], $bytes, false, $ayId);
+            return $this->success($response, $data, 'Signature saved successfully.');
+        }
+
+        $body = RequestParser::body($request);
+        $dataUrl = (string)($body['signature_data_url'] ?? $body['signature_base64'] ?? '');
+        if (trim($dataUrl) === '') {
+            return $this->error($response, 'No extracted signature provided to save.', 400);
+        }
+
+        $ayId = $this->resolveRequestedAcademicYearId($request, $body);
+        $data = $this->authService->saveSignature((int)$claims['id'], $dataUrl, true, $ayId);
+        return $this->success($response, $data, 'Signature saved successfully.');
+    }
+
+    public function removeSignature(Request $request, Response $response): Response
+    {
+        $claims = $this->authenticate($request);
+        $ayId = $this->resolveRequestedAcademicYearId($request);
+        $data = $this->authService->removeSignature((int)$claims['id'], $ayId);
+        return $this->success($response, $data, 'Signature removed successfully.');
     }
 }

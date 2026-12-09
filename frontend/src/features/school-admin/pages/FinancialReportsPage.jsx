@@ -107,6 +107,7 @@ export default function FinancialReportsPage() {
   const { isReadOnly, currentYear } = useAcademicYear();
   const [reports, setReports] = useState([]);
   const [nextSuggestedStartDate, setNextSuggestedStartDate] = useState('');
+  const [fromTime, setFromTime] = useState('12:00 AM');
   const [hasPreviousReport, setHasPreviousReport] = useState(false);
   const [loading, setLoading] = useState(true);
   
@@ -146,19 +147,62 @@ export default function FinancialReportsPage() {
 
   const [showBlockedModal, setShowBlockedModal] = useState(false);
   const [blockedReport, setBlockedReport] = useState(null);
+  const [showPendingApprovalModal, setShowPendingApprovalModal] = useState(false);
+  const [pendingApprovalInfo, setPendingApprovalInfo] = useState({
+    expenseCount: 0,
+    discountCount: 0,
+    message: '',
+  });
+  const [checkingGenerate, setCheckingGenerate] = useState(false);
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [reportToDelete, setReportToDelete] = useState(null);
   const [deletingReport, setDeletingReport] = useState(false);
   const [handingOverId, setHandingOverId] = useState(null);
 
-  const handleStartGenerate = () => {
-    if (reports.length > 0 && reports[0].status !== 'Settled') {
-      setBlockedReport(reports[0]);
-      setShowBlockedModal(true);
-      return;
+  const buildPendingApprovalMessage = (expCount, discCount) => {
+    if (expCount > 0 && discCount > 0) {
+      return 'Your expense request and discount request are still pending. You need to get them approved or rejected by the School Admin before generating a financial report.';
     }
-    setShowGenerateConfirm(true);
+    if (expCount > 0) {
+      return 'Your expense request is still pending. You need to get it approved or rejected by the School Admin before generating a financial report.';
+    }
+    return 'Your discount request is still pending. You need to get it approved or rejected by the School Admin before generating a financial report.';
+  };
+
+  const handleStartGenerate = async () => {
+    setError('');
+    setCheckingGenerate(true);
+    try {
+      const res = await schoolService.getFinancialReports();
+      const freshReports = res.reports || [];
+      const expPending = Number(res.pending_expense_count || 0);
+      const discPending = Number(res.pending_discount_count || 0);
+      setReports(freshReports);
+
+      if (freshReports.length > 0 && freshReports[0].status !== 'Settled') {
+        setBlockedReport(freshReports[0]);
+        setShowBlockedModal(true);
+        return;
+      }
+
+      if (expPending > 0 || discPending > 0) {
+        setPendingApprovalInfo({
+          expenseCount: expPending,
+          discountCount: discPending,
+          message: buildPendingApprovalMessage(expPending, discPending),
+        });
+        setShowPendingApprovalModal(true);
+        return;
+      }
+
+      setShowGenerateConfirm(true);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Failed to verify pending approvals before generating report.');
+    } finally {
+      setCheckingGenerate(false);
+    }
   };
 
   const handleDeleteReportClick = (report) => {
@@ -226,14 +270,13 @@ export default function FinancialReportsPage() {
       setReports(res.reports || []);
       
       const suggestedStart = res.next_suggested_start_date || '';
+      const serverFromTime = res.from_time || '12:00 AM';
+      setFromTime(serverFromTime);
       setNextSuggestedStartDate(suggestedStart);
       setHasPreviousReport(!!res.has_previous_report);
 
-      let effectiveFrom = initialFrom;
-      if (res.has_previous_report && suggestedStart) {
-        effectiveFrom = suggestedStart;
-        setFromDate(suggestedStart);
-      }
+      let effectiveFrom = res.next_suggested_start_date || res.academic_year_start_date || initialFrom;
+      setFromDate(effectiveFrom);
 
       // Auto load preview for current ongoing month or suggested period
       fetchPreview(effectiveFrom, initialTo);
@@ -285,7 +328,20 @@ export default function FinancialReportsPage() {
       setTimeout(() => setSuccess(''), 4000);
     } catch (err) {
       console.error(err);
-      setError(err.message || 'Failed to generate financial report.');
+      const errData = err?.data?.errors;
+      if (errData?.code === 'PENDING_APPROVAL_REQUIRED') {
+        const expPending = Number(errData.pending_expense_count || 0);
+        const discPending = Number(errData.pending_discount_count || 0);
+        setPendingApprovalInfo({
+          expenseCount: expPending,
+          discountCount: discPending,
+          message: err.message || buildPendingApprovalMessage(expPending, discPending),
+        });
+        setShowPendingApprovalModal(true);
+        loadReports();
+      } else {
+        setError(err.message || 'Failed to generate financial report.');
+      }
     } finally {
       setGeneratingReport(false);
     }
@@ -375,11 +431,31 @@ export default function FinancialReportsPage() {
     }
   };
 
+  const handleUpdateReportStatus = async (report, newStatus) => {
+    setSubmitting(true);
+    setError('');
+    setSuccess('');
+    try {
+      await schoolService.updateFinancialReportStatus(report.id, { status: newStatus });
+      setSuccess(newStatus === 'Settled'
+        ? `Financial report ${report.report_id} approved successfully.`
+        : `Financial report ${report.report_id} marked as rejected.`
+      );
+      await loadReports();
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || `Failed to update report status to ${newStatus}.`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       
       {/* Title Header Card */}
-      <div className="sticky top-14 z-20 bg-zinc-50/50 dark:bg-zinc-900/50 border border-border p-6 rounded-2xl shadow-2xs">
+      <div className="bg-zinc-50/50 dark:bg-zinc-900/50 border border-border p-6 rounded-2xl shadow-2xs">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-primary/10 text-primary rounded-xl">
             <FileText className="h-6 w-6" />
@@ -413,9 +489,10 @@ export default function FinancialReportsPage() {
                   <label htmlFor="from_date" className="text-xs font-bold text-text-secondary uppercase">From Date</label>
                   <Input 
                     id="from_date" 
-                    type="date" 
-                    value={fromDate} 
-                    onChange={(e) => setFromDate(e.target.value)} 
+                    type="text" 
+                    readOnly
+                    value={fromDate ? `${fromDate} (${fromTime})` : ''} 
+                    className="cursor-default bg-surface-sunken select-none pointer-events-none"
                   />
                 </div>
 
@@ -423,9 +500,10 @@ export default function FinancialReportsPage() {
                   <label htmlFor="to_date" className="text-xs font-bold text-text-secondary uppercase">To Date</label>
                   <Input 
                     id="to_date" 
-                    type="date" 
-                    value={toDate} 
-                    onChange={(e) => setToDate(e.target.value)} 
+                    type="text" 
+                    readOnly
+                    value={toDate ? `${toDate} (Till now)` : ''} 
+                    className="cursor-default bg-surface-sunken select-none pointer-events-none"
                   />
                 </div>
               </div>
@@ -439,7 +517,7 @@ export default function FinancialReportsPage() {
               <div className="space-y-3 pt-1">
                 <Button 
                   onClick={handlePreview} 
-                  disabled={previewLoading || generatingReport}
+                  disabled={previewLoading || generatingReport || checkingGenerate}
                   variant="secondary"
                   className="w-full py-2.5 font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-2"
                 >
@@ -454,10 +532,14 @@ export default function FinancialReportsPage() {
 
                 <Button 
                   onClick={handleStartGenerate} 
-                  disabled={previewLoading || generatingReport}
+                  disabled={previewLoading || generatingReport || checkingGenerate}
                   className="w-full py-2.5 font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-2 bg-primary text-white"
                 >
-                  {generatingReport ? (
+                  {checkingGenerate ? (
+                    <>
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Checking...
+                    </>
+                  ) : generatingReport ? (
                     <>
                       <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Generating...
                     </>
@@ -583,9 +665,27 @@ export default function FinancialReportsPage() {
                           Hand Over
                         </button>
                       ) : (r.status === 'Pending' || r.status === 'Request Sent') ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-bold uppercase border bg-amber-500/15 text-amber-800 border-amber-500/30 font-sans">
-                          Pending
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase border bg-amber-500/15 text-amber-800 border-amber-500/30 font-sans">
+                            Pending
+                          </span>
+                          <button
+                            onClick={() => handleUpdateReportStatus(r, 'Settled')}
+                            disabled={submitting}
+                            title="Approve Report"
+                            className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase border bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 font-sans cursor-pointer shadow-2xs"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            onClick={() => handleUpdateReportStatus(r, 'Rejected')}
+                            disabled={submitting}
+                            title="Reject Report"
+                            className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase border bg-red-100 text-red-600 border-red-300 hover:bg-red-200 font-sans cursor-pointer shadow-2xs"
+                          >
+                            Reject
+                          </button>
+                        </div>
                       ) : (r.status === 'Handed Over' || r.status === 'Settled') ? (
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-bold uppercase border bg-emerald-500/10 text-emerald-700 border-emerald-500/30 font-sans">
                           Settled
@@ -691,7 +791,7 @@ export default function FinancialReportsPage() {
         >
           <div className="space-y-3 text-sm mt-2">
             <p className="text-zinc-600 dark:text-zinc-400">
-              Are you sure you want to generate a financial report for the period <strong className="text-text-primary">{formatDateDisplay(fromDate)}</strong> to <strong className="text-text-primary">{formatDateDisplay(toDate)}</strong>?
+              Are you sure you want to generate a financial report for the period <strong className="text-text-primary">{formatDateDisplay(fromDate)} ({fromTime})</strong> to <strong className="text-text-primary">{formatDateDisplay(toDate)} (Till now)</strong>?
             </p>
             <p className="text-xs text-zinc-500 leading-normal">
               This will freeze transactions for this period into your history with status <span className="font-bold text-amber-600">Hand Over</span>.
@@ -783,6 +883,49 @@ export default function FinancialReportsPage() {
               <p className="leading-relaxed pt-1.5 border-t border-amber-500/20 text-amber-900 dark:text-amber-200">
                 Please make sure the previous report is settled or deleted before generating a new financial report.
               </p>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Pending Approvals Required Warning Modal */}
+      {showPendingApprovalModal && (
+        <Dialog
+          isOpen={showPendingApprovalModal}
+          onClose={() => setShowPendingApprovalModal(false)}
+          title="Pending Approvals Required"
+          description=""
+          showClose={false}
+          className="max-w-md animate-in fade-in duration-200 border-amber-500/30"
+          footer={
+            <div className="flex justify-center w-full">
+              <Button
+                onClick={() => setShowPendingApprovalModal(false)}
+                className="font-bold bg-amber-600 hover:bg-amber-700 text-white px-6"
+              >
+                Understand & Close
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-sm mt-2">
+            <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-900 dark:text-amber-200 text-xs space-y-2.5">
+              <p className="font-bold text-sm text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" /> Cannot Generate Financial Report
+              </p>
+              <p className="leading-relaxed">
+                {pendingApprovalInfo.message || buildPendingApprovalMessage(pendingApprovalInfo.expenseCount, pendingApprovalInfo.discountCount)}
+              </p>
+              {(pendingApprovalInfo.expenseCount > 0 || pendingApprovalInfo.discountCount > 0) && (
+                <div className="pt-2 border-t border-amber-500/20 space-y-1 text-amber-900 dark:text-amber-200 font-semibold">
+                  {pendingApprovalInfo.expenseCount > 0 && (
+                    <p>• Pending Expense Requests: <strong className="font-bold">{pendingApprovalInfo.expenseCount}</strong></p>
+                  )}
+                  {pendingApprovalInfo.discountCount > 0 && (
+                    <p>• Pending Discount Requests: <strong className="font-bold">{pendingApprovalInfo.discountCount}</strong></p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </Dialog>

@@ -53,13 +53,16 @@ class TeacherController extends BaseController
     public function getMyClasses(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, 'TEACHER');
+        $this->requireRole($user, ['TEACHER', 'PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN']);
 
         $params = $request->getQueryParams();
         $rawOnlyAssigned = strtolower(trim((string)($params['only_assigned'] ?? '')));
         $onlyAssigned = in_array($rawOnlyAssigned, ['1', 'true', 'yes'], true);
+        $academicYearId = isset($params['academic_year_id']) && is_numeric($params['academic_year_id'])
+            ? (int)$params['academic_year_id']
+            : null;
 
-        $data = $this->service->getMyClasses((int) $user['id'], (int) $user['school_id'], $onlyAssigned);
+        $data = $this->service->getMyClasses((int) $user['id'], (int) $user['school_id'], $onlyAssigned, $user, $academicYearId);
 
         return $this->success($response, $data);
     }
@@ -225,7 +228,7 @@ class TeacherController extends BaseController
     public function getExamsList(Request $request, Response $response): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, 'TEACHER');
+        $this->requireRole($user, ['TEACHER', 'PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN']);
         $queryParams = $request->getQueryParams();
         $classId = isset($queryParams['class_id']) ? (int)$queryParams['class_id'] : null;
         $data = $this->service->getExamsList($user, $classId);
@@ -235,7 +238,7 @@ class TeacherController extends BaseController
     public function getExamDetails(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, 'TEACHER');
+        $this->requireRole($user, ['TEACHER', 'PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN']);
         $examId = (int)$args['id'];
         $queryParams = $request->getQueryParams();
         $classId = isset($queryParams['class_id']) ? (int)$queryParams['class_id'] : null;
@@ -246,7 +249,7 @@ class TeacherController extends BaseController
     public function getMarksSheet(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, 'TEACHER');
+        $this->requireRole($user, ['TEACHER', 'PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN']);
         $examId = (int)$args['id'];
         $queryParams = $request->getQueryParams();
         $subjectId = (int)($queryParams['subject_id'] ?? 0);
@@ -258,7 +261,7 @@ class TeacherController extends BaseController
     public function saveMarksSheet(Request $request, Response $response, array $args): Response
     {
         $user = $this->authenticate($request);
-        $this->requireRole($user, 'TEACHER');
+        $this->requireRole($user, ['TEACHER', 'PRINCIPAL', 'SCHOOL_ADMIN', 'ADMIN']);
         $examId = (int)$args['id'];
         $body = (array)$request->getParsedBody();
         $data = $this->service->saveMarksSheet($user, $examId, $body);

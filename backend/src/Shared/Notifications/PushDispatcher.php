@@ -128,6 +128,8 @@ final class PushDispatcher
             return;
         }
 
+        $userIds = array_values(array_unique($userIds));
+
         $this->guard(function () use ($schoolId, $userIds, $eventKey, $title, $message, $link) {
             $tokens = $this->activeTokensForUsers($schoolId, $userIds);
             $this->fanOut($tokens, $eventKey, $title, $message, $link);
@@ -157,7 +159,8 @@ final class PushDispatcher
         string $eventKey,
         string $title,
         string $message,
-        ?string $link = null
+        ?string $link = null,
+        ?int $notifId = null
     ): void {
         try {
             $dispatcher = new self($pdo, new FcmClient($pdo));
@@ -166,12 +169,20 @@ final class PushDispatcher
             }
 
             $notification = ['title' => $title, 'body' => $message];
-            $data         = $dispatcher->dataPayload($eventKey, $link);
+            $data         = $dispatcher->dataPayload($eventKey, $link, $notifId);
             $priority     = NotificationCatalog::priorityFor($eventKey);
 
             if ($userId === null) {
-                // Role-wide broadcast: one topic request instead of one per device.
+                // Role-wide broadcast: send to FCM topic
                 $dispatcher->fcm->sendToTopic(self::topicFor($schoolId, $role), $notification, $data, $priority);
+
+                // Also fan out to any active tokens registered for this role
+                $stmt = $pdo->prepare("SELECT DISTINCT dt.token FROM device_tokens dt LEFT JOIN users u ON u.id = dt.user_id WHERE dt.school_id = :sid AND (UPPER(dt.user_role) = :role OR UPPER(COALESCE(u.role, '')) = :role) AND dt.is_active = 1 LIMIT 200");
+                $stmt->execute([':sid' => $schoolId, ':role' => strtoupper($role)]);
+                $tokens = $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                if (!empty($tokens)) {
+                    $dispatcher->fanOut($tokens, $eventKey, $title, $message, $link, $notifId);
+                }
                 return;
             }
 
@@ -180,7 +191,8 @@ final class PushDispatcher
                 $eventKey,
                 $title,
                 $message,
-                $link
+                $link,
+                $notifId
             );
         } catch (Throwable $e) {
             error_log('[push] pushOnly failed: ' . $e->getMessage());
@@ -274,7 +286,7 @@ final class PushDispatcher
     private function activeTokensForUser(int $schoolId, int $userId): array
     {
         $stmt = $this->pdo->prepare("
-            SELECT token FROM device_tokens
+            SELECT DISTINCT token FROM device_tokens
             WHERE school_id = :sid AND user_id = :uid AND is_active = 1
         ");
         $stmt->execute([':sid' => $schoolId, ':uid' => $userId]);
@@ -297,7 +309,7 @@ final class PushDispatcher
         $safe = implode(',', array_map('intval', $userIds));
 
         $stmt = $this->pdo->prepare("
-            SELECT token FROM device_tokens
+            SELECT DISTINCT token FROM device_tokens
             WHERE school_id = :sid AND is_active = 1 AND user_id IN ({$safe})
             LIMIT " . self::MAX_TOKEN_FANOUT
         );

@@ -9,11 +9,18 @@ import 'exam_list_screen.dart';
 import 'exam_detail_screen.dart';
 import '../services/exam_service.dart';
 import 'fees_card_screen.dart';
+import 'fees_portal_screen.dart';
 import 'salary_card_screen.dart';
 import 'homework_list_screen.dart';
 import 'achievements_screen.dart';
 import 'attendance_screen.dart';
 import '../services/attendance_service.dart';
+import 'principal_tar_screen.dart';
+import 'fee_reminder_screen.dart';
+import '../services/fee_reminder_service.dart';
+import 'expense_screen.dart';
+import 'revenue_screen.dart';
+import '../services/financial_report_service.dart';
 
 class NotificationCenterScreen extends StatefulWidget {
   final String baseUrl;
@@ -45,12 +52,53 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
   final int _limit = 10;
   String _errorText = '';
 
+  bool get _isStudentSide {
+    final role = (widget.userRole ?? '').toUpperCase();
+    if (role == 'STUDENT' || role == 'PARENT') return true;
+    if (role == 'TEACHER' || role == 'PRINCIPAL' || role == 'SCHOOL_ADMIN' || role == 'SUPER_ADMIN') {
+      return false;
+    }
+    return widget.studentId != null;
+  }
+
+  String get _notificationsBasePath {
+    if (_isStudentSide) return '/api/student/notifications';
+    final role = (widget.userRole ?? '').toUpperCase();
+    if (role == 'TEACHER' || role == 'PRINCIPAL') {
+      return '/api/teacher/notifications';
+    }
+    return '/api/school/notifications';
+  }
+
+  Map<String, String>? get _studentQueryParams =>
+      (_isStudentSide && widget.studentId != null)
+          ? {'student_id': widget.studentId.toString()}
+          : null;
+
+  String get _effectiveRoleForChildScreen {
+    final role = (widget.userRole ?? '').trim();
+    if (role.isNotEmpty) return role;
+    return widget.studentId != null ? 'PARENT' : 'TEACHER';
+  }
+
+  int? _studentIdForNotif(dynamic notif) {
+    if (widget.studentId != null) return widget.studentId;
+    if (!_isStudentSide) return null;
+    final raw = notif?['student_id'];
+    if (raw is int) return raw;
+    return int.tryParse(raw?.toString() ?? '');
+  }
+
   @override
   void initState() {
     super.initState();
-    _fetchInitialNotifications();
-    _markAllRead();
+    _initAndMarkRead();
     _scrollController.addListener(_onScroll);
+  }
+
+  Future<void> _initAndMarkRead() async {
+    await _fetchInitialNotifications();
+    await _markAllRead();
   }
 
   @override
@@ -78,15 +126,19 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
     });
     try {
       final role = (widget.userRole ?? '').toUpperCase();
-      final isStudentOrParent = role == 'STUDENT' || role == 'PARENT' || widget.studentId != null;
-      final endpoint = isStudentOrParent ? '/api/student/notifications' : '/api/school/notifications';
-      final uri = Uri.parse('${widget.baseUrl}$endpoint?limit=$_limit&offset=0');
+      final uri = Uri.parse('${widget.baseUrl}$_notificationsBasePath').replace(
+        queryParameters: {
+          'limit': '$_limit',
+          'offset': '0',
+          if (_studentQueryParams != null) ..._studentQueryParams!,
+        },
+      );
       final response = await http.get(
         uri,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ${widget.token}',
-          if (widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+          if (_isStudentSide && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
         },
       );
 
@@ -98,6 +150,28 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
         } else if (decoded['data'] is Map && decoded['data']['notifications'] != null) {
           fetched = decoded['data']['notifications'];
         }
+        // Exclude announcements: they have their own Notice feature with dedicated unread badge
+        fetched = fetched.where((n) {
+          final linkStr = (n['link'] ?? '').toString().toLowerCase();
+          final catStr = (n['category'] ?? '').toString().toUpperCase();
+          final evtStr = (n['event_key'] ?? '').toString().toUpperCase();
+          final titleStr = (n['title'] ?? '').toString().toLowerCase();
+          if (linkStr == '/notice' || linkStr.contains('notice') || catStr == 'ANNOUNCEMENT' || evtStr == 'ANNOUNCEMENT_PUBLISHED') {
+            return false;
+          }
+          if (role == 'SCHOOL_ADMIN' &&
+              (catStr == 'LEAVE' ||
+                  evtStr.contains('LEAVE') ||
+                  linkStr.contains('leave') ||
+                  evtStr == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                  evtStr == 'FEE_FOLLOWUP_OVERDUE' ||
+                  titleStr.contains('fee follow-up') ||
+                  titleStr.contains('fee reminder'))) {
+            return false;
+          }
+          return true;
+        }).toList();
+
         setState(() {
           _notifications = fetched;
           _isLoading = false;
@@ -114,7 +188,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
       }
     } catch (e) {
       setState(() {
-        _errorText = 'An error occurred. Please check connection.';
+        _errorText = http.formatErrorMessage(e, fallback: 'Unable to load notifications.');
         _isLoading = false;
       });
     }
@@ -128,15 +202,19 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
 
     try {
       final role = (widget.userRole ?? '').toUpperCase();
-      final isStudentOrParent = role == 'STUDENT' || role == 'PARENT' || widget.studentId != null;
-      final endpoint = isStudentOrParent ? '/api/student/notifications' : '/api/school/notifications';
-      final uri = Uri.parse('${widget.baseUrl}$endpoint?limit=$_limit&offset=$_offset');
+      final uri = Uri.parse('${widget.baseUrl}$_notificationsBasePath').replace(
+        queryParameters: {
+          'limit': '$_limit',
+          'offset': '$_offset',
+          if (_studentQueryParams != null) ..._studentQueryParams!,
+        },
+      );
       final response = await http.get(
         uri,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ${widget.token}',
-          if (widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+          if (_isStudentSide && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
         },
       );
 
@@ -148,6 +226,28 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
         } else if (decoded['data'] is Map && decoded['data']['notifications'] != null) {
           fetched = decoded['data']['notifications'];
         }
+        // Exclude announcements
+        fetched = fetched.where((n) {
+          final linkStr = (n['link'] ?? '').toString().toLowerCase();
+          final catStr = (n['category'] ?? '').toString().toUpperCase();
+          final evtStr = (n['event_key'] ?? '').toString().toUpperCase();
+          final titleStr = (n['title'] ?? '').toString().toLowerCase();
+          if (linkStr == '/notice' || linkStr.contains('notice') || catStr == 'ANNOUNCEMENT' || evtStr == 'ANNOUNCEMENT_PUBLISHED') {
+            return false;
+          }
+          if (role == 'SCHOOL_ADMIN' &&
+              (catStr == 'LEAVE' ||
+                  evtStr.contains('LEAVE') ||
+                  linkStr.contains('leave') ||
+                  evtStr == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                  evtStr == 'FEE_FOLLOWUP_OVERDUE' ||
+                  titleStr.contains('fee follow-up') ||
+                  titleStr.contains('fee reminder'))) {
+            return false;
+          }
+          return true;
+        }).toList();
+
         setState(() {
           _notifications.addAll(fetched);
           _offset += fetched.length;
@@ -175,15 +275,15 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
     });
 
     try {
-      final isStaff = widget.studentId == null;
-      final endpoint = isStaff ? '/api/school/notifications/$id' : '/api/student/notifications/$id';
-      final uri = Uri.parse('${widget.baseUrl}$endpoint');
+      final uri = Uri.parse('${widget.baseUrl}$_notificationsBasePath/$id').replace(
+        queryParameters: _studentQueryParams,
+      );
       final response = await http.delete(
         uri,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ${widget.token}',
-          if (widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+          if (_isStudentSide && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
         },
       );
 
@@ -219,16 +319,17 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
 
   Future<void> _markAllRead() async {
     try {
-      final isStaff = widget.studentId == null;
-      final endpoint = isStaff ? '/api/school/notifications/read-all' : '/api/student/notifications/read-all';
-      final uri = Uri.parse('${widget.baseUrl}$endpoint');
+      final uri = Uri.parse('${widget.baseUrl}$_notificationsBasePath/0/read').replace(
+        queryParameters: _studentQueryParams,
+      );
       await http.post(
         uri,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ${widget.token}',
-          if (widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+          if (_isStudentSide && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
         },
+        body: json.encode({'module': 'all'}),
       );
     } catch (e) {
       // Ignore
@@ -282,6 +383,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final Widget bodyContent = _isLoading
         ? const Center(child: CircularProgressIndicator(color: Colors.indigo))
         : _errorText.isNotEmpty
@@ -387,7 +489,9 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                           margin: const EdgeInsets.only(bottom: 12),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           elevation: 1,
-                          color: isUnread ? Colors.indigo.shade50.withOpacity(0.4) : Colors.white,
+                          color: isUnread
+                              ? (isDark ? const Color(0xFF1E3A8A).withOpacity(0.3) : Colors.indigo.shade50.withOpacity(0.4))
+                              : (isDark ? const Color(0xFF1E293B) : Colors.white),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
                             onTap: () async {
@@ -400,20 +504,31 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                 notif['is_read'] = 1;
                               });
 
+                              final int? targetStudentIdForNotif = _studentIdForNotif(notif);
                               // Fire background API call to update notification state to read
                               try {
-                                final isSchoolStaff = widget.studentId == null;
-                                final path = isSchoolStaff 
-                                    ? '/api/school/notifications/${notif['id']}/read'
-                                    : '/api/student/notifications/${notif['id']}/read';
-                                final uri = Uri.parse('${widget.baseUrl}$path');
+                                final uri = Uri.parse('${widget.baseUrl}$_notificationsBasePath/${notif['id']}/read').replace(
+                                  queryParameters: (_isStudentSide && targetStudentIdForNotif != null)
+                                      ? {'student_id': targetStudentIdForNotif.toString()}
+                                      : null,
+                                );
                                 final headers = {
                                   'Content-Type': 'application/json',
                                   'Authorization': 'Bearer ${widget.token}',
-                                  if (widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+                                  if (_isStudentSide && targetStudentIdForNotif != null)
+                                    'X-Student-Id': targetStudentIdForNotif.toString(),
                                 };
                                 http.post(uri, headers: headers).catchError((_) => http.Response('', 500));
                               } catch (_) {}
+
+                              final eventKey = (notif['event_key'] ?? '').toString();
+                              final isClassTeacherNotif = eventKey == 'CLASS_TEACHER_ASSIGNED' ||
+                                  titleLower.contains('class teacher') ||
+                                  msgLower.contains('class teacher');
+                              if (isClassTeacherNotif) {
+                                // Informational only: teacher is informed via notification; no deep link/navigation
+                                return;
+                              }
 
                               final isSalaryNotif = linkStr.contains('salary') || titleLower.contains('salary') || msgLower.contains('salary') || (notif['event_key'] ?? '').toString() == 'SALARY_DISBURSED';
                               if (isSalaryNotif) {
@@ -436,8 +551,8 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                   MaterialPageRoute(
                                     builder: (context) => HomeworkListScreen(
                                       baseUrl: widget.baseUrl,
-                                      userRole: widget.studentId != null ? 'PARENT' : (widget.userRole ?? 'STUDENT'),
-                                      selectedStudentId: widget.studentId,
+                                      userRole: _effectiveRoleForChildScreen,
+                                      selectedStudentId: targetStudentIdForNotif,
                                     ),
                                   ),
                                 );
@@ -452,8 +567,8 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                     builder: (context) => AchievementsScreen(
                                       baseUrl: widget.baseUrl,
                                       token: widget.token,
-                                      userRole: widget.studentId != null ? 'PARENT' : (widget.userRole ?? 'STUDENT'),
-                                      studentId: widget.studentId,
+                                      userRole: _effectiveRoleForChildScreen,
+                                      studentId: targetStudentIdForNotif,
                                     ),
                                   ),
                                 );
@@ -469,11 +584,13 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                 );
 
                                 try {
-                                  final noticesUri = Uri.parse('${widget.baseUrl}/api/student/announcements');
+                                  final noticesUri = Uri.parse('${widget.baseUrl}/api/student/announcements').replace(
+                                    queryParameters: _studentQueryParams,
+                                  );
                                   final headers = {
                                     'Content-Type': 'application/json',
                                     'Authorization': 'Bearer ${widget.token}',
-                                    if (widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+                                    if (_isStudentSide && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
                                   };
                                   final response = await http.get(noticesUri, headers: headers);
                                   
@@ -492,7 +609,9 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
 
                                     if (matchingNotice != null) {
                                       final int noticeId = matchingNotice['id'] as int;
-                                      final readUri = Uri.parse('${widget.baseUrl}/api/student/announcements/$noticeId/read');
+                                      final readUri = Uri.parse('${widget.baseUrl}/api/student/announcements/$noticeId/read').replace(
+                                        queryParameters: _studentQueryParams,
+                                      );
                                       await http.post(readUri, headers: headers);
 
                                       if (context.mounted) {
@@ -515,7 +634,9 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                             builder: (context) => NoticeScreen(
                                               baseUrl: widget.baseUrl,
                                               token: widget.token,
-                                              userRole: widget.studentId != null ? 'PARENT' : 'STUDENT',
+                                              userRole: (widget.userRole != null && widget.userRole!.isNotEmpty)
+                                                  ? widget.userRole!
+                                                  : (widget.studentId != null ? 'PARENT' : 'STUDENT'),
                                               studentId: widget.studentId,
                                             ),
                                           ),
@@ -534,7 +655,9 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                         builder: (context) => NoticeScreen(
                                           baseUrl: widget.baseUrl,
                                           token: widget.token,
-                                          userRole: widget.studentId != null ? 'PARENT' : 'STUDENT',
+                                          userRole: (widget.userRole != null && widget.userRole!.isNotEmpty)
+                                              ? widget.userRole!
+                                              : (widget.studentId != null ? 'PARENT' : 'STUDENT'),
                                           studentId: widget.studentId,
                                         ),
                                       ),
@@ -552,8 +675,8 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                   MaterialPageRoute(
                                     builder: (context) => LeaveListScreen(
                                       leaveService: LeaveService(baseUrl: widget.baseUrl, token: widget.token),
-                                      userRole: widget.studentId != null ? 'PARENT' : 'TEACHER',
-                                      selectedStudentId: widget.studentId,
+                                      userRole: _effectiveRoleForChildScreen,
+                                      selectedStudentId: targetStudentIdForNotif,
                                       initialTabIndex: isLeaveReqNotif ? 1 : 0,
                                     ),
                                   ),
@@ -568,8 +691,8 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                     builder: (context) => TimetableScreen(
                                       baseUrl: widget.baseUrl,
                                       token: widget.token,
-                                      userRole: widget.studentId != null ? 'PARENT' : 'TEACHER',
-                                      selectedStudentId: widget.studentId,
+                                      userRole: _effectiveRoleForChildScreen,
+                                      selectedStudentId: targetStudentIdForNotif,
                                     ),
                                   ),
                                 );
@@ -588,17 +711,36 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                     baseUrl: widget.baseUrl,
                                     token: widget.token,
                                   );
-                                  final effectiveRole = widget.userRole ?? (widget.studentId != null ? 'PARENT' : 'TEACHER');
-                                  final exams = await examService.getExamsList(effectiveRole, widget.studentId);
+                                  final effectiveRole = _effectiveRoleForChildScreen;
+                                  final exams = await examService.getExamsList(effectiveRole, targetStudentIdForNotif);
                                   
                                   if (Navigator.canPop(context)) {
                                     Navigator.pop(context);
                                   }
 
-                                  final targetExam = exams.firstWhere(
-                                    (e) => e['name'].toString().trim().toLowerCase() == notif['title'].toString().trim().toLowerCase(),
-                                    orElse: () => null,
-                                  );
+                                  dynamic targetExam;
+                                  final cleanNotifTitle = notif['title']
+                                      .toString()
+                                      .replaceAll(RegExp(r'\s*-\s*(Exam Scheme|Admit Card|Report Card|Exam Scheme Update|Admit Card Update).*$', caseSensitive: false), '')
+                                      .trim()
+                                      .toLowerCase();
+
+                                  for (final e in exams) {
+                                    final eName = (e['name'] ?? '').toString().trim().toLowerCase();
+                                    if (eName == cleanNotifTitle || cleanNotifTitle.contains(eName) || (eName.isNotEmpty && cleanNotifTitle.startsWith(eName))) {
+                                      targetExam = e;
+                                      break;
+                                    }
+                                    final subTests = (e['sub_tests'] as List<dynamic>?) ?? [];
+                                    for (final st in subTests) {
+                                      final stName = (st['name'] ?? '').toString().trim().toLowerCase();
+                                      if (stName == cleanNotifTitle || cleanNotifTitle.contains(stName) || (stName.isNotEmpty && cleanNotifTitle.startsWith(stName))) {
+                                        targetExam = st;
+                                        break;
+                                      }
+                                    }
+                                    if (targetExam != null) break;
+                                  }
 
                                   if (context.mounted) {
                                     if (targetExam != null) {
@@ -610,7 +752,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                             examId: targetExam['id'] as int,
                                             examName: targetExam['name'] ?? 'Exam Detail',
                                             userRole: effectiveRole,
-                                            studentId: widget.studentId,
+                                            studentId: targetStudentIdForNotif,
                                           ),
                                         ),
                                       );
@@ -621,7 +763,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                           builder: (context) => ExamListScreen(
                                             examService: examService,
                                             userRole: effectiveRole,
-                                            selectedStudentId: widget.studentId,
+                                            selectedStudentId: targetStudentIdForNotif,
                                           ),
                                         ),
                                       );
@@ -640,13 +782,107 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                             baseUrl: widget.baseUrl,
                                             token: widget.token,
                                           ),
-                                          userRole: widget.studentId != null ? 'PARENT' : 'STUDENT',
-                                          selectedStudentId: widget.studentId,
+                                          userRole: _effectiveRoleForChildScreen,
+                                          selectedStudentId: targetStudentIdForNotif,
                                         ),
                                       ),
                                     );
                                   }
                                 }
+                                return;
+                              }
+
+                              final isFeeReminderNotif = linkStr.contains('fee-reminder') ||
+                                  linkStr.contains('fee-follow-up') ||
+                                  titleLower.contains('fee reminder') ||
+                                  titleLower.contains('fee follow-up') ||
+                                  (notif['event_key'] ?? '').toString() == 'FEE_FOLLOWUP_DUE_TODAY';
+                              if (isFeeReminderNotif) {
+                                final isDueToday = (notif['event_key'] ?? '').toString().toUpperCase() == 'FEE_FOLLOWUP_DUE_TODAY' ||
+                                    linkStr.contains('status=due_today') ||
+                                    titleLower.contains('due today') ||
+                                    msgLower.contains('due today');
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => FeeReminderScreen(
+                                      service: FeeReminderService(baseUrl: widget.baseUrl, token: widget.token),
+                                      userRole: widget.userRole ?? 'TEACHER',
+                                      isFeeCollector: true,
+                                      initialStatusFilter: isDueToday ? 'DUE_TODAY' : 'ALL',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+
+                              final isExpenseNotif = linkStr.contains('expense') ||
+                                  titleLower.contains('expense') ||
+                                  msgLower.contains('expense') ||
+                                  (notif['event_key'] ?? '').toString().toUpperCase() == 'EXPENSE_APPROVAL_REQUEST';
+                              if (isExpenseNotif) {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => ExpenseScreen(
+                                      baseUrl: widget.baseUrl,
+                                      token: widget.token,
+                                      userRole: widget.userRole,
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+
+                              final isFinancialReportNotif = linkStr.contains('financial-report') ||
+                                  linkStr.contains('financial_report') ||
+                                  linkStr.contains('revenue') ||
+                                  titleLower.contains('financial report') ||
+                                  msgLower.contains('financial report') ||
+                                  titleLower.contains('settlement') ||
+                                  msgLower.contains('settlement') ||
+                                  (notif['event_key'] ?? '').toString().toUpperCase() == 'FINANCIAL_REPORT_APPROVAL_REQUEST';
+                              if (isFinancialReportNotif) {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => RevenueScreen(
+                                      reportService: FinancialReportService(
+                                        baseUrl: widget.baseUrl,
+                                        token: widget.token,
+                                      ),
+                                      userRole: widget.userRole ?? 'TEACHER',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+
+                              if (linkStr.contains('fees-portal') ||
+                                  (notif['event_key'] ?? '').toString() == 'DISCOUNT_REQUEST_APPROVED' ||
+                                  (notif['event_key'] ?? '').toString() == 'DISCOUNT_REQUEST_REJECTED' ||
+                                  titleLower.contains('discount request') ||
+                                  msgLower.contains('discount request')) {
+                                int? targetStudentId;
+                                try {
+                                  final cleanLink = linkStr.startsWith('http') ? linkStr : 'http://localhost$linkStr';
+                                  final uri = Uri.parse(cleanLink);
+                                  final idStr = uri.queryParameters['student_id'] ?? uri.queryParameters['studentId'];
+                                  if (idStr != null) targetStudentId = int.tryParse(idStr);
+                                } catch (_) {}
+                                if (targetStudentId == null && notif['student_id'] != null) {
+                                  targetStudentId = int.tryParse(notif['student_id'].toString());
+                                }
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => FeesPortalScreen(
+                                      baseUrl: widget.baseUrl,
+                                      token: widget.token,
+                                      initialStudentId: targetStudentId,
+                                    ),
+                                  ),
+                                );
                                 return;
                               }
 
@@ -657,7 +893,24 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                     builder: (context) => FeesCardScreen(
                                       baseUrl: widget.baseUrl,
                                       token: widget.token,
-                                      studentId: widget.studentId,
+                                      studentId: targetStudentIdForNotif,
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+
+                              final isTarNotif = linkStr.contains('teacher-attendance') ||
+                                  linkStr.contains('tar') ||
+                                  titleLower.contains('late teachers') ||
+                                  msgLower.contains('were late') ||
+                                  (notif['event_key'] ?? '').toString().toUpperCase() == 'LATE_TEACHERS_ALERT';
+                              if (isTarNotif) {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => PrincipalTarScreen(
+                                      leaveService: LeaveService(baseUrl: widget.baseUrl, token: widget.token),
                                     ),
                                   ),
                                 );
@@ -674,8 +927,8 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                   MaterialPageRoute(
                                     builder: (context) => AttendanceScreen(
                                       attendanceService: AttendanceService(baseUrl: widget.baseUrl, token: widget.token),
-                                      userRole: widget.userRole ?? (widget.studentId != null ? 'PARENT' : 'STUDENT'),
-                                      selectedStudentId: widget.studentId,
+                                      userRole: _effectiveRoleForChildScreen,
+                                      selectedStudentId: targetStudentIdForNotif,
                                     ),
                                   ),
                                 );
@@ -689,11 +942,13 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                               );
 
                               try {
-                                final noticesUri = Uri.parse('${widget.baseUrl}/api/student/announcements');
+                                final noticesUri = Uri.parse('${widget.baseUrl}/api/student/announcements').replace(
+                                  queryParameters: _studentQueryParams,
+                                );
                                 final headers = {
                                   'Content-Type': 'application/json',
                                   'Authorization': 'Bearer ${widget.token}',
-                                  if (widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
+                                  if (_isStudentSide && widget.studentId != null) 'X-Student-Id': widget.studentId.toString(),
                                 };
                                 final response = await http.get(noticesUri, headers: headers);
                                 
@@ -712,7 +967,9 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
 
                                   if (matchingNotice != null) {
                                     final int noticeId = matchingNotice['id'] as int;
-                                    final readUri = Uri.parse('${widget.baseUrl}/api/student/announcements/$noticeId/read');
+                                    final readUri = Uri.parse('${widget.baseUrl}/api/student/announcements/$noticeId/read').replace(
+                                      queryParameters: _studentQueryParams,
+                                    );
                                     await http.post(readUri, headers: headers);
 
                                     if (context.mounted) {
@@ -735,7 +992,9 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                           builder: (context) => NoticeScreen(
                                             baseUrl: widget.baseUrl,
                                             token: widget.token,
-                                            userRole: widget.studentId != null ? 'PARENT' : 'STUDENT',
+                                            userRole: (widget.userRole != null && widget.userRole!.isNotEmpty)
+                                                ? widget.userRole!
+                                                : (widget.studentId != null ? 'PARENT' : 'STUDENT'),
                                             studentId: widget.studentId,
                                           ),
                                         ),
@@ -754,7 +1013,9 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                       builder: (context) => NoticeScreen(
                                         baseUrl: widget.baseUrl,
                                         token: widget.token,
-                                        userRole: widget.studentId != null ? 'PARENT' : 'STUDENT',
+                                        userRole: (widget.userRole != null && widget.userRole!.isNotEmpty)
+                                            ? widget.userRole!
+                                            : (widget.studentId != null ? 'PARENT' : 'STUDENT'),
                                         studentId: widget.studentId,
                                       ),
                                     ),
@@ -795,7 +1056,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                                 style: TextStyle(
                                                   fontSize: 15,
                                                   fontWeight: isUnread ? FontWeight.w800 : FontWeight.bold,
-                                                  color: Colors.black87,
+                                                  color: isDark ? Colors.white : Colors.black87,
                                                 ),
                                               ),
                                             ),
@@ -815,7 +1076,7 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
                                           notif['message'] ?? '',
                                           style: TextStyle(
                                             fontSize: 13.5,
-                                            color: Colors.grey.shade700,
+                                            color: isDark ? const Color(0xFFCBD5E1) : Colors.grey.shade700,
                                             height: 1.3,
                                           ),
                                         ),
@@ -846,15 +1107,15 @@ class _NotificationCenterScreenState extends State<NotificationCenterScreen> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           'Notifications',
-          style: TextStyle(fontWeight: FontWeight.w900, color: Colors.black87),
+          style: TextStyle(fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black87),
         ),
-        backgroundColor: Colors.white,
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.black87),
+        iconTheme: IconThemeData(color: isDark ? Colors.white : Colors.black87),
       ),
       body: bodyContent,
     );

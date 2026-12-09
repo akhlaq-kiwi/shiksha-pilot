@@ -224,7 +224,7 @@ function SearchableSelect({ label, placeholder, value, onChange, options, disabl
                     setSearch(opt);
                     setIsOpen(false);
                   }}
-                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors hover:bg-primary/10 ${opt === value ? 'bg-primary/10 text-primary font-bold' : 'text-text-primary'}`}
+                  className={`w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold outline-none focus:outline-none select-none transition-colors cursor-pointer hover:bg-[#FAF6EC] dark:hover:bg-zinc-900/50 ${opt === value ? 'text-primary font-bold' : 'text-text-primary'}`}
                 >
                   {opt}
                 </button>
@@ -990,9 +990,7 @@ export default function StudentEnrollmentForm({ studentId, currentClassName, cur
         class_name: selectedClassName
       };
 
-      if (!shouldShowAdmissionFee) {
-        delete submitPayload.admission_fee;
-      }
+      delete submitPayload.admission_fee;
 
       if (studentId) {
         await schoolService.updateStudent(studentId, submitPayload);
@@ -1188,25 +1186,6 @@ export default function StudentEnrollmentForm({ studentId, currentClassName, cur
                       </div>
                       {errors.admission_date && <p className="text-[11px] text-red-500 font-semibold">{errors.admission_date}</p>}
                     </div>
-                    {shouldShowAdmissionFee && (
-                      <div className="space-y-1.5">
-                        <label htmlFor="admission_fee" className="text-xs font-bold text-text-secondary uppercase">Admission Fee</label>
-                        <div className="relative">
-                          <span className="absolute left-3 top-2 text-xs font-bold text-text-muted">₹</span>
-                          <Input id="admission_fee"
-                            type="number"
-                            name="admission_fee"
-                            placeholder="0.00"
-                            value={formData.admission_fee}
-                            onChange={handleTextChange}
-                            min="0"
-                            step="any"
-                            className="pl-7 text-text-primary text-sm"
-                          />
-                        </div>
-                        {errors.admission_fee && <p className="text-[11px] text-red-500 font-semibold">{errors.admission_fee}</p>}
-                      </div>
-                    )}
 
                     {isFirstYear && (
                       <div className="space-y-1.5">
@@ -1288,6 +1267,20 @@ export default function StudentEnrollmentForm({ studentId, currentClassName, cur
                       <label htmlFor="student_mobile" className="text-xs font-bold text-text-secondary uppercase">Contact Number <span className="text-red-500">*</span></label>
                       <Input id="student_mobile" name="student_mobile" value={formData.student_mobile} onChange={handleNumericChange} placeholder="Contact number" required />
                       {errors.student_mobile && <p className="text-[11px] text-red-500 font-semibold">{errors.student_mobile}</p>}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="student_email" className="text-xs font-bold text-text-secondary uppercase">Email Address (Optional)</label>
+                      <Input 
+                        id="student_email" 
+                        type="email" 
+                        name="student_email" 
+                        value={formData.student_email || ''} 
+                        onChange={handleTextChange} 
+                        placeholder="e.g. student@domain.com" 
+                        className={errors.student_email ? 'border-red-500' : ''} 
+                      />
+                      {errors.student_email && <p className="text-[11px] text-red-500 font-semibold">{errors.student_email}</p>}
                     </div>
 
                     {isFirstYear ? (

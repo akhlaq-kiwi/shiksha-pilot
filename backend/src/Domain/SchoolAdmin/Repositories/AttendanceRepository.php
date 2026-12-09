@@ -38,6 +38,25 @@ class AttendanceRepository extends BaseRepository
     }
 
     /**
+     * Append optional date and date-range filters to an attendance query.
+     */
+    private function appendDateRangeFilters(string &$where, array &$bindings, array $filters): void
+    {
+        if (!empty($filters['date'])) {
+            $where .= ' AND a.date = :date';
+            $bindings[':date'] = $filters['date'];
+        }
+        if (!empty($filters['start_date'])) {
+            $where .= ' AND a.date >= :start_date';
+            $bindings[':start_date'] = $filters['start_date'];
+        }
+        if (!empty($filters['end_date'])) {
+            $where .= ' AND a.date <= :end_date';
+            $bindings[':end_date'] = $filters['end_date'];
+        }
+    }
+
+    /**
      * Fetch all attendance records for a school with optional query-param filters.
      */
     public function findBySchool(int $schoolId, array $filters = []): array
@@ -45,10 +64,7 @@ class AttendanceRepository extends BaseRepository
         $where    = 'a.school_id = :school_id';
         $bindings = [':school_id' => $schoolId];
 
-        if (!empty($filters['date'])) {
-            $where .= ' AND a.date = :date';
-            $bindings[':date'] = $filters['date'];
-        }
+        $this->appendDateRangeFilters($where, $bindings, $filters);
 
         if (!empty($filters['class_id'])) {
             $where .= ' AND a.class_id = :class_id';
@@ -85,10 +101,12 @@ class AttendanceRepository extends BaseRepository
             $bindings[':teacher_id'] = $teacherId;
         }
 
-        if (!empty($filters['date'])) {
-            $where .= ' AND a.date = :date';
-            $bindings[':date'] = $filters['date'];
+        if (!empty($filters['school_id'])) {
+            $where .= ' AND a.school_id = :school_id';
+            $bindings[':school_id'] = (int)$filters['school_id'];
         }
+
+        $this->appendDateRangeFilters($where, $bindings, $filters);
 
         $stmt = $this->pdo->prepare("
             SELECT a.*, s.name AS student_name, c.name AS class_name
