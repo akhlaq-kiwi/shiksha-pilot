@@ -417,34 +417,60 @@ class AuthService extends BaseService
         $pdo = $this->repo->getPdo();
         $email = !empty($user['email']) ? trim((string)$user['email']) : '';
 
-        // If email not set on users table, check staff or students table
+        // Always reconcile Teacher/Staff/Principal email with their latest authoritative staff record
+        // so removing or updating email on Staff profile never leaves a stale email on users.
         $userRole = strtoupper((string)($user['role'] ?? ''));
         $phone = trim((string)($user['phone'] ?? ''));
         $schoolId = (int)($user['school_id'] ?? 0);
 
-        if (empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            if (!empty($phone)) {
-                if (in_array($userRole, ['TEACHER', 'STAFF', 'PRINCIPAL'], true)) {
-                    $stmt = $pdo->prepare("SELECT email FROM staff WHERE phone = :phone " . ($schoolId > 0 ? "AND school_id = :sid " : "") . "AND email IS NOT NULL AND TRIM(email) != '' ORDER BY id DESC LIMIT 1");
-                    $params = [':phone' => $phone];
-                    if ($schoolId > 0) $params[':sid'] = $schoolId;
-                    $stmt->execute($params);
-                    $found = $stmt->fetchColumn();
-                    if ($found && filter_var(trim((string)$found), FILTER_VALIDATE_EMAIL)) {
-                        $email = trim((string)$found);
+        if (!empty($phone) && in_array($userRole, ['TEACHER', 'STAFF', 'PRINCIPAL'], true)) {
+            $digits = preg_replace('/[^0-9]/', '', $phone);
+            $phone10 = strlen($digits) >= 10 ? substr($digits, -10) : '';
+            $params = [':phone' => $phone];
+            $phoneCond = 'st.phone = :phone';
+            if ($phone10 !== '') {
+                $phoneCond = '(st.phone = :phone OR RIGHT(st.phone, 10) = :p10)';
+                $params[':p10'] = $phone10;
+            }
+            $schoolClause = '';
+            if ($schoolId > 0) {
+                $schoolClause = 'AND st.school_id = :sid';
+                $params[':sid'] = $schoolId;
+            }
+            $stmtStaff = $pdo->prepare("
+                SELECT st.email
+                FROM staff st
+                LEFT JOIN academic_years ay ON st.academic_year_id = ay.id
+                WHERE {$phoneCond} {$schoolClause}
+                ORDER BY COALESCE(ay.is_current, 0) DESC, (UPPER(COALESCE(st.status, '')) = 'ACTIVE') DESC, st.id DESC
+                LIMIT 1
+            ");
+            $stmtStaff->execute($params);
+            $staffRow = $stmtStaff->fetch(\PDO::FETCH_ASSOC);
+
+            if ($staffRow !== false) {
+                $staffEmail = trim((string)($staffRow['email'] ?? ''));
+                if ($staffEmail !== '' && filter_var($staffEmail, FILTER_VALIDATE_EMAIL)) {
+                    $email = strtolower($staffEmail);
+                    if (strtolower(trim((string)($user['email'] ?? ''))) !== $email) {
                         $pdo->prepare("UPDATE users SET email = :email WHERE id = :id")->execute([':email' => $email, ':id' => $userId]);
                     }
-                } elseif (in_array($userRole, ['STUDENT', 'PARENT'], true)) {
-                    $stmt = $pdo->prepare("SELECT COALESCE(student_email, email) AS email FROM students WHERE (student_mobile = :p1 OR parent_phone = :p2 OR father_phone = :p3) " . ($schoolId > 0 ? "AND school_id = :sid " : "") . "AND (student_email IS NOT NULL OR email IS NOT NULL) ORDER BY id DESC LIMIT 1");
-                    $params = [':p1' => $phone, ':p2' => $phone, ':p3' => $phone];
-                    if ($schoolId > 0) $params[':sid'] = $schoolId;
-                    $stmt->execute($params);
-                    $found = $stmt->fetchColumn();
-                    if ($found && filter_var(trim((string)$found), FILTER_VALIDATE_EMAIL)) {
-                        $email = trim((string)$found);
-                        $pdo->prepare("UPDATE users SET email = :email WHERE id = :id")->execute([':email' => $email, ':id' => $userId]);
+                } else {
+                    $email = '';
+                    if (!empty($user['email'])) {
+                        $pdo->prepare("UPDATE users SET email = NULL WHERE id = :id")->execute([':id' => $userId]);
                     }
                 }
+            }
+        } elseif ((empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) && !empty($phone) && in_array($userRole, ['STUDENT', 'PARENT'], true)) {
+            $stmt = $pdo->prepare("SELECT COALESCE(student_email, email) AS email FROM students WHERE (student_mobile = :p1 OR parent_phone = :p2 OR father_phone = :p3) " . ($schoolId > 0 ? "AND school_id = :sid " : "") . "AND (student_email IS NOT NULL OR email IS NOT NULL) ORDER BY id DESC LIMIT 1");
+            $params = [':p1' => $phone, ':p2' => $phone, ':p3' => $phone];
+            if ($schoolId > 0) $params[':sid'] = $schoolId;
+            $stmt->execute($params);
+            $found = $stmt->fetchColumn();
+            if ($found && filter_var(trim((string)$found), FILTER_VALIDATE_EMAIL)) {
+                $email = trim((string)$found);
+                $pdo->prepare("UPDATE users SET email = :email WHERE id = :id")->execute([':email' => $email, ':id' => $userId]);
             }
         }
 

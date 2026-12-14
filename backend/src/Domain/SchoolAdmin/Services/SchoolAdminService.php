@@ -3671,8 +3671,8 @@ class SchoolAdminService extends BaseService
             }
         }
 
-        // Auto-sync user account status for login
-        $this->syncUserAccountForStaff($pdo, $schoolId, $data['name'], $data['phone'], $data['role'] ?? 'Teacher', $status, $staffEmail);
+        // Auto-sync user account status and email for login / PIN reset
+        $this->syncUserAccountForStaff($pdo, $schoolId, $data['name'], $data['phone'], $data['role'] ?? 'Teacher', $status, $staffEmail, true);
 
         return $this->getStaffDetails($user, $id);
     }
@@ -3727,7 +3727,16 @@ class SchoolAdminService extends BaseService
         }
     }
 
-    private function syncUserAccountForStaff(PDO $pdo, int $schoolId, string $name, string $phone, string $role = 'TEACHER', string $status = 'ACTIVE', ?string $email = null): void
+    private function syncUserAccountForStaff(
+        PDO $pdo,
+        int $schoolId,
+        string $name,
+        string $phone,
+        string $role = 'TEACHER',
+        string $status = 'ACTIVE',
+        ?string $email = null,
+        bool $clearEmailWhenNull = false
+    ): void
     {
         $phone = trim($phone);
         if (empty($phone) || strlen($phone) < 10) return;
@@ -3735,7 +3744,7 @@ class SchoolAdminService extends BaseService
         $targetStatus = (strcasecmp($status, 'ACTIVE') === 0) ? 'ACTIVE' : 'INACTIVE';
         $cleanEmail = !empty($email) ? strtolower(trim((string)$email)) : null;
 
-        $stmtCheck = $pdo->prepare("SELECT id FROM users WHERE phone = :phone LIMIT 1");
+        $stmtCheck = $pdo->prepare("SELECT id, role FROM users WHERE phone = :phone LIMIT 1");
         $stmtCheck->execute([':phone' => $phone]);
         $existing = $stmtCheck->fetch(PDO::FETCH_ASSOC);
 
@@ -3756,9 +3765,12 @@ class SchoolAdminService extends BaseService
                 ':sid'    => $schoolId
             ]);
         } else {
+            $existingRole = strtoupper(trim((string)($existing['role'] ?? '')));
+            $shouldOverwriteEmail = $clearEmailWhenNull && in_array($existingRole, ['TEACHER', 'STAFF', 'PRINCIPAL'], true);
+            $emailExpr = $shouldOverwriteEmail ? ':email' : 'COALESCE(:email, email)';
             $stmtUpdate = $pdo->prepare("
                 UPDATE users 
-                SET status = :status, school_id = :sid, name = :name, email = COALESCE(:email, email)
+                SET status = :status, school_id = :sid, name = :name, email = {$emailExpr}
                 WHERE id = :id
             ");
             $stmtUpdate->execute([':status' => $targetStatus, ':sid' => $schoolId, ':name' => trim($name), ':email' => $cleanEmail, ':id' => $existing['id']]);
