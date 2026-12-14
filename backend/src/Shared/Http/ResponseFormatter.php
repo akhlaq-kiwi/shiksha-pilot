@@ -63,7 +63,7 @@ class ResponseFormatter
         return self::write($response, $body, 200);
     }
 
-    private static function write(Response $response, array $body, int $statusCode): Response
+    public static function write(Response $response, array $body, int $statusCode): Response
     {
         $json = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
